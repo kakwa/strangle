@@ -275,15 +275,8 @@ func seed(ctx context.Context, o options) error {
 	if err := o.validate(); err != nil {
 		return err
 	}
-	if o.Reset {
-		path, _ := sqlitePath(o.DSN)
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove %q: %w", path, err)
-		}
-	} else if path, ok := sqlitePath(o.DSN); ok {
-		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-			return fmt.Errorf("create database directory: %w", err)
-		}
+	if err := prepareSQLite(o); err != nil {
+		return err
 	}
 
 	d, err := store.Open(ctx, o.DSN)
@@ -306,6 +299,65 @@ func seed(ctx context.Context, o options) error {
 		}
 	}
 
+	if err := d.SyncCollections(ctx, seedTargets(specs)); err != nil {
+		return fmt.Errorf("sync collections: %w", err)
+	}
+	log.Printf("created %d orgs and %d collections", o.Orgs, len(specs))
+	if o.ConfigDir != "" {
+		if err := writeConfig(o, specs); err != nil {
+			return err
+		}
+		log.Printf("wrote config for %d targets to %s", len(specs), o.ConfigDir)
+	}
+	if err := seedUsers(ctx, d, orgNames(o.Orgs), specs); err != nil {
+		return err
+	}
+	log.Printf("created 3 users (password = login) with collection grants")
+
+	//nolint:gosec // deterministic test data, not security-sensitive
+	rng := rand.New(rand.NewSource(o.Seed + 1))
+	runs, failed, hostRunRows, err := generateRuns(ctx, d, o, specs, rng)
+	if err != nil {
+		return err
+	}
+
+	allRuns, err := d.ListRuns(ctx, 0)
+	if err != nil {
+		return fmt.Errorf("count runs: %w", err)
+	}
+	allHosts, err := d.ListHosts(ctx)
+	if err != nil {
+		return fmt.Errorf("count hosts: %w", err)
+	}
+	log.Printf("done: %d runs (%d failed, %d host recap rows), %d distinct hosts; dsn=%s seed=%d",
+		len(allRuns), failed, hostRunRows, len(allHosts), o.DSN, o.Seed)
+	if runs != len(allRuns) {
+		log.Printf("note: %d seeded runs, %d stored runs", runs, len(allRuns))
+	}
+	return nil
+}
+
+// prepareSQLite removes the old database on -reset, or makes sure the parent
+// directory exists before opening a fresh one.
+func prepareSQLite(o options) error {
+	if o.Reset {
+		path, _ := sqlitePath(o.DSN)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove %q: %w", path, err)
+		}
+		return nil
+	}
+	if path, ok := sqlitePath(o.DSN); ok {
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			return fmt.Errorf("create database directory: %w", err)
+		}
+	}
+	return nil
+}
+
+// seedTargets converts the planned collections into the config shape used by
+// SyncCollections, which creates both collections and their playbooks.
+func seedTargets(specs []collectionSpec) []cfg.TargetConfig {
 	targets := make([]cfg.TargetConfig, 0, len(specs))
 	for _, coll := range specs {
 		pbs := make([]cfg.PlaybookConfig, 0, len(coll.Playbooks))
@@ -324,40 +376,26 @@ func seed(ctx context.Context, o options) error {
 			WorkingDir: coll.WorkingDir, Playbooks: pbs,
 		})
 	}
-	if err := d.SyncCollections(ctx, targets); err != nil {
-		return fmt.Errorf("sync collections: %w", err)
-	}
-	log.Printf("created %d orgs and %d collections", o.Orgs, len(specs))
-	if o.ConfigDir != "" {
-		if err := writeConfig(o, specs); err != nil {
-			return err
-		}
-		log.Printf("wrote config for %d targets to %s", len(specs), o.ConfigDir)
-	}
-	if err := seedUsers(ctx, d, orgNames(o.Orgs), specs); err != nil {
-		return err
-	}
-	log.Printf("created 3 users (password = login) with collection grants")
+	return targets
+}
 
-	//nolint:gosec // deterministic test data, not security-sensitive
-	rng := rand.New(rand.NewSource(o.Seed + 1))
+// generateRuns writes the seeded runs and returns the total, failed and
+// host-recap counts for the final log line.
+func generateRuns(ctx context.Context, d *store.DB, o options, specs []collectionSpec, rng *rand.Rand) (runs, failed, hostRunRows int, err error) {
 	now := time.Now().UTC()
-	runs, failed, hostRunRows := 0, 0, 0
 	for collIdx, coll := range specs {
 		for pbIdx, pb := range coll.Playbooks {
-			runCount := between(rng, o.RunsMin, o.RunsMax)
-			for runIdx := 0; runIdx < runCount; runIdx++ {
+			for runIdx := 0; runIdx < between(rng, o.RunsMin, o.RunsMax); runIdx++ {
 				// The newest run of each playbook sees every host, so every
 				// generated host has run history. Older runs see a subset.
-				allHosts := runIdx == 0
-				runHosts := pickHosts(rng, coll.Hosts, allHosts)
+				runHosts := pickHosts(rng, coll.Hosts, runIdx == 0)
 				// Force one failing run per org, then apply the random rate.
 				fail := collIdx%o.Orgs == 0 && pbIdx == 0 && runIdx == 0 ||
 					rng.Float64() < o.FailureRate
 				started := now.Add(-time.Duration(runIdx)*24*time.Hour - time.Duration(rng.Intn(12))*time.Hour)
 				finished := started.Add(time.Duration(5+rng.Intn(120)) * time.Second)
-				if err := saveRun(ctx, d, rng, coll, pb, collIdx, runHosts, fail, started, finished); err != nil {
-					return fmt.Errorf("seed run %s/%s: %w", coll.Name, pb.Name, err)
+				if e := saveRun(ctx, d, rng, coll, pb, collIdx, runHosts, fail, started, finished); e != nil {
+					return 0, 0, 0, fmt.Errorf("seed run %s/%s: %w", coll.Name, pb.Name, e)
 				}
 				runs++
 				hostRunRows += len(runHosts)
@@ -367,21 +405,7 @@ func seed(ctx context.Context, o options) error {
 			}
 		}
 	}
-
-	allRuns, err := d.ListRuns(ctx, 0)
-	if err != nil {
-		return fmt.Errorf("count runs: %w", err)
-	}
-	allHosts, err := d.ListHosts(ctx)
-	if err != nil {
-		return fmt.Errorf("count hosts: %w", err)
-	}
-	log.Printf("done: %d runs (%d failed, %d host recap rows), %d distinct hosts; dsn=%s seed=%d",
-		len(allRuns), failed, hostRunRows, len(allHosts), o.DSN, o.Seed)
-	if runs != len(allRuns) {
-		log.Printf("note: %d seeded runs, %d stored runs", runs, len(allRuns))
-	}
-	return nil
+	return runs, failed, hostRunRows, nil
 }
 
 // seedUsers creates the UI accounts and their collection grants. Once any

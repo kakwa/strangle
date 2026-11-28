@@ -144,7 +144,6 @@ func Build(conf cfg.SandboxConfig, targets []cfg.TargetConfig, serverPath, colle
 	if !conf.Enabled {
 		return nil, nil
 	}
-	out := make(map[string]Manifest, len(targets))
 	serverAbs, err := filepath.Abs(serverPath)
 	if err != nil {
 		return nil, err
@@ -155,83 +154,109 @@ func Build(conf cfg.SandboxConfig, targets []cfg.TargetConfig, serverPath, colle
 	}
 	system := systemPaths()
 
+	out := make(map[string]Manifest, len(targets))
 	for _, t := range targets {
-		m := Manifest{Collection: t.Name}
-		seen := map[string]bool{}
-		add := func(r Rule) {
-			key := r.Path + "\x00" + r.Mode + "\x00" + r.Kind
-			if !seen[key] {
-				seen[key] = true
-				m.Rules = append(m.Rules, r)
-			}
-		}
-		addRO := func(path string) {
-			p, kind, err := normalize(path, KindFile)
-			if err != nil {
-				return
-			}
-			add(Rule{Path: p, Mode: ModeRO, Kind: kind, IgnoreMissing: true})
-		}
-		addRW := func(path string) {
-			p, kind, err := normalize(path, KindFile)
-			if err != nil || pathInsideAny(p, t.Path, t.WorkingDir) {
-				// Never grant write access to the collection itself: that is
-				// the whole point of the sandbox.
-				return
-			}
-			add(Rule{Path: p, Mode: ModeRW, Kind: kind})
-		}
-
-		for _, p := range system {
-			addRO(p)
-		}
-		addRO(serverAbs)
-		addRO(collAbs)
-		addRO(t.Path)
-		addRO(t.WorkingDir)
-		for _, p := range conf.ReadOnly {
-			addRO(p)
-		}
-		for _, p := range conf.Writable {
-			addRW(p)
-		}
-
-		// Host-key trust files are managed by strangle, not by Ansible.
-		// They live in the collection but must stay writable by the worker.
-		for _, pb := range t.Playbooks {
-			if !pb.Options.SSH.Enabled {
-				continue
-			}
-			// Credential and certificate material can live outside the
-			// collection; workers need read access to sign with it.
-			addRO(pb.Options.SSH.PrivateKeyFile)
-			if cert := pb.Options.SSH.Certificate; cert != nil {
-				for _, p := range []string{
-					cert.Internal.CAKeyFile,
-					cert.Vault.CACertFile,
-					cert.Vault.RoleIDFile,
-					cert.Vault.SecretIDFile,
-				} {
-					addRO(p)
-				}
-			}
-			for _, p := range []string{pb.Options.SSH.AutoAcceptFile, pb.Options.SSH.PendingFile} {
-				if p == "" {
-					continue
-				}
-				if err := ensureFile(p); err != nil {
-					return nil, fmt.Errorf("collection %q: prepare host-key file %q: %w", t.Name, p, err)
-				}
-				abs, kind, err := normalize(p, KindFile)
-				if err != nil {
-					return nil, err
-				}
-				add(Rule{Path: abs, Mode: ModeRW, Kind: kind})
-			}
+		m, err := buildManifest(conf, t, serverAbs, collAbs, system)
+		if err != nil {
+			return nil, err
 		}
 		out[t.Name] = m
 	}
 	return out, nil
+}
+
+// manifestBuilder accumulates deduplicated rules for one collection.
+type manifestBuilder struct {
+	manifest Manifest
+	seen     map[string]bool
+}
+
+func (b *manifestBuilder) add(r Rule) {
+	key := r.Path + "\x00" + r.Mode + "\x00" + r.Kind
+	if !b.seen[key] {
+		b.seen[key] = true
+		b.manifest.Rules = append(b.manifest.Rules, r)
+	}
+}
+
+func (b *manifestBuilder) addRO(path string) {
+	p, kind, err := normalize(path, KindFile)
+	if err != nil {
+		return
+	}
+	b.add(Rule{Path: p, Mode: ModeRO, Kind: kind, IgnoreMissing: true})
+}
+
+func (b *manifestBuilder) addRW(path string, roots ...string) {
+	p, kind, err := normalize(path, KindFile)
+	if err != nil || pathInsideAny(p, roots...) {
+		// Never grant write access to the collection itself: that is the
+		// whole point of the sandbox.
+		return
+	}
+	b.add(Rule{Path: p, Mode: ModeRW, Kind: kind})
+}
+
+func buildManifest(conf cfg.SandboxConfig, t cfg.TargetConfig, serverAbs, collAbs string, system []string) (Manifest, error) {
+	b := &manifestBuilder{
+		manifest: Manifest{Collection: t.Name},
+		seen:     map[string]bool{},
+	}
+	for _, p := range system {
+		b.addRO(p)
+	}
+	b.addRO(serverAbs)
+	b.addRO(collAbs)
+	b.addRO(t.Path)
+	b.addRO(t.WorkingDir)
+	for _, p := range conf.ReadOnly {
+		b.addRO(p)
+	}
+	for _, p := range conf.Writable {
+		b.addRW(p, t.Path, t.WorkingDir)
+	}
+	if err := b.addSSHPaths(t); err != nil {
+		return Manifest{}, err
+	}
+	return b.manifest, nil
+}
+
+// addSSHPaths grants access to the credential material and host-key trust
+// files used by SSH-enabled playbooks. The trust files live in the collection
+// but are managed by strangle, so the worker must be able to write them.
+func (b *manifestBuilder) addSSHPaths(t cfg.TargetConfig) error {
+	for _, pb := range t.Playbooks {
+		if !pb.Options.SSH.Enabled {
+			continue
+		}
+		// Credential and certificate material can live outside the
+		// collection; workers need read access to sign with it.
+		b.addRO(pb.Options.SSH.PrivateKeyFile)
+		if cert := pb.Options.SSH.Certificate; cert != nil {
+			for _, p := range []string{
+				cert.Internal.CAKeyFile,
+				cert.Vault.CACertFile,
+				cert.Vault.RoleIDFile,
+				cert.Vault.SecretIDFile,
+			} {
+				b.addRO(p)
+			}
+		}
+		for _, p := range []string{pb.Options.SSH.AutoAcceptFile, pb.Options.SSH.PendingFile} {
+			if p == "" {
+				continue
+			}
+			if err := ensureFile(p); err != nil {
+				return fmt.Errorf("collection %q: prepare host-key file %q: %w", t.Name, p, err)
+			}
+			abs, kind, err := normalize(p, KindFile)
+			if err != nil {
+				return err
+			}
+			b.add(Rule{Path: abs, Mode: ModeRW, Kind: kind})
+		}
+	}
+	return nil
 }
 
 // systemPaths are the hierarchies needed by the Go/Python/Ansible runtime.

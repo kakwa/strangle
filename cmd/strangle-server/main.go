@@ -132,16 +132,9 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("resolve executable path: %w", err)
 	}
-	workerOpts := []jobmanager.ManagerOption{}
-	if conf.Server.Sandbox.Enabled {
-		if !sandboxing.KernelSupported() {
-			lg.Warn("Landlock is not supported by this kernel: collection sandboxing will not be enforced")
-		}
-		manifests, err := sandboxing.Build(conf.Server.Sandbox, collMgr.Targets(), serverConfigPath, collectionConfigPath)
-		if err != nil {
-			return fmt.Errorf("build sandbox policies: %w", err)
-		}
-		workerOpts = append(workerOpts, jobmanager.WithSandbox(manifests))
+	workerOpts, err := workerOptions(conf, collMgr.Targets(), lg)
+	if err != nil {
+		return err
 	}
 	mgr, err := jobmanager.NewManager(ctx, binPath, serverConfigPath, collectionConfigPath, conf.Server.Workers, lg, workerOpts...)
 	if err != nil {
@@ -208,36 +201,7 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 	var enqueue api.RunEnqueuer = jobQueue
 
-	// Read the live target list on every reconcile: git-backed targets gain
-	// (or change) their playbooks and schedules only after a sync.
-	jobProvider := func() []jobqueue.Job {
-		var jobs []jobqueue.Job
-		for _, t := range collMgr.Targets() {
-			for _, pb := range t.Playbooks {
-				jobs = append(jobs, jobqueue.Job{
-					Target:   t.Name,
-					Playbook: pb.Name,
-					Schedule: pb.Schedule,
-				})
-			}
-		}
-		return jobs
-	}
-	runScheduled := func(ctx context.Context, target, playbook string) error {
-		record := store.RunRecord{Target: target, Playbook: playbook, State: store.RunStateQueued}
-		if err := st.CreateRun(ctx, &record); err != nil {
-			return err
-		}
-		jobID, err := jobQueue.EnqueueRun(ctx, target, playbook, record.ID, false)
-		if err != nil {
-			return err
-		}
-		record.JobID = jobID
-		if err := st.UpdateRun(ctx, record); err != nil {
-			lg.Warn("failed to store job ID for scheduled run", zap.Uint64("run", record.ID), zap.Error(err))
-		}
-		return nil
-	}
+	jobProvider, runScheduled := scheduleCallbacks(collMgr, st, jobQueue, lg)
 	sched := jobqueue.New(conf.Server.Schedule, jobProvider, runScheduled, lg)
 	var syncer api.Syncer
 	if collMgr.HasGit() {
@@ -282,6 +246,52 @@ func run(cmd *cobra.Command, args []string) error {
 	shutdown(stop, done, retentionDone, cleanupDone, mgr, st, jobQueue, lg)
 	lg.Info("strangle stopped")
 	return nil
+}
+
+// workerOptions builds the manager options for the sandbox configuration.
+func workerOptions(conf cfg.Config, targets []cfg.TargetConfig, lg *zap.Logger) ([]jobmanager.ManagerOption, error) {
+	if !conf.Server.Sandbox.Enabled {
+		return nil, nil
+	}
+	if !sandboxing.KernelSupported() {
+		lg.Warn("Landlock is not supported by this kernel: collection sandboxing will not be enforced")
+	}
+	manifests, err := sandboxing.Build(conf.Server.Sandbox, targets, serverConfigPath, collectionConfigPath)
+	if err != nil {
+		return nil, fmt.Errorf("build sandbox policies: %w", err)
+	}
+	return []jobmanager.ManagerOption{jobmanager.WithSandbox(manifests)}, nil
+}
+
+// scheduleCallbacks returns the job provider and callback for the scheduler.
+// The provider reads the live target list on every reconcile: git-backed
+// targets gain (or change) their playbooks and schedules only after a sync.
+func scheduleCallbacks(collMgr *collection_manager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) (func() []jobqueue.Job, func(context.Context, string, string) error) {
+	provider := func() []jobqueue.Job {
+		var jobs []jobqueue.Job
+		for _, t := range collMgr.Targets() {
+			for _, pb := range t.Playbooks {
+				jobs = append(jobs, jobqueue.Job{Target: t.Name, Playbook: pb.Name, Schedule: pb.Schedule})
+			}
+		}
+		return jobs
+	}
+	runScheduled := func(ctx context.Context, target, playbook string) error {
+		record := store.RunRecord{Target: target, Playbook: playbook, State: store.RunStateQueued}
+		if err := st.CreateRun(ctx, &record); err != nil {
+			return err
+		}
+		jobID, err := jobQueue.EnqueueRun(ctx, target, playbook, record.ID, false)
+		if err != nil {
+			return err
+		}
+		record.JobID = jobID
+		if err := st.UpdateRun(ctx, record); err != nil {
+			lg.Warn("failed to store job ID for scheduled run", zap.Uint64("run", record.ID), zap.Error(err))
+		}
+		return nil
+	}
+	return provider, runScheduled
 }
 
 // runWorker serves the worker JSON-RPC API inside a worker child process.

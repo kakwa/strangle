@@ -139,31 +139,9 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 		in.Run.ID = runIDCounter.Add(1)
 	}
 	return d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// The ID was allocated above, so the run exists only when CreateRun
-		// made it for the queue job; finalize it, inserting a direct run.
-		run := in.Run
-		var existing RunRecord
-		switch err := tx.Where("id = ?", run.ID).First(&existing).Error; {
-		case err == nil:
-			// The job ID is written by the enqueuer after the job is
-			// inserted and can race with a fast worker; never clear it
-			// when finalizing a run.
-			if run.JobID == "" {
-				run.JobID = existing.JobID
-			}
-			if existing.Canceled {
-				run.State = RunStateCancelled
-				run.Canceled = true
-			}
-			if err := tx.Model(&RunRecord{}).Where("id = ?", run.ID).Updates(runUpdates(run)).Error; err != nil {
-				return fmt.Errorf("update run: %w", err)
-			}
-		case !errors.Is(err, gorm.ErrRecordNotFound):
+		run, err := finalizeRun(tx, in.Run)
+		if err != nil {
 			return err
-		default:
-			if err := tx.Create(&run).Error; err != nil {
-				return fmt.Errorf("insert run: %w", err)
-			}
 		}
 
 		// A job is retried when the playbook fails, and its results are saved
@@ -177,161 +155,200 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 			}
 		}
 
-		// Collect every host name involved so IDs can be resolved once.
-		names := map[string]struct{}{}
-		for _, h := range in.Hosts {
-			names[h.Host] = struct{}{}
-		}
-		for _, t := range in.Tasks {
-			names[t.Host] = struct{}{}
-		}
-		nameList := make([]string, 0, len(names))
-		for n := range names {
-			nameList = append(nameList, n)
-		}
-
 		collectionID, err := ensureCollection(tx, in.Run.Target)
 		if err != nil {
 			return err
 		}
-
-		// A host is identified by collection + hostname + playbook + inventory:
-		// the same hostname seen in another context is a different row.
-		hostIDs := map[string]uint64{}
-		if len(nameList) > 0 {
-			var existing []Host
-			if err := tx.Where("collection_id = ? AND playbook = ? AND inventory = ? AND name IN ?",
-				collectionID, in.Run.Playbook, in.Run.Inventory, nameList).Find(&existing).Error; err != nil {
-				return err
-			}
-			for _, h := range existing {
-				hostIDs[h.Name] = h.ID
-			}
-			for _, n := range nameList {
-				if _, ok := hostIDs[n]; ok {
-					continue
-				}
-				h := Host{
-					CollectionID: collectionID,
-					Name:         n, Playbook: in.Run.Playbook, Inventory: in.Run.Inventory,
-					FirstSeenAt: run.FinishedAt,
-				}
-				if err := tx.Create(&h).Error; err != nil {
-					return fmt.Errorf("insert host %q: %w", n, err)
-				}
-				hostIDs[n] = h.ID
-			}
+		hostIDs, err := ensureRunHosts(tx, collectionID, in.Run, runHostNames(in), run.FinishedAt)
+		if err != nil {
+			return err
 		}
-
-		// Per-host run history: recap counters and task results as jsonb.
-		// Everything else (org, collection, target, mode, timing) is reached
-		// via the host and the aggregate run row, so it is not stored twice.
-		tasksByHost := map[string][]AnsibleTask{}
-		for _, t := range in.Tasks {
-			tasksByHost[t.Host] = append(tasksByHost[t.Host], AnsibleTask{
-				Task: t.Task, Status: t.Status, Diff: t.LastDiff, Error: t.LastError,
-			})
+		if err := saveHostRecaps(tx, in, run.ID, hostIDs); err != nil {
+			return err
 		}
-		for _, h := range in.Hosts {
-			status := "ok"
-			switch {
-			case h.Failed > 0:
-				status = "failed"
-			case h.Unreachable > 0:
-				status = "unreachable"
-			case h.Changed > 0:
-				status = "changed"
-			}
-			updates := map[string]any{
-				"last_seen_at": run.FinishedAt,
-				"last_run_at":  run.FinishedAt,
-				"last_status":  status,
-			}
-			if facts := in.Facts[h.Host]; len(facts) > 0 {
-				updates["facts"] = []byte(facts)
-			}
-			if err := tx.Model(&Host{}).Where("id = ?", hostIDs[h.Host]).Updates(updates).Error; err != nil {
-				return err
-			}
-			hr := toHostRunModel(run.ID, hostIDs[h.Host], h)
-			if err := tx.Create(&hr).Error; err != nil {
-				return fmt.Errorf("insert host run: %w", err)
-			}
-			ar := AnsibleRun{
-				RunID:  run.ID,
-				HostID: hostIDs[h.Host],
-				Tasks:  jsonBytes(tasksByHost[h.Host]),
-				Stats:  jsonBytes(AnsibleStats{TaskCounters: h.TaskCounters}),
-			}
-			if err := tx.Create(&ar).Error; err != nil {
-				return fmt.Errorf("insert ansible run: %w", err)
-			}
+		changed, err := saveTaskResults(tx, in, run, hostIDs)
+		if err != nil {
+			return err
 		}
-
-		// Task states (latest view) and append-only task history.
-		changedHosts := map[uint64]struct{}{}
-		taskRuns := make([]TaskRunResult, 0, len(in.Tasks))
-		for _, t := range in.Tasks {
-			hostID := hostIDs[t.Host]
-			taskRuns = append(taskRuns, TaskRunResult{
-				RunID:      run.ID,
-				HostID:     hostID,
-				Task:       t.Task,
-				Status:     t.Status,
-				Diff:       t.LastDiff,
-				Error:      t.LastError,
-				FinishedAt: run.FinishedAt,
-			})
-			var ts TaskState
-			err := tx.Where("host_id = ? AND task = ?", hostID, t.Task).First(&ts).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				ts = TaskState{HostID: hostID, Task: t.Task}
-			} else if err != nil {
-				return err
-			}
-			ts.LastRunID = run.ID
-			ts.LastRunAt = run.FinishedAt
-			ts.LastStatus = t.Status
-			updates := map[string]any{
-				"last_run_id": run.ID,
-				"last_run_at": run.FinishedAt,
-				"last_status": t.Status,
-			}
-			if t.Status == "changed" {
-				ts.LastChangedAt = &run.FinishedAt
-				ts.LastDiff = t.LastDiff
-				updates["last_changed_at"] = run.FinishedAt
-				updates["last_diff"] = t.LastDiff
-				changedHosts[hostID] = struct{}{}
-			}
-			if t.Status == "failed" {
-				ts.LastError = t.LastError
-				updates["last_error"] = t.LastError
-			}
-			if ts.ID == 0 {
-				if err := tx.Create(&ts).Error; err != nil {
-					return fmt.Errorf("insert task state: %w", err)
-				}
-			} else if err := tx.Model(&TaskState{}).Where("id = ?", ts.ID).Updates(updates).Error; err != nil {
-				return err
-			}
-		}
-		if len(taskRuns) > 0 {
-			if err := tx.Create(&taskRuns).Error; err != nil {
-				return fmt.Errorf("insert task history: %w", err)
-			}
-		}
-
-		// Bump the host's last-change timestamp.
-		for hostID := range changedHosts {
-			if err := tx.Model(&Host{}).Where("id = ?", hostID).
-				Update("last_change_at", run.FinishedAt).Error; err != nil {
-				return err
-			}
-		}
-
-		return nil
+		return touchChangedHosts(tx, changed, run.FinishedAt)
 	})
+}
+
+// finalizeRun updates a run already created for a queue job, or inserts one
+// when the run was saved directly. It preserves the enqueuer's job ID and any
+// cancellation recorded while the job was in flight.
+func finalizeRun(tx *gorm.DB, run RunRecord) (RunRecord, error) {
+	var existing RunRecord
+	switch err := tx.Where("id = ?", run.ID).First(&existing).Error; {
+	case err == nil:
+		// The job ID is written by the enqueuer after the job is inserted
+		// and can race with a fast worker; never clear it when finalizing.
+		if run.JobID == "" {
+			run.JobID = existing.JobID
+		}
+		if existing.Canceled {
+			run.State = RunStateCancelled
+			run.Canceled = true
+		}
+		if err := tx.Model(&RunRecord{}).Where("id = ?", run.ID).Updates(runUpdates(run)).Error; err != nil {
+			return run, fmt.Errorf("update run: %w", err)
+		}
+	case !errors.Is(err, gorm.ErrRecordNotFound):
+		return run, err
+	default:
+		if err := tx.Create(&run).Error; err != nil {
+			return run, fmt.Errorf("insert run: %w", err)
+		}
+	}
+	return run, nil
+}
+
+// runHostNames collects every host seen in the recaps or task results, so
+// their IDs can be resolved in one query.
+func runHostNames(in RunInput) []string {
+	names := map[string]struct{}{}
+	for _, h := range in.Hosts {
+		names[h.Host] = struct{}{}
+	}
+	for _, t := range in.Tasks {
+		names[t.Host] = struct{}{}
+	}
+	out := make([]string, 0, len(names))
+	for n := range names {
+		out = append(out, n)
+	}
+	return out
+}
+
+// ensureRunHosts resolves the hosts of one run by collection, name, playbook
+// and inventory, creating the missing ones. Host identity includes all four
+// fields, so the same hostname in another context stays a distinct row.
+func ensureRunHosts(tx *gorm.DB, collectionID uint64, run RunRecord, names []string, seenAt time.Time) (map[string]uint64, error) {
+	ids := map[string]uint64{}
+	if len(names) == 0 {
+		return ids, nil
+	}
+	var existing []Host
+	if err := tx.Where("collection_id = ? AND playbook = ? AND inventory = ? AND name IN ?",
+		collectionID, run.Playbook, run.Inventory, names).Find(&existing).Error; err != nil {
+		return nil, err
+	}
+	for _, h := range existing {
+		ids[h.Name] = h.ID
+	}
+	for _, n := range names {
+		if _, ok := ids[n]; ok {
+			continue
+		}
+		h := Host{
+			CollectionID: collectionID,
+			Name:         n, Playbook: run.Playbook, Inventory: run.Inventory,
+			FirstSeenAt: seenAt,
+		}
+		if err := tx.Create(&h).Error; err != nil {
+			return nil, fmt.Errorf("insert host %q: %w", n, err)
+		}
+		ids[n] = h.ID
+	}
+	return ids, nil
+}
+
+// saveHostRecaps writes the per-host recap and per-task snapshot rows, and
+// refreshes each host's latest appearance and facts.
+func saveHostRecaps(tx *gorm.DB, in RunInput, runID uint64, hostIDs map[string]uint64) error {
+	tasksByHost := map[string][]AnsibleTask{}
+	for _, t := range in.Tasks {
+		tasksByHost[t.Host] = append(tasksByHost[t.Host], AnsibleTask{
+			Task: t.Task, Status: t.Status, Diff: t.LastDiff, Error: t.LastError,
+		})
+	}
+	for _, h := range in.Hosts {
+		status := "ok"
+		switch {
+		case h.Failed > 0:
+			status = "failed"
+		case h.Unreachable > 0:
+			status = "unreachable"
+		case h.Changed > 0:
+			status = "changed"
+		}
+		updates := map[string]any{
+			"last_seen_at": in.Run.FinishedAt,
+			"last_run_at":  in.Run.FinishedAt,
+			"last_status":  status,
+		}
+		if facts := in.Facts[h.Host]; len(facts) > 0 {
+			updates["facts"] = []byte(facts)
+		}
+		hostID := hostIDs[h.Host]
+		if err := tx.Model(&Host{}).Where("id = ?", hostID).Updates(updates).Error; err != nil {
+			return err
+		}
+		hr := toHostRunModel(runID, hostID, h)
+		if err := tx.Create(&hr).Error; err != nil {
+			return fmt.Errorf("insert host run: %w", err)
+		}
+		ar := AnsibleRun{
+			RunID:  runID,
+			HostID: hostID,
+			Tasks:  jsonBytes(tasksByHost[h.Host]),
+			Stats:  jsonBytes(AnsibleStats{TaskCounters: h.TaskCounters}),
+		}
+		if err := tx.Create(&ar).Error; err != nil {
+			return fmt.Errorf("insert ansible run: %w", err)
+		}
+	}
+	return nil
+}
+
+// saveTaskResults appends the history rows and upserts the latest-state view.
+// It returns the hosts whose last-change timestamp must be refreshed.
+func saveTaskResults(tx *gorm.DB, in RunInput, run RunRecord, hostIDs map[string]uint64) (map[uint64]struct{}, error) {
+	changed := map[uint64]struct{}{}
+	taskRuns := make([]TaskRunResult, 0, len(in.Tasks))
+	for _, t := range in.Tasks {
+		hostID := hostIDs[t.Host]
+		taskRuns = append(taskRuns, TaskRunResult{
+			RunID: run.ID, HostID: hostID, Task: t.Task, Status: t.Status,
+			Diff: t.LastDiff, Error: t.LastError, FinishedAt: run.FinishedAt,
+		})
+		var ts TaskState
+		err := tx.Where("host_id = ? AND task = ?", hostID, t.Task).First(&ts).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			ts = TaskState{HostID: hostID, Task: t.Task}
+		} else if err != nil {
+			return nil, err
+		}
+		ts.LastRunID = run.ID
+		ts.LastRunAt = run.FinishedAt
+		ts.LastStatus = t.Status
+		if t.Status == "changed" {
+			ts.LastChangedAt = &run.FinishedAt
+			ts.LastDiff = t.LastDiff
+			changed[hostID] = struct{}{}
+		}
+		if t.Status == "failed" {
+			ts.LastError = t.LastError
+		}
+		if err := tx.Save(&ts).Error; err != nil {
+			return nil, err
+		}
+	}
+	if len(taskRuns) > 0 {
+		if err := tx.Create(&taskRuns).Error; err != nil {
+			return nil, fmt.Errorf("insert task history: %w", err)
+		}
+	}
+	return changed, nil
+}
+
+func touchChangedHosts(tx *gorm.DB, ids map[uint64]struct{}, at time.Time) error {
+	for id := range ids {
+		if err := tx.Model(&Host{}).Where("id = ?", id).Update("last_change_at", at).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *DB) ListRuns(ctx context.Context, limit int) ([]RunRecord, error) {

@@ -68,96 +68,93 @@ func Parse(output string) (summaries []HostSummary, tasks []TaskResult) {
 		if len(pendingDiff) > 0 && (tr.Status == "changed" || tr.Status == "failed") {
 			tr.Diff = strings.TrimRight(strings.Join(pendingDiff, "\n"), "\n")
 		}
-		pendingDiff = nil
-		collectingDiff = false
+		pendingDiff, collectingDiff = nil, false
 	}
 
 	for _, raw := range lines {
 		line := strings.TrimRight(raw, "\r")
-		trimmed := strings.TrimLeft(line, " ")
 
 		// JSON continuation after "result: [host] => {". Only a line that
 		// is just the closing brace ends the block.
 		if inJSON {
-			if strings.TrimSpace(line) == "}" {
-				inJSON = false
-			}
+			inJSON = strings.TrimSpace(line) != "}"
 			continue
 		}
 
-		if strings.HasPrefix(trimmed, "PLAY RECAP") {
-			inRecap = true
-			collectingDiff = false
-			pendingDiff = nil
-			continue
-		}
-		if inRecap {
-			if m := recapRE.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
-				summaries = append(summaries, HostSummary{
-					Host: m[1],
-					TaskCounters: store.TaskCounters{
-						Ok: atoi(m[2]), Changed: atoi(m[3]), Unreachable: atoi(m[4]),
-						Failed: atoi(m[5]), Skipped: atoi(m[6]), Rescued: atoi(m[7]), Ignored: atoi(m[8]),
-					},
-				})
+		trimmed := strings.TrimLeft(line, " ")
+		switch {
+		case strings.HasPrefix(trimmed, "PLAY RECAP"):
+			inRecap, collectingDiff, pendingDiff = true, false, nil
+		case inRecap:
+			if summary, ok := parseRecapLine(line); ok {
+				summaries = append(summaries, summary)
 			}
-			continue
-		}
-
-		if strings.HasPrefix(trimmed, "PLAY [") {
-			currentTask = ""
-			collectingDiff = false
-			pendingDiff = nil
-			continue
-		}
-		if strings.HasPrefix(trimmed, "TASK [") {
-			if end := strings.Index(trimmed, "]"); end > 0 {
-				currentTask = strings.TrimSpace(trimmed[len("TASK ["):end])
-			} else {
-				currentTask = ""
+		case strings.HasPrefix(trimmed, "PLAY ["):
+			currentTask, collectingDiff, pendingDiff = "", false, nil
+		case strings.HasPrefix(trimmed, "TASK ["):
+			currentTask = taskName(trimmed)
+			collectingDiff, pendingDiff = false, nil
+		default:
+			if tr, ok, multiLine := parseResultLine(line, trimmed, currentTask); ok {
+				flushDiff(&tr)
+				inJSON = multiLine
+				tasks = append(tasks, tr)
+				continue
 			}
-			collectingDiff = false
-			pendingDiff = nil
-			continue
-		}
-
-		if m := resultRE.FindStringSubmatch(trimmed); m != nil {
-			status := m[1]
-			switch status {
-			case "fatal", "failed", "CRITICAL":
-				status = "failed"
-			case "skipping", "skipped":
-				status = "skipped"
+			// A diff block starts at "--- ", "+++ " or "@@ " and runs until
+			// the next result or structural line.
+			collectingDiff = collectingDiff || strings.HasPrefix(trimmed, "--- ") ||
+				strings.HasPrefix(trimmed, "+++ ") || strings.HasPrefix(trimmed, "@@ ")
+			if collectingDiff {
+				pendingDiff = append(pendingDiff, line)
 			}
-			tr := TaskResult{Task: currentTask, Host: m[2], Status: status}
-			if status == "failed" {
-				if mm := msgRE.FindStringSubmatch(line); mm != nil {
-					tr.Error = unquoteJSONString(mm[1])
-				}
-			}
-			flushDiff(&tr)
-			// Multi-line JSON body after "=> {".
-			if strings.Contains(line, "=> {") && !jsonBalanced(line) {
-				inJSON = true
-			}
-			tasks = append(tasks, tr)
-			continue
-		}
-
-		// Diff block: starts at "--- ", "+++ " or "@@ " and runs until the
-		// next result or structural line. Diff lines may be indented (context)
-		// or start with +/-/@.
-		if strings.HasPrefix(trimmed, "--- ") || strings.HasPrefix(trimmed, "+++ ") || strings.HasPrefix(trimmed, "@@ ") {
-			collectingDiff = true
-			pendingDiff = append(pendingDiff, line)
-			continue
-		}
-		if collectingDiff {
-			pendingDiff = append(pendingDiff, line)
-			continue
 		}
 	}
 	return summaries, tasks
+}
+
+func parseRecapLine(line string) (HostSummary, bool) {
+	m := recapRE.FindStringSubmatch(strings.TrimSpace(line))
+	if m == nil {
+		return HostSummary{}, false
+	}
+	return HostSummary{
+		Host: m[1],
+		TaskCounters: store.TaskCounters{
+			Ok: atoi(m[2]), Changed: atoi(m[3]), Unreachable: atoi(m[4]),
+			Failed: atoi(m[5]), Skipped: atoi(m[6]), Rescued: atoi(m[7]), Ignored: atoi(m[8]),
+		},
+	}, true
+}
+
+func taskName(trimmed string) string {
+	if end := strings.Index(trimmed, "]"); end > 0 {
+		return strings.TrimSpace(trimmed[len("TASK ["):end])
+	}
+	return ""
+}
+
+// parseResultLine reports whether line is a result line, and whether a
+// multi-line JSON body follows it.
+func parseResultLine(line, trimmed, currentTask string) (TaskResult, bool, bool) {
+	m := resultRE.FindStringSubmatch(trimmed)
+	if m == nil {
+		return TaskResult{}, false, false
+	}
+	status := m[1]
+	switch status {
+	case "fatal", "failed", "CRITICAL":
+		status = "failed"
+	case "skipping", "skipped":
+		status = "skipped"
+	}
+	tr := TaskResult{Task: currentTask, Host: m[2], Status: status}
+	if status == "failed" {
+		if mm := msgRE.FindStringSubmatch(line); mm != nil {
+			tr.Error = unquoteJSONString(mm[1])
+		}
+	}
+	return tr, true, strings.Contains(line, "=> {") && !jsonBalanced(line)
 }
 
 // jsonBalanced reports whether all braces in the line are balanced, i.e. the

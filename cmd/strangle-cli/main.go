@@ -186,133 +186,143 @@ func expiryText(e *time.Time) string {
 	return "expires " + e.Format("2006-01-02 15:04:05")
 }
 
+// tokenFlags holds the values bound to the token subcommands' flags.
+type tokenFlags struct {
+	serverConfigPath string
+	user             string
+	org              string
+	collection       string
+	ttl              time.Duration
+}
+
 func tokenCmd() *cobra.Command {
+	f := &tokenFlags{}
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Manage API tokens for user-linked CLIs and integrations (stored in the database).",
 	}
 	// The tokens live in the configured database, so the subcommands need
 	// the server file to find the DSN.
-	var serverConfigPath string
-	cmd.PersistentFlags().StringVarP(&serverConfigPath, "server-config", "s",
+	cmd.PersistentFlags().StringVarP(&f.serverConfigPath, "server-config", "s",
 		"config/server.yml", "path to the server configuration file")
-
-	var user string
-	var org string
-	var collection string
-	var ttl time.Duration
 
 	create := &cobra.Command{
 		Use:   "create <name>",
 		Short: "Create an API token scoped to an org and collection; the raw value is shown exactly once.",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if user == "" {
-				return errors.New("provide the owning user with --user")
-			}
-			if org == "" {
-				return errors.New("provide the org with --org")
-			}
-			if collection == "" {
-				return errors.New("provide the collection with --collection")
-			}
-			d, err := openDB(serverConfigPath)
-			if err != nil {
-				return err
-			}
-			ctx := context.Background()
-			if err := requireUser(d, ctx, user); err != nil {
-				return err
-			}
-			raw, tok, err := d.Tokens().Create(ctx, user, org, collection, args[0], ttl)
-			if err != nil {
-				return err
-			}
-			// The raw value goes to stdout (so it can be captured with
-			// $()); everything else goes to stderr.
-			fmt.Fprintln(cmd.OutOrStdout(), raw)
-			fmt.Fprintf(cmd.ErrOrStderr(), "created token %q for user %s in %s/%s (%s)\n",
-				tok.Name, user, org, collection, expiryText(tok.Expires))
-			return nil
-		},
+		RunE:  f.create,
 	}
-	create.Flags().StringVar(&user, "user", "", "the user the token belongs to (required)")
-	create.Flags().StringVar(&org, "org", "", "the org the token is scoped to (required)")
-	create.Flags().StringVar(&collection, "collection", "", "the collection the token is scoped to (required)")
-	create.Flags().DurationVar(&ttl, "ttl", 0, "token lifetime (e.g. 72h); 0 means no expiry")
+	create.Flags().StringVar(&f.user, "user", "", "the user the token belongs to (required)")
+	create.Flags().StringVar(&f.org, "org", "", "the org the token is scoped to (required)")
+	create.Flags().StringVar(&f.collection, "collection", "", "the collection the token is scoped to (required)")
+	create.Flags().DurationVar(&f.ttl, "ttl", 0, "token lifetime (e.g. 72h); 0 means no expiry")
 
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List API tokens, optionally filtered by user, org and collection.",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			d, err := openDB(serverConfigPath)
-			if err != nil {
-				return err
-			}
-			ctx := context.Background()
-			owner := ""
-			if user != "" {
-				if err := requireUser(d, ctx, user); err != nil {
-					return err
-				}
-				owner = user
-			}
-			toks, err := d.Tokens().List(ctx, owner, org, collection)
-			if err != nil {
-				return err
-			}
-			for _, t := range toks {
-				expiry := expiryText(t.Expires)
-				last := "never used"
-				if t.LastUsedAt != nil {
-					last = "last used " + t.LastUsedAt.Format("2006-01-02 15:04:05")
-				}
-				name := t.Owner
-				if name == "" {
-					name = owner
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					name, t.Org, t.Collection, t.Name, t.Prefix, expiry, last)
-			}
-			return nil
-		},
+		RunE:  f.list,
 	}
-	list.Flags().StringVar(&user, "user", "", "only list this user's tokens")
-	list.Flags().StringVar(&org, "org", "", "only list tokens for this org")
-	list.Flags().StringVar(&collection, "collection", "", "only list tokens for this collection")
+	list.Flags().StringVar(&f.user, "user", "", "only list this user's tokens")
+	list.Flags().StringVar(&f.org, "org", "", "only list tokens for this org")
+	list.Flags().StringVar(&f.collection, "collection", "", "only list tokens for this collection")
 
 	remove := &cobra.Command{
 		Use:   "remove <name>",
 		Short: "Revoke an API token.",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if user == "" {
-				return errors.New("provide the owning user with --user")
-			}
-			if org == "" || collection == "" {
-				return errors.New("provide the token's scope with --org and --collection")
-			}
-			d, err := openDB(serverConfigPath)
-			if err != nil {
-				return err
-			}
-			if err := d.Tokens().Remove(context.Background(), user, org, collection, args[0]); err != nil {
-				if errors.Is(err, auth.ErrNotFound) {
-					return fmt.Errorf("token %q not found for user %q in %s/%s", args[0], user, org, collection)
-				}
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "removed token %q\n", args[0])
-			return nil
-		},
+		RunE:  f.remove,
 	}
-	remove.Flags().StringVar(&user, "user", "", "the user that owns the token (required)")
-	remove.Flags().StringVar(&org, "org", "", "the org the token is scoped to (required)")
-	remove.Flags().StringVar(&collection, "collection", "", "the collection the token is scoped to (required)")
+	remove.Flags().StringVar(&f.user, "user", "", "the user that owns the token (required)")
+	remove.Flags().StringVar(&f.org, "org", "", "the org the token is scoped to (required)")
+	remove.Flags().StringVar(&f.collection, "collection", "", "the collection the token is scoped to (required)")
 
 	cmd.AddCommand(create, list, remove)
 	return cmd
+}
+
+func (f *tokenFlags) create(cmd *cobra.Command, args []string) error {
+	if f.user == "" {
+		return errors.New("provide the owning user with --user")
+	}
+	if f.org == "" {
+		return errors.New("provide the org with --org")
+	}
+	if f.collection == "" {
+		return errors.New("provide the collection with --collection")
+	}
+	d, err := openDB(f.serverConfigPath)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	if err := requireUser(d, ctx, f.user); err != nil {
+		return err
+	}
+	raw, tok, err := d.Tokens().Create(ctx, f.user, f.org, f.collection, args[0], f.ttl)
+	if err != nil {
+		return err
+	}
+	// The raw value goes to stdout (so it can be captured with $());
+	// everything else goes to stderr.
+	fmt.Fprintln(cmd.OutOrStdout(), raw)
+	fmt.Fprintf(cmd.ErrOrStderr(), "created token %q for user %s in %s/%s (%s)\n",
+		tok.Name, f.user, f.org, f.collection, expiryText(tok.Expires))
+	return nil
+}
+
+func (f *tokenFlags) list(cmd *cobra.Command, _ []string) error {
+	d, err := openDB(f.serverConfigPath)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	owner := ""
+	if f.user != "" {
+		if err := requireUser(d, ctx, f.user); err != nil {
+			return err
+		}
+		owner = f.user
+	}
+	toks, err := d.Tokens().List(ctx, owner, f.org, f.collection)
+	if err != nil {
+		return err
+	}
+	for _, t := range toks {
+		expiry := expiryText(t.Expires)
+		last := "never used"
+		if t.LastUsedAt != nil {
+			last = "last used " + t.LastUsedAt.Format("2006-01-02 15:04:05")
+		}
+		name := t.Owner
+		if name == "" {
+			name = owner
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			name, t.Org, t.Collection, t.Name, t.Prefix, expiry, last)
+	}
+	return nil
+}
+
+func (f *tokenFlags) remove(cmd *cobra.Command, args []string) error {
+	if f.user == "" {
+		return errors.New("provide the owning user with --user")
+	}
+	if f.org == "" || f.collection == "" {
+		return errors.New("provide the token's scope with --org and --collection")
+	}
+	d, err := openDB(f.serverConfigPath)
+	if err != nil {
+		return err
+	}
+	if err := d.Tokens().Remove(context.Background(), f.user, f.org, f.collection, args[0]); err != nil {
+		if errors.Is(err, auth.ErrNotFound) {
+			return fmt.Errorf("token %q not found for user %q in %s/%s", args[0], f.user, f.org, f.collection)
+		}
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "removed token %q\n", args[0])
+	return nil
 }
 
 // collectionCmd manages user-to-collection memberships. Once the first
