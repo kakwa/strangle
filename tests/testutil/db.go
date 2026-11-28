@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // register the pgx database/sql driver
-	"github.com/kakwa/strangle/store"
+	"github.com/kakwa/strangle/model"
 )
 
 var dbCounter atomic.Uint64

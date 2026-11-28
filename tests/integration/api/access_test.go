@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/playbook_applier"
-	"github.com/kakwa/strangle/store"
+	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
 	"go.uber.org/zap"
 )
@@ -19,7 +19,7 @@ import (
 // newAccessTestServer builds an authenticated server with two collections and
 // the supplied membership store.
 func newAccessTestServer(st store.Store, users auth.UserStore, tokens auth.TokenStore, access auth.CollectionAccess, opts ...api.Option) *api.Server {
-	apr := playbook_applier.NewAnsible(orgTargets, stubExecutor{}, st, zap.NewNop())
+	apr := ansible_playbook_wrapper.NewAnsible(orgTargets, stubExecutor{}, st, zap.NewNop())
 	opts = append([]api.Option{api.WithCollectionAccess(access)}, opts...)
 	return api.New("test", apr, st, nil, nil, nil, users, tokens, "", zap.NewNop(), opts...)
 }

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kakwa/strangle/store"
+	"github.com/kakwa/strangle/model"
 )
 
 func seedHostRun(t *testing.T, st *store.DB, id uint64, target string, finished time.Time, hosts []string) {

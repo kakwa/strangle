@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/playbook_applier"
-	"github.com/kakwa/strangle/store"
+	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
 	"go.uber.org/zap"
 )
@@ -19,7 +19,7 @@ import (
 // newTokenTestServer builds a server with DB-backed user and token stores.
 func newTokenTestServer(t *testing.T, d *store.DB) *api.Server {
 	t.Helper()
-	apr := playbook_applier.NewAnsible(orgTargets, stubExecutor{}, d, zap.NewNop())
+	apr := ansible_playbook_wrapper.NewAnsible(orgTargets, stubExecutor{}, d, zap.NewNop())
 	return api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "", zap.NewNop())
 }
 
@@ -210,7 +210,7 @@ func TestStaticTokenCannotManageTokens(t *testing.T) {
 	d := testutil.OpenDB(t, "server")
 	defer d.Close()
 	seedUser(t, d.Users(), "alice", "s3cret")
-	apr := playbook_applier.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
+	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
 	s := api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "sekrit", zap.NewNop())
 
 	path := "/api/v1/orgs/default/collections/home/tokens"

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/kakwa/strangle/store"
+	"github.com/kakwa/strangle/model"
 	"github.com/labstack/echo/v5"
 )
 

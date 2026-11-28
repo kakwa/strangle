@@ -10,7 +10,7 @@ client and the user/token/collection administration commands).
 strangle-server serve (master)
   ├── config: server.yml, collection.yml, per-target strangle.yml
   ├── collection_manager.Manager: git-backed targets (clone/pin/sync/reload)
-  ├── worker.Manager: spawns and supervises the worker pool
+  ├── jobmanager.Manager: spawns and supervises the worker pool
   ├── scheduler + River client: enqueues playbook runs
   └── HTTP server: /api/v1 and the embedded web UI
 
@@ -30,7 +30,7 @@ named `worker-<id>.sock`. The directory and stale sockets are removed on stop.
 
 ## The worker protocol
 
-`worker` defines a two-method JSON-RPC service on the worker's unix
+`jobworker` defines a two-method JSON-RPC service on the worker's unix
 socket (`rpc_*.go`). It uses only the standard library (`net/rpc` with the
 `net/rpc/jsonrpc` codec): there is no schema and no generated code.
 
@@ -50,7 +50,7 @@ busy until the run finishes, so the next run cannot overlap it.
 
 ## Worker supervision
 
-The `worker.Manager` keeps the pool alive:
+The `jobmanager.Manager` keeps the pool alive:
 
 - A health `Ping` goes to every worker every 10 seconds (10 s timeout).
 - Two consecutive failed pings kill a live process; an unexpected exit is
@@ -72,9 +72,9 @@ the store.
 ## Job flow
 
 Runs flow through a postgres-backed [River](https://github.com/riverqueue/river)
-queue (`queue`):
+queue (`jobqueue`):
 
-- The scheduler (`scheduler`) owns one timer per (target, playbook)
+- The scheduler in `jobqueue` owns one timer per (target, playbook)
   pair. A job's `schedule` is a robfig/cron v3 expression (or descriptor), or
   it inherits the server fallback; it waits for its first tick after the
   master starts. The live job list is reconciled every ten seconds, so a git
@@ -95,7 +95,7 @@ queue (`queue`):
 
 ## The applier
 
-`playbook_applier` receives the run from a River worker, dispatches it to the
+`ansible_playbook_wrapper` receives the run from a River worker, dispatches it to the
 worker pool through the `Executor` interface, parses the captured output
 (recap, per-task status, diffs, errors), parses the target's inventory in
 `inventory.go`, and records everything through the `store.Store` interface.
@@ -122,7 +122,7 @@ Hosts are keyed by `target + name`, so the same host name in two targets is
 two distinct hosts. The web UI merges same-named hosts across targets when
 rendering a single host table.
 
-`maintenance` runs retention in the master as a ticker-driven task.
+`housekeeping` runs retention in the master as a ticker-driven task.
 It calls `PruneRuns` once at startup and then on the configured interval,
 using the server policy or a per-collection override. Only finished runs are
 eligible; queued and running runs stay so a job cannot recreate a purged

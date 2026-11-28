@@ -9,12 +9,12 @@ import (
 	"testing"
 
 	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/playbook_applier"
+	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/tests/testutil"
 	"go.uber.org/zap"
 )
 
-// stubExecutor satisfies playbook_applier.Executor. The HTTP server does not execute
+// stubExecutor satisfies ansible_playbook_wrapper.Executor. The HTTP server does not execute
 // playbooks; it only records their results in the store.
 type stubExecutor struct{}
 
@@ -27,7 +27,7 @@ func (stubExecutor) RunPlaybook(context.Context, string, string, string, ...stri
 func newTestServer(t *testing.T) *api.Server {
 	t.Helper()
 	st := testutil.OpenDB(t, "server")
-	apr := playbook_applier.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
+	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
 	return api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop())
 }
 

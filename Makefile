@@ -8,7 +8,10 @@ export PKG_CONFIG := $(CURDIR)/scripts/pkg-config-cpy
 # swaggo/swag v2, golangci-lint and govulncheck are pinned as Go tools in
 # go.mod; invoke them via `go tool`.
 SWAG := $(GO) tool swag
-SWAG_ARGS := init --v3.1 -g api/openapi_general.go -d . -o ./api/docs --parseDependency
+# Search dirs are listed explicitly: with Go packages under api/, controller/,
+# model/, config/, common/ and cmd/, swag would see duplicate type names when
+# starting from the repository root and generate mangled schema names.
+SWAG_ARGS := init --v3.1 -g openapi_general.go -d ./api,./controller,./model,./config,./common,./cmd,./tests -o ./api/docs --parseDependency
 LINT := $(GO) tool golangci-lint
 VULN := $(GO) tool govulncheck
 

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/kakwa/strangle/auth"
+	"github.com/kakwa/strangle/common/auth"
 )
 
 func TestUserStoreCRUD(t *testing.T) {

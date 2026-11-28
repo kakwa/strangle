@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/cfg"
-	"github.com/kakwa/strangle/playbook_applier"
-	"github.com/kakwa/strangle/store"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
 	"go.uber.org/zap"
 )
@@ -36,7 +36,7 @@ var orgTargets = []cfg.TargetConfig{
 }
 
 func newOrgServer(st store.Store, opts ...api.Option) *api.Server {
-	apr := playbook_applier.NewAnsible(orgTargets, stubExecutor{}, st, zap.NewNop())
+	apr := ansible_playbook_wrapper.NewAnsible(orgTargets, stubExecutor{}, st, zap.NewNop())
 	return api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop(), opts...)
 }
 

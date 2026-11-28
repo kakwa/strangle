@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/kakwa/strangle/collection_manager"
+	"github.com/kakwa/strangle/controller/collection_manager"
 	"github.com/labstack/echo/v5"
 )
 

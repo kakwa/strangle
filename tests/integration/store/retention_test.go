@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kakwa/strangle/store"
+	"github.com/kakwa/strangle/model"
 )
 
 func seedRetentionRun(t *testing.T, st *store.DB, id uint64, target, state string, finished time.Time) {

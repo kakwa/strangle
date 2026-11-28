@@ -32,9 +32,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/cfg"
-	"github.com/kakwa/strangle/store"
+	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/model"
 )
 
 type options struct {

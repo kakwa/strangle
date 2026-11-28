@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/playbook_applier"
-	"github.com/kakwa/strangle/store"
+	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
 	"go.uber.org/zap"
 )
@@ -20,7 +20,7 @@ import (
 // An empty users table keeps the API open.
 func newAuthTestServer(t *testing.T, d *store.DB) *api.Server {
 	t.Helper()
-	apr := playbook_applier.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
+	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
 	return api.New("test", apr, d, nil, nil, nil, d.Users(), nil, "", zap.NewNop())
 }
 
@@ -182,7 +182,7 @@ func TestLoginFlow(t *testing.T) {
 
 func newHookAuthTestServer(t *testing.T, d *store.DB, syncer api.Syncer, token string) *api.Server {
 	t.Helper()
-	apr := playbook_applier.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
+	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
 	return api.New("test", apr, d, nil, nil, syncer, d.Users(), nil, token, zap.NewNop())
 }
 

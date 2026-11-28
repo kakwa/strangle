@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kakwa/strangle/cfg"
-	"github.com/kakwa/strangle/store"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
 )
 

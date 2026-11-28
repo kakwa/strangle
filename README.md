@@ -21,7 +21,7 @@ The server binary (`strangle-server serve`) owns the configuration, the HTTP API
 and the schedule. It spawns a pool of worker child processes
 (`strangle-server worker`), each owning one embedded Ansible interpreter, and
 dispatches playbook runs to them over unix sockets using a small JSON-RPC
-protocol in `worker` (no code generation).
+protocol in `jobworker` (no code generation).
 A master supervises the workers: health pings and automatic restarts with
 backoff.
 
@@ -45,25 +45,34 @@ user certificates signed by a local CA or by Vault through AppRole.
 
 ## Layout
 
+The Go code follows an MVC-style layout: `api` is the HTTP view, `controller`
+holds the application services, `model` holds domain data and persistence.
+`cmd` contains the binaries, `ui` the web frontend, `common` shared helpers and
+`tests` the test suites. The remaining top-level directories hold non-Go/non-TS
+assets.
+
 ```
 cmd/strangle-server/ server entrypoint: config, wiring, worker subcommand, graceful shutdown
 cmd/strangle-cli/    client entrypoint: API client and account/token/access commands
-api/                 HTTP API: Echo transport, auth middleware, routes,
+api/                 HTTP API (view): Echo transport, auth middleware, routes,
                      OpenAPI docs and the built-in UI
   docs/              generated OpenAPI 3.1 package (swaggo)
-auth/                local accounts, sessions, scoped tokens and collection access
-cfg/                 YAML config: server.yml, collection.yml, per-target strangle.yml
-collection_manager/  git-backed targets: clone, pin to tracked ref, sync, reload
-git/                 in-process git operations (go-git), no system git binary
-logging/             zap logger construction
-maintenance/         periodic run retention and stale-host cleanup
-playbook_applier/    embedded CPython runner, output parser and result recording
-queue/               postgres-backed River job queue for playbook runs
-sandbox/             Landlock sandboxing for worker child processes
-scheduler/           runs each job on its own schedule (live job list)
-ssh/                 Go-managed persistent SSH connections with host-key policies
-store/               GORM store (PostgreSQL or SQLite), run records and shared value types
-worker/              worker pool, JSON-RPC transport and the worker service
+controller/          application services (orchestration)
+  ansible_playbook_wrapper/  embedded CPython runner, output parser and result recording
+  collection_manager/        git-backed targets: clone, pin to tracked ref, sync, reload
+    git/                     in-process git operations (go-git), no system git binary
+  housekeeping/              periodic run retention and stale-host cleanup
+  jobmanager/                master-side worker pool: spawn, supervise, dispatch
+  jobqueue/                  cron schedules and the postgres-backed River job queue
+  jobworker/                 worker-side JSON-RPC service and embedded interpreter
+  ssh/                       Go-managed persistent SSH connections with host-key policies
+common/
+  auth/                local accounts, sessions, scoped tokens and collection access
+  jobprotocol/         shared master/worker JSON-RPC messages
+  logging/             zap logger construction
+  sandboxing/          Landlock sandboxing for worker child processes
+model/               GORM store (PostgreSQL or SQLite), run records and shared value types
+                     (the `store` package lives directly in this directory)
 tests/
   integration/       DB, API, queue and Ansible suites (external test packages)
   testutil/          shared test helpers (store setup, JSON fixtures)
@@ -87,7 +96,8 @@ tests/
     secret.txt               the collection's own secret
 ui/                  React (Vite) web UI, styled with Mantine; built assets are
                      embedded into the binary (go:embed)
-config/              base configuration, loaded by default
+config/              YAML configuration and its Go loader (the `cfg` package)
+  config.go            structs and loading for server.yml, collection.yml and per-target strangle.yml
   server.yml           process-level settings (listen address, schedule, DSN)
   collection.yml       the list of Ansible projects (targets) to apply
 ```

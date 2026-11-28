@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kakwa/strangle/cfg"
+	"github.com/kakwa/strangle/config"
 	"github.com/spf13/cobra"
 )
 

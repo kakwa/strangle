@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/kakwa/strangle/ssh"
-	"github.com/kakwa/strangle/store"
+	"github.com/kakwa/strangle/controller/ssh"
+	"github.com/kakwa/strangle/model"
 	"github.com/labstack/echo/v5"
 )
 

@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/cfg"
-	"github.com/kakwa/strangle/collection_manager"
-	"github.com/kakwa/strangle/playbook_applier"
-	"github.com/kakwa/strangle/ssh"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangle/controller/collection_manager"
+	"github.com/kakwa/strangle/controller/ssh"
 	"github.com/kakwa/strangle/tests/testutil"
 	"go.uber.org/zap"
 )
@@ -52,10 +52,10 @@ func (f *fakeSyncer) Sync(_ context.Context, target, branch string) (string, boo
 
 func (f *fakeSyncer) Targets() []cfg.TargetConfig { return f.targets }
 
-func newSyncTestServer(t *testing.T, syncer api.Syncer, token string) (*api.Server, *playbook_applier.Ansible) {
+func newSyncTestServer(t *testing.T, syncer api.Syncer, token string) (*api.Server, *ansible_playbook_wrapper.Ansible) {
 	t.Helper()
 	st := testutil.OpenDB(t, "server")
-	apr := playbook_applier.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
+	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
 	s := api.New("test", apr, st, nil, nil, syncer, nil, nil, token, zap.NewNop())
 	return s, apr
 }
@@ -177,7 +177,7 @@ func writeFixture(t *testing.T, path, content string) {
 func newSSHServer(t *testing.T, pool *ssh.Multi) *api.Server {
 	t.Helper()
 	st := testutil.OpenDB(t, "server")
-	apr := playbook_applier.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
+	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
 	return api.New("test", apr, st, pool, nil, nil, nil, nil, "", zap.NewNop())
 }
 
@@ -335,7 +335,7 @@ func TestSpaFallback(t *testing.T) {
 func TestListenAndServe(t *testing.T) {
 	st := testutil.OpenDB(t, "server")
 	s := api.New("127.0.0.1:0",
-		playbook_applier.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop()),
+		ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop()),
 		st, nil, nil, nil, nil, nil, "", zap.NewNop())
 
 	ctx, cancel := context.WithCancel(context.Background())

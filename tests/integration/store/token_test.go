@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kakwa/strangle/auth"
+	"github.com/kakwa/strangle/common/auth"
 	"github.com/kakwa/strangle/tests/testutil"
 )
 

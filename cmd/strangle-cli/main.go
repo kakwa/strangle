@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/cfg"
-	"github.com/kakwa/strangle/store"
+	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/model"
 	"github.com/spf13/cobra"
 )
 
@@ -317,7 +317,7 @@ func tokenCmd() *cobra.Command {
 
 // collectionCmd manages user-to-collection memberships. Once the first
 // membership exists, only members can see and use their collections;
-// until then every authenticated user has access (see auth/access.go).
+// until then every authenticated user has access (see common/auth/access.go).
 func collectionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "collection",

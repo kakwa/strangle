@@ -17,18 +17,18 @@ import (
 	"time"
 
 	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/auth"
-	"github.com/kakwa/strangle/cfg"
-	"github.com/kakwa/strangle/collection_manager"
-	"github.com/kakwa/strangle/logging"
-	"github.com/kakwa/strangle/maintenance"
-	"github.com/kakwa/strangle/playbook_applier"
-	"github.com/kakwa/strangle/queue"
-	"github.com/kakwa/strangle/sandbox"
-	"github.com/kakwa/strangle/scheduler"
-	"github.com/kakwa/strangle/ssh"
-	"github.com/kakwa/strangle/store"
-	"github.com/kakwa/strangle/worker"
+	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/common/logging"
+	"github.com/kakwa/strangle/common/sandboxing"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangle/controller/collection_manager"
+	"github.com/kakwa/strangle/controller/housekeeping"
+	"github.com/kakwa/strangle/controller/jobmanager"
+	"github.com/kakwa/strangle/controller/jobqueue"
+	"github.com/kakwa/strangle/controller/jobworker"
+	"github.com/kakwa/strangle/controller/ssh"
+	"github.com/kakwa/strangle/model"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 )
@@ -132,18 +132,18 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("resolve executable path: %w", err)
 	}
-	workerOpts := []worker.ManagerOption{}
+	workerOpts := []jobmanager.ManagerOption{}
 	if conf.Server.Sandbox.Enabled {
-		if !sandbox.KernelSupported() {
+		if !sandboxing.KernelSupported() {
 			lg.Warn("Landlock is not supported by this kernel: collection sandboxing will not be enforced")
 		}
-		manifests, err := sandbox.Build(conf.Server.Sandbox, collMgr.Targets(), serverConfigPath, collectionConfigPath)
+		manifests, err := sandboxing.Build(conf.Server.Sandbox, collMgr.Targets(), serverConfigPath, collectionConfigPath)
 		if err != nil {
 			return fmt.Errorf("build sandbox policies: %w", err)
 		}
-		workerOpts = append(workerOpts, worker.WithSandbox(manifests))
+		workerOpts = append(workerOpts, jobmanager.WithSandbox(manifests))
 	}
-	mgr, err := worker.NewManager(ctx, binPath, serverConfigPath, collectionConfigPath, conf.Server.Workers, lg, workerOpts...)
+	mgr, err := jobmanager.NewManager(ctx, binPath, serverConfigPath, collectionConfigPath, conf.Server.Workers, lg, workerOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to start workers: %w", err)
 	}
@@ -157,7 +157,7 @@ func run(cmd *cobra.Command, args []string) error {
 
 	var (
 		d        *store.DB
-		jobQueue *queue.Client
+		jobQueue *jobqueue.Client
 	)
 	// fail stops everything started so far, in reverse order, before
 	// returning err.
@@ -194,14 +194,14 @@ func run(cmd *cobra.Command, args []string) error {
 	var tokens auth.TokenStore = d.Tokens()
 	var access auth.CollectionAccess = d.Access()
 
-	apr := playbook_applier.NewAnsible(collMgr.Targets(), mgr, st, lg)
+	apr := ansible_playbook_wrapper.NewAnsible(collMgr.Targets(), mgr, st, lg)
 
 	// Playbook runs flow through a postgres-backed River queue and a River
 	// client in this process dispatches them to the worker pool. The
 	// scheduler below decides when each individual (target, playbook) pair
 	// runs.
-	jobQueue, err = queue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, target, playbook string, runID uint64, check bool) error {
-		return apr.Trigger(playbook_applier.WithCheck(playbook_applier.WithRunID(ctx, runID), check), target, playbook)
+	jobQueue, err = jobqueue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, target, playbook string, runID uint64, check bool) error {
+		return apr.Trigger(ansible_playbook_wrapper.WithCheck(ansible_playbook_wrapper.WithRunID(ctx, runID), check), target, playbook)
 	}, lg)
 	if err != nil {
 		return fail("failed to initialize job queue: %w", err)
@@ -210,11 +210,11 @@ func run(cmd *cobra.Command, args []string) error {
 
 	// Read the live target list on every reconcile: git-backed targets gain
 	// (or change) their playbooks and schedules only after a sync.
-	jobProvider := func() []scheduler.Job {
-		var jobs []scheduler.Job
+	jobProvider := func() []jobqueue.Job {
+		var jobs []jobqueue.Job
 		for _, t := range collMgr.Targets() {
 			for _, pb := range t.Playbooks {
-				jobs = append(jobs, scheduler.Job{
+				jobs = append(jobs, jobqueue.Job{
 					Target:   t.Name,
 					Playbook: pb.Name,
 					Schedule: pb.Schedule,
@@ -228,7 +228,7 @@ func run(cmd *cobra.Command, args []string) error {
 		if err := st.CreateRun(ctx, &record); err != nil {
 			return err
 		}
-		jobID, err := enqueue.EnqueueRun(ctx, target, playbook, record.ID, false)
+		jobID, err := jobQueue.EnqueueRun(ctx, target, playbook, record.ID, false)
 		if err != nil {
 			return err
 		}
@@ -238,7 +238,7 @@ func run(cmd *cobra.Command, args []string) error {
 		}
 		return nil
 	}
-	sched := scheduler.New(conf.Server.Schedule, jobProvider, runScheduled, lg)
+	sched := jobqueue.New(conf.Server.Schedule, jobProvider, runScheduled, lg)
 	var syncer api.Syncer
 	if collMgr.HasGit() {
 		syncer = collMgr
@@ -253,10 +253,10 @@ func run(cmd *cobra.Command, args []string) error {
 		close(done)
 	}()
 
-	retentionDone := maintenance.Start(ctx,
-		maintenance.NewRetention(st, conf.Server.Retention, collMgr.Targets, lg))
-	cleanupDone := maintenance.Start(ctx,
-		maintenance.NewHostCleanup(st, conf.Server.HostCleanup, collMgr.Targets, lg))
+	retentionDone := housekeeping.Start(ctx,
+		housekeeping.NewRetention(st, conf.Server.Retention, collMgr.Targets, lg))
+	cleanupDone := housekeeping.Start(ctx,
+		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, collMgr.Targets, lg))
 
 	// The queue runs on its own context, not the signal context: a SIGTERM
 	// must not hard-cancel in-flight runs; Stop drains them.
@@ -293,14 +293,14 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// A sandboxed worker is pinned to one collection. Read and apply its
 	// manifest before any SSH manager or embedded interpreter is created,
 	// so no sibling collection's credentials enter this process.
-	var manifest sandbox.Manifest
+	var manifest sandboxing.Manifest
 	if sandboxManifestPath != "" {
 		var err error
-		manifest, err = sandbox.ReadFile(sandboxManifestPath)
+		manifest, err = sandboxing.ReadFile(sandboxManifestPath)
 		if err != nil {
 			return err
 		}
-		sandbox.SetEnv(manifest.Env)
+		sandboxing.SetEnv(manifest.Env)
 	}
 
 	conf, err := cfg.Load(serverConfigPath, collectionConfigPath)
@@ -327,10 +327,10 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	defer func() { _ = lg.Sync() }()
 
 	if sandboxManifestPath != "" {
-		if !sandbox.KernelSupported() {
+		if !sandboxing.KernelSupported() {
 			lg.Warn("Landlock is not supported by this kernel: sandboxing is not enforced")
 		}
-		if err := sandbox.Apply(manifest); err != nil {
+		if err := sandboxing.Apply(manifest); err != nil {
 			return fmt.Errorf("apply sandbox: %w", err)
 		}
 	}
@@ -349,26 +349,26 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	}
 	defer multi.Close()
 
-	runner, err := playbook_applier.NewRunner(multi)
+	runner, err := ansible_playbook_wrapper.NewRunner(multi)
 	if err != nil {
 		return fmt.Errorf("failed to initialize embedded Python: %w", err)
 	}
 	defer runner.Close()
 
-	srv := worker.NewRPCServer(worker.NewServer(runner, multi))
+	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	lg.Info("starting worker", zap.Int("pid", os.Getpid()), zap.String("socket", socketPath))
-	return worker.Serve(ctx, socketPath, srv, lg, 10*time.Second)
+	return jobworker.Serve(ctx, socketPath, srv, lg, 10*time.Second)
 }
 
 // shutdown stops the scheduler, drains the job queue (waiting for in-flight
 // playbook runs to finish and be recorded), then terminates the workers and
 // closes the store in that order: in-progress runs may still be writing to
 // the store while they finish, and they run inside the worker processes.
-func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone <-chan struct{}, mgr *worker.Manager, st store.Store, jobQueue *queue.Client, lg *zap.Logger) {
+func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone <-chan struct{}, mgr *jobmanager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) {
 	stop()
 	<-done
 	<-retentionDone
