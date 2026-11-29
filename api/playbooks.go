@@ -18,11 +18,13 @@ import (
 const maxPlaybookFileBytes = 1 << 20
 
 type playbookInfo struct {
-	Name       string     `json:"name"`
-	Playbook   string     `json:"playbook"`
-	Inventory  string     `json:"inventory"`
-	LastStatus string     `json:"last_status,omitempty"`
-	LastRunAt  *time.Time `json:"last_run_at,omitempty"`
+	Name        string     `json:"name"`
+	Playbook    string     `json:"playbook"`
+	Inventory   string     `json:"inventory"`
+	LastStatus  string     `json:"last_status,omitempty"`
+	LastRunAt   *time.Time `json:"last_run_at,omitempty"`
+	Hosts       int        `json:"hosts"`
+	FailedHosts int        `json:"failed_hosts"`
 }
 
 // CollectionPlaybooks godoc
@@ -70,6 +72,8 @@ func (a *API) CollectionPlaybooks(c *echo.Context) error {
 			infos[i].LastStatus = map[bool]string{true: "ok", false: "failed"}[run.Success]
 			at := run.FinishedAt
 			infos[i].LastRunAt = &at
+			infos[i].Hosts = run.Hosts
+			infos[i].FailedHosts = run.FailedHosts
 		}
 	}
 	page, err := paginate(r, infos, defaultListLimit,
@@ -177,8 +181,22 @@ type runInfo struct {
 	Hosts       int                 `json:"hosts"`
 	FailedHosts int                 `json:"failed_hosts"`
 	Check       bool                `json:"check,omitempty"`
+	Comment     string              `json:"comment,omitempty"`
+	Limit       string              `json:"limit,omitempty"`
 	Logs        []store.PlaybookLog `json:"logs,omitempty"`
 	Errors      []store.PlaybookLog `json:"errors,omitempty"`
+}
+
+// newRunInfo copies a run record into the list summary, leaving out the full
+// captured output (which the detail endpoints serve on demand).
+func newRunInfo(run store.RunRecord) runInfo {
+	return runInfo{
+		ID: run.ID, Playbook: run.Playbook, StartedAt: run.StartedAt,
+		FinishedAt: run.FinishedAt, DurationMS: run.DurationMS,
+		ExitCode: run.ExitCode, Success: run.Success, State: run.State,
+		Hosts: run.Hosts, FailedHosts: run.FailedHosts, Check: run.Check,
+		Comment: run.Comment, Limit: run.Limit, Logs: run.Logs, Errors: run.Errors,
+	}
 }
 
 // CollectionRuns godoc
@@ -214,13 +232,7 @@ func (a *API) CollectionRuns(c *echo.Context) error {
 		if run.Target != coll {
 			continue
 		}
-		infos = append(infos, runInfo{
-			ID: run.ID, Playbook: run.Playbook, StartedAt: run.StartedAt,
-			FinishedAt: run.FinishedAt, DurationMS: run.DurationMS,
-			ExitCode: run.ExitCode, Success: run.Success, State: run.State,
-			Hosts: run.Hosts, FailedHosts: run.FailedHosts, Check: run.Check,
-			Logs: run.Logs, Errors: run.Errors,
-		})
+		infos = append(infos, newRunInfo(run))
 	}
 	page, err := paginate(c.Request(), infos, defaultListLimit,
 		func(run runInfo) cursorKey { return numericKey(run.ID) })

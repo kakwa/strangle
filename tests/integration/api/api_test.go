@@ -283,6 +283,9 @@ func TestCollectionScopedResources(t *testing.T) {
 	if byName["site"].LastStatus != "ok" || byName["site"].LastRunAt == nil {
 		t.Errorf("site playbook = %+v, want last_status ok with a run time", byName["site"])
 	}
+	if byName["site"].Hosts != 1 || byName["site"].FailedHosts != 0 {
+		t.Errorf("site playbook = %+v, want host counts from the latest run", byName["site"])
+	}
 	if byName["other"].LastStatus != "ok" {
 		t.Errorf("other playbook = %+v, want last_status ok", byName["other"])
 	}

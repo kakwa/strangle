@@ -23,6 +23,11 @@ type RunRecord struct {
 	Canceled bool `json:"canceled,omitempty"`
 	// Check records a dry run triggered with --check.
 	Check bool `json:"check,omitempty"`
+	// Comment is the optional note supplied by a manual trigger.
+	Comment string `gorm:"size:1024" json:"comment,omitempty"`
+	// Limit is the Ansible host pattern this run was restricted to. Host-scoped
+	// triggers always set it to the host named in the URL.
+	Limit string `gorm:"column:host_limit;size:512" json:"limit,omitempty"`
 	// JobID is the queue job that executes this run, when available.
 	JobID string `gorm:"size:64;index" json:"job_id,omitempty"`
 	// Inventory is the inventory file/path used by this run. Together with

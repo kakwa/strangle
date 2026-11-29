@@ -51,6 +51,20 @@ func checkFrom(ctx context.Context) bool {
 	return check
 }
 
+type limitKey struct{}
+
+// WithLimit attaches an Ansible host pattern to one run. Manual triggers store
+// the pattern on the run record; callers that execute a run directly can use
+// this helper instead.
+func WithLimit(ctx context.Context, limit string) context.Context {
+	return context.WithValue(ctx, limitKey{}, limit)
+}
+
+func limitFrom(ctx context.Context) string {
+	limit, _ := ctx.Value(limitKey{}).(string)
+	return limit
+}
+
 // Ansible applies playbooks for every configured target by dispatching each
 // run to a worker process and records the results in a model.
 type Ansible struct {
@@ -244,7 +258,11 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	started := time.Now().UTC()
 	a.markRunning(ctx, id, started)
 	check := checkFrom(ctx)
-	result, runErr := a.exec.RunPlaybook(ctx, target.Name, sshScope, pb.WorkingDir, pb.Args(check)...)
+	limit := limitFrom(ctx)
+	if limit == "" {
+		limit = a.storedRunLimit(ctx, id)
+	}
+	result, runErr := a.exec.RunPlaybook(ctx, target.Name, sshScope, pb.WorkingDir, pb.ArgsWithLimit(check, limit)...)
 	finished := time.Now().UTC()
 
 	output := result.Output
@@ -441,6 +459,21 @@ func (a *Ansible) markRunning(ctx context.Context, id uint64, started time.Time)
 	if err := a.store.UpdateRun(ctx, record); err != nil {
 		a.dbLogger.Warnw("failed to mark run as running", "run", id, "error", err)
 	}
+}
+
+// storedRunLimit reads the host pattern saved when a manual run was queued.
+// The queue payload intentionally stays small, so the worker looks it up by
+// run ID instead of carrying mutable run metadata through River.
+func (a *Ansible) storedRunLimit(ctx context.Context, id uint64) string {
+	if id == 0 || a.store == nil {
+		return ""
+	}
+	record, err := a.store.Run(ctx, id)
+	if err != nil {
+		a.dbLogger.Warnw("run record not found for in-flight run", "run", id, "error", err)
+		return ""
+	}
+	return record.Limit
 }
 
 // hostStatus reduces a host's per-status counters to a single outcome.

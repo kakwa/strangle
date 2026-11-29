@@ -2,16 +2,21 @@
 
 `strangle-cli` calls the versioned API under
 `/api/v1/orgs/{org}/collections/{collection}`. The org comes from
-`collection.yml` (default `default`) or `--org`. There is no `run` command:
-runs are scheduled, and past runs are read through a host.
+`collection.yml` (default `default`) or `--org`.
 
 ```sh
+strangle-cli run <target>/<playbook> [--comment TEXT] [--check] [--limit HOST]
 strangle-cli hosts [target]
 strangle-cli host <name> <target> --playbook NAME [--limit N]
 strangle-cli hostkeys list <target> --playbook NAME [host]
 strangle-cli hostkeys approve <target> <host> --playbook NAME [--fingerprint SHA256:...]
 strangle-cli hostkeys reject <target> <host> --playbook NAME
 ```
+
+`run` also accepts a bare target plus `--playbook`, or a legacy
+`<target> <playbook>` pair. `--limit` is an Ansible host pattern: use a single
+host name to trigger the playbook only on that host. The host-scoped API
+endpoint does the same from its URL path.
 
 `approve` and `reject` also accept `<target>/<playbook>` instead of a bare
 target plus `--playbook`, and the fingerprint can be a third argument.

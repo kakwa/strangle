@@ -18,6 +18,7 @@ func (s *Server) api() *API {
 		Applier:      s.applier,
 		Store:        s.store,
 		SSH:          s.ssh,
+		Enqueuer:     s.enqueuer,
 		Syncer:       s.syncer,
 		Users:        s.users,
 		Tokens:       s.tokens,
@@ -62,9 +63,17 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	coll.POST("/tokens", api.CreateToken)
 	coll.DELETE("/tokens/:name", api.DeleteToken)
 
+	// --- playbook-scoped run resources -------------------------------------
+	playbook := e.Group(apiPrefix + "/orgs/:org/collections/:collection/playbooks/:playbook")
+	playbook.GET("/runs", api.PlaybookRuns)
+	playbook.POST("/runs", api.TriggerPlaybookRun)
+	playbook.GET("/runs/:run", api.PlaybookRun)
+
 	// --- playbook-scoped host resources ------------------------------------
 	host := e.Group(apiPrefix + "/orgs/:org/collections/:collection/playbooks/:playbook/hosts/:host")
 	host.GET("/hostkeys", api.HostKeys)
 	host.GET("/runs", api.HostRuns)
+	host.POST("/runs", api.TriggerHostRun)
+	host.GET("/runs/:run", api.HostRun)
 	host.PATCH("", api.PatchHost)
 }

@@ -447,9 +447,20 @@ func (p PlaybookConfig) InventoryPath() string {
 // An optional first argument enables Ansible's check (dry-run) mode for one
 // run without changing the collection configuration.
 func (p PlaybookConfig) Args(check ...bool) []string {
+	enabled := len(check) > 0 && check[0]
+	return p.ArgsWithLimit(enabled, "")
+}
+
+// ArgsWithLimit builds the argument list for one run, optionally restricting
+// Ansible to a host pattern with --limit. The pattern is passed as a separate
+// argv element, never through a shell.
+func (p PlaybookConfig) ArgsWithLimit(check bool, limit string) []string {
 	args := []string{"--diff", "-i", p.Inventory}
-	if len(check) > 0 && check[0] {
+	if check {
 		args = append(args, "--check")
+	}
+	if limit != "" {
+		args = append(args, "--limit", limit)
 	}
 
 	if p.Options.User != "" {

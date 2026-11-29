@@ -38,8 +38,7 @@ const (
 )
 
 // RunEnqueuer accepts a request to run one playbook now by enqueueing a River
-// job. The HTTP server no longer exposes manual run endpoints, but the queue
-// is still used by the scheduler in cmd/strangle-server.
+// job. It is used by both the scheduler and the manual run endpoints.
 type RunEnqueuer interface {
 	EnqueueRun(ctx context.Context, target, playbook string, runID uint64, check bool) (string, error)
 }
@@ -88,6 +87,7 @@ type Server struct {
 	applier      *ansible_playbook_wrapper.Ansible
 	store        store.Store
 	ssh          *ssh.Multi
+	enqueuer     RunEnqueuer
 	syncer       Syncer
 	users        auth.UserStore
 	tokens       auth.TokenStore
@@ -120,14 +120,15 @@ var uiFS = func() fs.FS {
 // authentication is enforced as soon as it holds at least one user (see
 // Routes). tokens, when non-nil, is the store of collection-scoped user API
 // tokens. authToken, when non-empty, is a static bearer token accepted on the
-// collection hook only. The run argument is kept for source compatibility
-// and ignored.
-func New(addr string, apr *ansible_playbook_wrapper.Ansible, st store.Store, ssh *ssh.Multi, _ RunEnqueuer, syncer Syncer, users auth.UserStore, tokens auth.TokenStore, authToken string, logger *zap.Logger, opts ...Option) *Server {
+// collection hook only. enqueue may be nil; manual run endpoints then report
+// that triggering is unavailable.
+func New(addr string, apr *ansible_playbook_wrapper.Ansible, st store.Store, ssh *ssh.Multi, enqueue RunEnqueuer, syncer Syncer, users auth.UserStore, tokens auth.TokenStore, authToken string, logger *zap.Logger, opts ...Option) *Server {
 	s := &Server{
 		addr:       addr,
 		applier:    apr,
 		store:      st,
 		ssh:        ssh,
+		enqueuer:   enqueue,
 		syncer:     syncer,
 		users:      users,
 		tokens:     tokens,
@@ -405,6 +406,7 @@ type API struct {
 	Applier      *ansible_playbook_wrapper.Ansible
 	Store        store.Store
 	SSH          *ssh.Multi
+	Enqueuer     RunEnqueuer
 	Syncer       Syncer
 	Users        auth.UserStore
 	Tokens       auth.TokenStore

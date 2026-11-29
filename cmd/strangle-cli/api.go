@@ -34,6 +34,9 @@ type apiOptions struct {
 	playbook         string
 	host             string
 	fingerprint      string
+	comment          string
+	check            bool
+	runLimit         string
 }
 
 type apiClient struct {
@@ -71,7 +74,88 @@ func (l *apiList[T]) UnmarshalJSON(b []byte) error {
 
 // apiCommands returns the CLI subcommands backed by the versioned HTTP API.
 func apiCommands() []*cobra.Command {
-	return []*cobra.Command{hostsCmd(), hostCmd(), hostkeysCmd()}
+	return []*cobra.Command{runCmd(), hostsCmd(), hostCmd(), hostkeysCmd()}
+}
+
+// runCmd triggers a playbook run through the versioned API. --limit is passed
+// as an Ansible host pattern, so `run demo/site --limit web1` only executes
+// the playbook on web1.
+func runCmd() *cobra.Command {
+	opts := &apiOptions{}
+	cmd := &cobra.Command{
+		Use:   "run <target>[/<playbook>] [<playbook>]",
+		Short: "Trigger a playbook run, optionally on one host.",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target, playbook, err := runScope(opts, args)
+			if err != nil {
+				return err
+			}
+			client, scope, err := scopedClient(opts, target)
+			if err != nil {
+				return err
+			}
+
+			body := map[string]any{}
+			if opts.comment != "" {
+				body["comment"] = opts.comment
+			}
+			if opts.check {
+				body["check"] = true
+			}
+			if opts.runLimit != "" {
+				body["limit"] = opts.runLimit
+			}
+			var payload any
+			if len(body) > 0 {
+				payload = body
+			}
+
+			var out map[string]any
+			path := scopePath(scope, "playbooks", playbook, "runs")
+			if err := client.do(cmd.Context(), http.MethodPost, path, payload, &out); err != nil {
+				return err
+			}
+			if opts.json {
+				return writeAPIJSON(cmd, out)
+			}
+			tsv(cmd, out["status"], out["run_id"], out["target"], out["playbook"],
+				out["check"], out["comment"], out["limit"])
+			return nil
+		},
+	}
+	addAPIFlags(cmd, opts)
+	cmd.Flags().StringVar(&opts.playbook, "playbook", "", "playbook to run (or use <target/playbook>)")
+	cmd.Flags().StringVar(&opts.comment, "comment", "", "optional note to record with the run")
+	cmd.Flags().BoolVar(&opts.check, "check", false, "run Ansible in check (dry-run) mode")
+	cmd.Flags().StringVar(&opts.runLimit, "limit", "", "Ansible host pattern to restrict the run (for example a single host name)")
+	return cmd
+}
+
+// runScope resolves the target/playbook spelling used by runCmd. It accepts
+// the same two forms as hostkeys: <target>/<playbook> or a target plus
+// --playbook. A legacy "<target> <playbook>" pair is accepted too.
+func runScope(opts *apiOptions, args []string) (string, string, error) {
+	var target, playbook string
+	if len(args) == 2 {
+		target, playbook = args[0], args[1]
+		if opts.playbook != "" && opts.playbook != playbook {
+			return "", "", fmt.Errorf("playbook %q from --playbook conflicts with %q", opts.playbook, playbook)
+		}
+	} else {
+		var err error
+		target, playbook, err = resolveTargetPlaybook(args[0], opts.playbook)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if target == "" || playbook == "" {
+		return "", "", errors.New("target and playbook are required")
+	}
+	if opts.target != "" && opts.target != target {
+		return "", "", fmt.Errorf("target %q from --target conflicts with %q", opts.target, target)
+	}
+	return target, playbook, nil
 }
 
 func hostsCmd() *cobra.Command {

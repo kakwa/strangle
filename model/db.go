@@ -146,7 +146,8 @@ func runUpdates(r RunRecord) map[string]any {
 		"finished_at": r.FinishedAt, "duration_ms": r.DurationMS, "exit_code": r.ExitCode,
 		"success": r.Success, "hosts": r.Hosts, "changed_hosts": r.ChangedHosts,
 		"failed_hosts": r.FailedHosts, "output": r.Output, "state": r.State,
-		"canceled": r.Canceled, "check": r.Check, "job_id": r.JobID, "inventory": r.Inventory,
+		"canceled": r.Canceled, "check": r.Check, "comment": r.Comment,
+		"host_limit": r.Limit, "job_id": r.JobID, "inventory": r.Inventory,
 		"logs": jsonBytes(r.Logs), "errors": jsonBytes(r.Errors),
 	}
 }
@@ -226,6 +227,15 @@ func finalizeRun(tx *gorm.DB, run RunRecord) (RunRecord, error) {
 		// and can race with a fast worker; never clear it when finalizing.
 		if run.JobID == "" {
 			run.JobID = existing.JobID
+		}
+		// Comment and host limit are set when the run is queued. The worker
+		// builds a fresh RunRecord for the result, so keep the original values
+		// unless a caller explicitly supplies new ones.
+		if run.Comment == "" {
+			run.Comment = existing.Comment
+		}
+		if run.Limit == "" {
+			run.Limit = existing.Limit
 		}
 		if existing.Canceled {
 			run.State = RunStateCancelled

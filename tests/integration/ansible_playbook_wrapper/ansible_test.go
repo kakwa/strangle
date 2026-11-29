@@ -64,6 +64,40 @@ func TestCheckModeRun(t *testing.T) {
 	}
 }
 
+func TestHostLimitFromQueuedRunIsPassedToAnsible(t *testing.T) {
+	st := testutil.OpenDB(t, "applier-host-limit")
+	ctx := context.Background()
+	record := store.RunRecord{
+		Target: "prod", Playbook: "site", Comment: "one host", Limit: "web1",
+	}
+	if err := st.CreateRun(ctx, &record); err != nil {
+		t.Fatalf("CreateRun(): %v", err)
+	}
+	var gotArgs []string
+	apr := ansible_playbook_wrapper.NewAnsible(
+		[]cfg.TargetConfig{testTarget(t.TempDir())},
+		executorFunc(func(_ context.Context, _, _, _ string, args ...string) (ansible_playbook_wrapper.Result, error) {
+			gotArgs = args
+			return ansible_playbook_wrapper.Result{}, nil
+		}),
+		st, zap.NewNop(),
+	)
+	if err := apr.Trigger(ansible_playbook_wrapper.WithRunID(ctx, record.ID), "prod", "site"); err != nil {
+		t.Fatalf("Trigger() error: %v", err)
+	}
+	if !slices.Contains(gotArgs, "--limit") ||
+		!slices.Contains(gotArgs, "web1") {
+		t.Fatalf("executor args = %v, want --limit web1", gotArgs)
+	}
+	run, err := st.Run(ctx, record.ID)
+	if err != nil {
+		t.Fatalf("Run(%d): %v", record.ID, err)
+	}
+	if run.Comment != "one host" || run.Limit != "web1" {
+		t.Errorf("run = %+v, want the queued comment and host limit preserved", run)
+	}
+}
+
 func TestTaskResultsAreKeptForEveryRun(t *testing.T) {
 	result := ansible_playbook_wrapper.Result{
 		Output: "TASK [Install nginx] *******\nchanged: [web1]",

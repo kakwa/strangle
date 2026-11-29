@@ -43,8 +43,19 @@ Affected endpoints:
 - `GET /api/v1/orgs/{org}/collections/{collection}/playbooks`
 - `GET /api/v1/orgs/{org}/collections/{collection}/runs`
 - `GET /api/v1/orgs/{org}/collections/{collection}/tokens`
+- `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs`
 - `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs`
 - `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/hostkeys`
 
-Detail endpoints (`GET .../orgs/{org}`, `.../collections/{collection}` and
-`.../runs/{run}`) keep returning a single object.
+Detail endpoints (`GET .../orgs/{org}`, `.../collections/{collection}`,
+`.../runs/{run}`, `.../playbooks/{playbook}/runs/{run}` and
+`.../hosts/{host}/runs/{run}`) keep returning a single object.
+
+## Manual triggers
+
+`POST .../playbooks/{playbook}/runs` queues a run of the whole playbook;
+`POST .../playbooks/{playbook}/hosts/{host}/runs` queues one restricted to the
+URL host. Both accept an optional JSON body with `comment`, `check` and
+`limit` (the host-scoped endpoint ignores `limit`) and answer `202 Accepted`
+with the new `run_id`. The comment and host limit are stored with the run and
+appear in both list summaries and detail responses.

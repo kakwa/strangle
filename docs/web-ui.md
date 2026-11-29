@@ -9,7 +9,7 @@ forced off with `auth_disable: true` in `server.yml`.
 | `/`             | Dashboard: host, playbook and collection counts (derived from listings)           |
 | `/hosts`        | Hosts filtered by the selected playbook (kept in the querystring), plus a name filter |
 | `/hosts/{host}` | Playbook Runs and Ansible Facts tabs                                              |
-| `/playbooks`    | Jobs with their last outcome; names link to hosts and paths show file contents    |
+| `/playbooks`    | Jobs with last run time and OK/total hosts; names link to hosts and paths show file contents |
 | `/tokens`       | Create, inspect and revoke scoped API tokens (ownerless without a user identity)  |
 | `/ssh`          | Approve or reject pending SSH host keys                                           |
 

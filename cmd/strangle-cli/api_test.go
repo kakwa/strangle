@@ -187,11 +187,43 @@ func TestHostCommandOrgOverrideSkipsCollectionLookup(t *testing.T) {
 	}
 }
 
-func TestRunCommandsAreRemoved(t *testing.T) {
-	for _, name := range []string{"run", "runs"} {
-		if _, err := executeAPICommand(t, name); err == nil || !strings.Contains(err.Error(), "unknown command") {
-			t.Errorf("%s: err = %v, want an unknown command error", name, err)
+func TestRunCommandTriggersPlaybookRun(t *testing.T) {
+	serverPath, collectionPath := apiTestConfigs(t)
+	server, requests := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("method = %s, want POST", r.Method)
 		}
+		_, _ = io.WriteString(w, `{"status":"queued","run_id":42,"target":"demo","playbook":"site","check":true,"comment":"deploy","limit":"web1"}`)
+	})
+
+	out, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, collectionPath, server.URL),
+		"run", "demo/site", "--comment", "deploy", "--check", "--limit", "web1")...)
+	if err != nil {
+		t.Fatalf("run: %v (output %q)", err, out)
+	}
+	if len(*requests) != 1 {
+		t.Fatalf("requests = %d, want 1", len(*requests))
+	}
+	got := (*requests)[0]
+	wantPath := "/api/v1/orgs/lab/collections/demo/playbooks/site/runs"
+	if got.method != http.MethodPost || got.path != wantPath {
+		t.Errorf("request = %s %s, want POST %s", got.method, got.path, wantPath)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(got.body), &body); err != nil {
+		t.Fatalf("decode body %q: %v", got.body, err)
+	}
+	if body["comment"] != "deploy" || body["check"] != true || body["limit"] != "web1" {
+		t.Errorf("body = %v, want comment/check/limit", body)
+	}
+	if want := "queued\t42\tdemo\tsite\ttrue\tdeploy\tweb1\n"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+func TestRunsCommandIsRemoved(t *testing.T) {
+	if _, err := executeAPICommand(t, "runs"); err == nil || !strings.Contains(err.Error(), "unknown command") {
+		t.Errorf("runs: err = %v, want an unknown command error", err)
 	}
 }
 

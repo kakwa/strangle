@@ -27,13 +27,15 @@ A job is a (target, playbook) pair with its own cron schedule
 (job → target → server fallback). The scheduler enqueues it into the
 [River](https://github.com/riverqueue/river) queue (PostgreSQL, or the
 experimental SQLite driver for local runs); the master consumes jobs with at
-most N concurrent runs. River holds queue metadata only — the applier parses
-captured output and writes results through `store` (GORM on PostgreSQL or
-SQLite).
+most N concurrent runs. Manual `POST .../runs` endpoints create the same kind
+of queued record, optionally with a comment and an Ansible `--limit` host
+pattern. River holds queue metadata only — the applier reads the host pattern
+from the run record, parses captured output and writes results through `store`
+(GORM on PostgreSQL or SQLite).
 
 | Record       | Contents                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------ |
-| `Run`        | Target, playbook, start/finish, duration, exit code, host counts, full output, playbook-level logs/errors |
+| `Run`        | Target, playbook, optional comment and host limit, start/finish, duration, exit code, host counts, full output, playbook-level logs/errors |
 | `HostRun`    | Per-run recap: ok/changed/failed/unreachable/skipped/rescued/ignored                                   |
 | `TaskResult` | Append-only per-run history of each host × task, with status, diff, error                              |
 | `TaskState`  | Latest state per host/task; internal, not exposed through the API                                      |

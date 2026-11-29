@@ -195,6 +195,15 @@ auth:
 
 		wantCheck := append([]string{"--diff", "-i", "inventory", "--check"}, wantArgs[3:]...)
 		Expect(site.Args(true)).To(Equal(wantCheck))
+
+		// A host-scoped run adds --limit as a separate argv element.
+		Expect(site.ArgsWithLimit(true, "web1")).To(Equal([]string{
+			"--diff", "-i", "inventory", "--check", "--limit", "web1",
+			"-u", "deploy", "-b", "--become-method", "su", "--become-user", "root",
+			"--become-password-file", "/run/secrets/become",
+			"--connection-password-file", "/run/secrets/conn",
+			"--vault-password-file", "/run/secrets/vault", "site.yml",
+		}))
 	})
 
 	It("accepts warning as an alias for warn in river_logs.level", func() {
