@@ -11,6 +11,7 @@ import {
   IconSun,
 } from '@tabler/icons-react'
 import {
+  ActionIcon,
   Alert,
   AppShell,
   Badge,
@@ -1465,15 +1466,17 @@ function AppInner({ onLogout }) {
               hiddenFrom="sm"
               size="sm"
             />
-            <UnstyledButton
+            <ActionIcon
+              variant="outline"
+              color="gray"
+              size="md"
               onClick={toggleNav}
               visibleFrom="sm"
               aria-label="Toggle sidebar"
               title={navCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              style={{ display: 'inline-flex', alignItems: 'center' }}
             >
               <IconLayoutSidebar size={20} stroke={1.5} />
-            </UnstyledButton>
+            </ActionIcon>
             <Title order={4}>{headerTitle}</Title>
           </Group>
           <Group gap="sm">

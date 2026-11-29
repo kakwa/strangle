@@ -40,6 +40,11 @@ describe('Dashboard', () => {
   })
 
   it('navigates through the sidebar sections', () => {
+    cy.get('[aria-label="Toggle sidebar"]').should(($el) => {
+      const style = $el[0].ownerDocument.defaultView.getComputedStyle($el[0])
+      expect(style.borderTopStyle).to.equal('solid')
+      expect(style.borderTopWidth).to.not.equal('0px')
+    })
     cy.get('[aria-label="Dashboard"]').click()
     cy.location('pathname').should('eq', '/')
     cy.get('[aria-label="Hosts"]').click()
