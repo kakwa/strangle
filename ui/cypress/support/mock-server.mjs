@@ -267,6 +267,54 @@ function json(res, status, body) {
   res.end(JSON.stringify(body))
 }
 
+// Every list route answers with the same envelope as the Go API. Cursors
+// encode the offset of the page boundary (opaque to clients, like the real
+// cursor), and links keep the other query parameters.
+function paged(reqUrl, items, defaultLimit = 50) {
+  const rawLimit = Number(reqUrl.searchParams.get('limit'))
+  const limit = Math.min(rawLimit > 0 ? rawLimit : defaultLimit, 200)
+  let cursor = null
+  try {
+    const decoded = Buffer.from(reqUrl.searchParams.get('cursor') || '', 'base64url').toString()
+    cursor = decoded ? JSON.parse(decoded) : null
+  } catch {
+    cursor = null
+  }
+  let offset = cursor && Number.isFinite(Number(cursor.id)) ? Number(cursor.id) : 0
+  if (cursor?.dir === 'prev') offset = Math.max(0, offset - limit)
+  const data = items.slice(offset, offset + limit)
+
+  const makeCursor = (at, dir) =>
+    Buffer.from(JSON.stringify({ id: at, ...(dir ? { dir } : {}) })).toString('base64url')
+  const query = (at, dir) => {
+    const qs = new URLSearchParams(reqUrl.searchParams)
+    qs.set('limit', String(limit))
+    if (at === null) qs.delete('cursor')
+    else qs.set('cursor', makeCursor(at, dir))
+    return qs
+  }
+  const qs = (q) => Object.fromEntries(q.entries())
+  const origin = `${reqUrl.protocol}//${reqUrl.host}`
+  const link = (q) => `${origin}${reqUrl.pathname}?${q.toString()}`
+  const nextAt = offset + data.length < items.length ? offset + data.length : null
+  const prevAt = offset > 0 ? offset : null
+  const nextQ = query(nextAt, null)
+  const prevQ = query(prevAt, prevAt === null ? null : 'prev')
+  return {
+    data,
+    _links: {
+      limit,
+      has_more: nextAt !== null,
+      self: `${origin}${reqUrl.pathname}${reqUrl.search}`,
+      first: link(query(null, null)),
+      next: nextAt === null ? '' : link(nextQ),
+      prev: prevAt === null ? '' : link(prevQ),
+      next_qs: qs(nextQ),
+      prev_qs: qs(prevQ),
+    },
+  }
+}
+
 function readJSON(req, res, handle) {
   let body = ''
   req.on('data', (c) => (body += c))
@@ -446,7 +494,7 @@ function handleApi(req, res, url) {
 
   // Org directory (orgs are independent records; collections are a subresource).
   if (req.method === 'GET' && p === `${V1}/orgs`) {
-    return json(res, 200, orgs)
+    return json(res, 200, paged(url, orgs))
   }
   if (req.method === 'POST' && p === `${V1}/orgs`) {
     return readJSON(req, res, (body) => {
@@ -471,7 +519,7 @@ function handleApi(req, res, url) {
   if (req.method === 'GET' && orgCollections) {
     const org = decodeURIComponent(orgCollections[1])
     if (!orgs.some((o) => o.name === org)) return json(res, 404, { error: `unknown org ${org}` })
-    return json(res, 200, COLLECTIONS.filter((c) => c.org === org))
+    return json(res, 200, paged(url, COLLECTIONS.filter((c) => c.org === org)))
   }
 
   const coll = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)$/)
@@ -494,8 +542,7 @@ function handleApi(req, res, url) {
     }
     const runs = COLLECTION_RUNS[`${org}/${collection}`] || []
     if (req.method === 'GET' && !collectionRun[3]) {
-      const limit = Number(url.searchParams.get('limit') || 50)
-      return json(res, 200, runs.slice(0, limit))
+      return json(res, 200, paged(url, runs))
     }
     if (req.method === 'GET' && collectionRun[3]) {
       const run = runs.find((r) => String(r.id) === collectionRun[3])
@@ -518,15 +565,14 @@ function handleApi(req, res, url) {
     const host = decodeURIComponent(hostResource[4])
     const kind = hostResource[5]
     if (req.method === 'GET' && kind === 'runs') {
-      const limit = Number(url.searchParams.get('limit') || 10)
       const key = `${hOrg}/${hColl}/${playbook}/${host}`
-      return json(res, 200, (HOST_RUNS[key] || []).slice(0, limit))
+      return json(res, 200, paged(url, HOST_RUNS[key] || [], 10))
     }
     if (kind === 'hostkeys') {
       if (req.method === 'GET') {
-        return json(res, 200, hostkeys.filter((k) =>
+        return json(res, 200, paged(url, hostkeys.filter((k) =>
           k.org === hOrg && k.collection === hColl && k.playbook === playbook && k.host === host,
-        ).map(({ org: _o, collection: _c, ...pub }) => pub))
+        ).map(({ org: _o, collection: _c, ...pub }) => pub)))
       }
       if (req.method === 'PATCH') {
         return patchHostKeys(req, res, hOrg, hColl, playbook, host)
@@ -544,10 +590,10 @@ function handleApi(req, res, url) {
     }
 
     if (req.method === 'GET' && resource === 'hosts') {
-      return json(res, 200, HOSTS[collection] || [])
+      return json(res, 200, paged(url, HOSTS[collection] || []))
     }
     if (req.method === 'GET' && resource === 'playbooks') {
-      return json(res, 200, PLAYBOOKS[collection] || [])
+      return json(res, 200, paged(url, PLAYBOOKS[collection] || []))
     }
     if (req.method === 'POST' && resource === 'hook') {
       return json(res, 200, { status: 'ok' })
@@ -560,7 +606,7 @@ function handleApi(req, res, url) {
           .filter((t) => t.owner === me.username && t.org === org && t.collection === collection
             && (!t.expires_at || Date.now() < new Date(t.expires_at).getTime()))
           .sort((a, b) => a.name.localeCompare(b.name))
-        return json(res, 200, mine.map(publicToken))
+        return json(res, 200, paged(url, mine.map(publicToken)))
       }
       if (req.method === 'POST') {
         return readJSON(req, res, (body) => {

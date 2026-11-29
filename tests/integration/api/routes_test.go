@@ -192,9 +192,9 @@ func TestHostKeysWithoutSSH(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET hostkeys: status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	var keys []ssh.HostKey
-	if err := json.NewDecoder(rec.Body).Decode(&keys); err != nil || len(keys) != 0 {
-		t.Fatalf("hostkeys = %+v (%v), want empty", keys, err)
+	keys, _ := decodeList[ssh.HostKey](t, rec.Body.Bytes())
+	if len(keys) != 0 {
+		t.Fatalf("hostkeys = %+v, want empty", keys)
 	}
 
 	patch := `[{"op":"replace","path":"/status","value":"approved"}]`
@@ -232,10 +232,7 @@ func TestHostKeyApprovalViaNewAPI(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET hostkeys: status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	var keys []ssh.HostKey
-	if err := json.Unmarshal(rec.Body.Bytes(), &keys); err != nil {
-		t.Fatalf("decode hostkeys: %v", err)
-	}
+	keys, _ := decodeList[ssh.HostKey](t, rec.Body.Bytes())
 	if len(keys) != 1 || keys[0].Target != "home/site" || keys[0].Host != "10.0.0.9" || keys[0].Fingerprint != "SHA256:abc" {
 		t.Fatalf("hostkeys = %+v, want the pending 10.0.0.9 key of home/site", keys)
 	}

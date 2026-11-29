@@ -49,7 +49,10 @@ func (a *API) tokenOwner(r *http.Request) (string, error) {
 // @Security userBearer
 // @Param   org path string true "Organization name"
 // @Param   collection path string true "Collection (target) name"
-// @Success 200 {array} auth.Token "Tokens"
+// @Param   limit query int false "Maximum number of entries" default(50)
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} tokenListResponse "Tokens"
+// @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "a user account is required"
 // @Failure 404 {object} apiError "unknown collection"
@@ -72,7 +75,12 @@ func (a *API) ListTokens(c *echo.Context) error {
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	return c.JSON(http.StatusOK, tokens)
+	page, err := paginate(r, tokens, defaultListLimit,
+		func(t *auth.Token) cursorKey { return stringKey(t.Name) })
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, tokenListResponse(page))
 }
 
 // CreateToken godoc

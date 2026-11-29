@@ -29,14 +29,11 @@ func TestCollectionRunsExposePlaybookLogsAndErrors(t *testing.T) {
 	if list.Code != http.StatusOK {
 		t.Fatalf("GET runs: status = %d, body %s", list.Code, list.Body.String())
 	}
-	var runs []struct {
+	runs, _ := decodeList[struct {
 		ID     uint64              `json:"id"`
 		Logs   []store.PlaybookLog `json:"logs"`
 		Errors []store.PlaybookLog `json:"errors"`
-	}
-	if err := json.Unmarshal(list.Body.Bytes(), &runs); err != nil {
-		t.Fatalf("decode runs: %v", err)
-	}
+	}](t, list.Body.Bytes())
 	if len(runs) != 1 || len(runs[0].Logs) != 1 || runs[0].Logs[0].Message != "Bootstrap hosts" {
 		t.Fatalf("runs = %+v, want one run with its playbook log", runs)
 	}

@@ -38,10 +38,7 @@ func TestTokensCRUDWithSession(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET %s = %d, want %d (body %s)", base, rec.Code, http.StatusOK, rec.Body.String())
 	}
-	var list []*auth.Token
-	if err := json.NewDecoder(rec.Body).Decode(&list); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	list, _ := decodeList[*auth.Token](t, rec.Body.Bytes())
 	if len(list) != 0 {
 		t.Errorf("initial list = %v, want empty", list)
 	}
@@ -77,9 +74,7 @@ func TestTokensCRUDWithSession(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET after create = %d", rec.Code)
 	}
-	if err := json.NewDecoder(rec.Body).Decode(&list); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
+	list, _ = decodeList[*auth.Token](t, rec.Body.Bytes())
 	if len(list) != 1 || list[0].Name != "ci" || list[0].Org != "default" || list[0].Collection != "home" {
 		t.Fatalf("list = %+v, want one scoped token named ci", list)
 	}
@@ -94,8 +89,9 @@ func TestTokensCRUDWithSession(t *testing.T) {
 		t.Errorf("POST %s = %d, want %d (body %s)", other, rec.Code, http.StatusCreated, rec.Body.String())
 	}
 	rec = getWith(t, s, other, h)
-	if err := json.NewDecoder(rec.Body).Decode(&list); err != nil || len(list) != 1 || list[0].Collection != "edge" {
-		t.Errorf("edge tokens = %+v (%v), want only the edge token", list, err)
+	list, _ = decodeList[*auth.Token](t, rec.Body.Bytes())
+	if len(list) != 1 || list[0].Collection != "edge" {
+		t.Errorf("edge tokens = %+v, want only the edge token", list)
 	}
 
 	// Revoke both scoped tokens.
@@ -109,8 +105,9 @@ func TestTokensCRUDWithSession(t *testing.T) {
 		t.Errorf("DELETE edge token = %d, want %d", rec.Code, http.StatusNoContent)
 	}
 	rec = getWith(t, s, base, h)
-	if err := json.NewDecoder(rec.Body).Decode(&list); err != nil || len(list) != 0 {
-		t.Errorf("list after remove = %+v (%v), want empty", list, err)
+	list, _ = decodeList[*auth.Token](t, rec.Body.Bytes())
+	if len(list) != 0 {
+		t.Errorf("list after remove = %+v, want empty", list)
 	}
 
 	// Bad input and unknown collections are rejected.

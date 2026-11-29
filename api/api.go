@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"path"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -476,18 +475,6 @@ func apiErrorHandler(c *echo.Context, err error) {
 		code = he.Code
 	}
 	_ = c.JSON(code, apiError{Error: err.Error()})
-}
-
-func intQuery(r *http.Request, name string, def int) int {
-	v := r.URL.Query().Get(name)
-	if v == "" {
-		return def
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 {
-		return def
-	}
-	return n
 }
 
 // orgOf returns the organization a configured collection belongs to.

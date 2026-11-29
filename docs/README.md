@@ -6,6 +6,7 @@
 - [Git-backed collections](git-collections.md) — sync webhook, branch switching.
 - [SSH transport](ssh-transport.md) — Go-managed connections, certificates,
   host-key approval.
+- [List responses and pagination](api-pagination.md) — `data` + `_links` envelope.
 - [Web UI](web-ui.md), [CLI](cli.md), [Code layout](layout.md).
 - [Seed dataset](../tests/seed/README.md) — large deterministic test dataset.
 

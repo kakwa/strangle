@@ -33,7 +33,10 @@ type hostStatusResponse struct {
 // @Security userBearer
 // @Param   org path string true "Organization name"
 // @Param   collection path string true "Collection (target) name"
-// @Success 200 {array} store.HostRecord "Hosts"
+// @Param   limit query int false "Maximum number of entries" default(50)
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} hostListResponse "Hosts"
+// @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown collection"
@@ -59,7 +62,12 @@ func (a *API) ListHosts(c *echo.Context) error {
 			filtered = append(filtered, h)
 		}
 	}
-	return c.JSON(http.StatusOK, filtered)
+	page, err := paginate(r, filtered, defaultListLimit,
+		func(h store.HostRecord) cursorKey { return stringKey(h.Name) })
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, hostListResponse(page))
 }
 
 // HostRuns godoc
@@ -75,8 +83,9 @@ func (a *API) ListHosts(c *echo.Context) error {
 // @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   host path string true "Inventory host name"
 // @Param   limit query int false "Maximum number of entries" default(10)
-// @Success 200 {array} store.HostRunRecord "Host runs"
-// @Failure 400 {object} apiError "invalid limit"
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} hostRunListResponse "Host runs"
+// @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown collection or playbook"
@@ -88,11 +97,10 @@ func (a *API) HostRuns(c *echo.Context) error {
 		return err
 	}
 	coll, playbook := c.Param("collection"), c.Param("playbook")
-	limit := intQuery(r, "limit", 10)
 	// The store returns runs of this host across every collection, newest
-	// first. Fetch them all, apply the route's scope and then the limit: a
-	// global limit would hide matching runs behind newer runs of another
-	// collection.
+	// first. Fetch them all, apply the route's scope and paginate afterwards:
+	// a global store limit would hide matching runs behind newer runs of
+	// another collection or playbook.
 	runs, err := a.Store.HostRuns(r.Context(), c.Param("host"), 0)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
@@ -105,12 +113,14 @@ func (a *API) HostRuns(c *echo.Context) error {
 	for _, run := range runs {
 		if run.Target == coll && run.Playbook == playbook && targetVisible(allowed, run.Target) {
 			filtered = append(filtered, run)
-			if len(filtered) == limit {
-				break
-			}
 		}
 	}
-	return c.JSON(http.StatusOK, filtered)
+	page, err := paginate(r, filtered, 10,
+		func(run store.HostRunRecord) cursorKey { return numericKey(run.RunID) })
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, hostRunListResponse(page))
 }
 
 // HostKeys godoc
@@ -125,7 +135,10 @@ func (a *API) HostRuns(c *echo.Context) error {
 // @Param   collection path string true "Collection (target) name"
 // @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   host path string true "Inventory host name"
-// @Success 200 {array} ssh.HostKey "Host keys"
+// @Param   limit query int false "Maximum number of entries" default(50)
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} hostKeyListResponse "Host keys"
+// @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown collection or playbook"
@@ -143,7 +156,12 @@ func (a *API) HostKeys(c *echo.Context) error {
 			}
 		}
 	}
-	return c.JSON(http.StatusOK, keys)
+	page, err := paginate(c.Request(), keys, defaultListLimit,
+		func(k ssh.HostKey) cursorKey { return stringKey(k.Host + "\x00" + k.Fingerprint) })
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, hostKeyListResponse(page))
 }
 
 // PatchHost godoc

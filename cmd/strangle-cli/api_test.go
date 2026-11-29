@@ -89,7 +89,7 @@ func appendArgs(base []string, extra ...string) []string {
 func TestHostsCommandUsesScopedPath(t *testing.T) {
 	serverPath, collectionPath := apiTestConfigs(t)
 	server, requests := apiServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `[{"name":"web1","ip":"10.0.0.1","last_status":"ok"}]`)
+		_, _ = io.WriteString(w, `{"data":[{"name":"web1","ip":"10.0.0.1","last_status":"ok"}],"_links":{"limit":50,"has_more":false}}`)
 	})
 
 	out, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, collectionPath, server.URL), "hosts", "demo")...)
@@ -116,9 +116,9 @@ func TestHostCommandUsesPlaybookScopedRuns(t *testing.T) {
 	server, requests := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/orgs/lab/collections/demo/hosts":
-			_, _ = io.WriteString(w, `[{"name":"web1","ip":"10.0.0.1","last_status":"ok"}]`)
+			_, _ = io.WriteString(w, `{"data":[{"name":"web1","ip":"10.0.0.1","last_status":"ok"}],"_links":{"limit":50,"has_more":false}}`)
 		case "/api/v1/orgs/lab/collections/demo/playbooks/site/hosts/web1/runs":
-			_, _ = io.WriteString(w, `[{"id":7,"playbook":"site","success":true}]`)
+			_, _ = io.WriteString(w, `{"data":[{"run_id":7,"playbook":"site","success":true}],"_links":{"limit":10,"has_more":false}}`)
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 			http.NotFound(w, r)

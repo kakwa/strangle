@@ -28,7 +28,10 @@ type playbookInfo struct {
 // @Security userBearer
 // @Param   org path string true "Organization name"
 // @Param   collection path string true "Collection (target) name"
-// @Success 200 {object} map[string][]playbookInfo "Playbooks keyed by collection"
+// @Param   limit query int false "Maximum number of entries" default(50)
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} playbookListResponse "Playbooks"
+// @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown collection"
@@ -41,7 +44,7 @@ func (a *API) CollectionPlaybooks(c *echo.Context) error {
 		return err
 	}
 	t, _ := a.collectionIn(c.Param("org"), coll)
-	runs, err := a.Store.ListRuns(r.Context(), 1000)
+	runs, err := a.Store.ListRuns(r.Context(), 0)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
@@ -62,7 +65,12 @@ func (a *API) CollectionPlaybooks(c *echo.Context) error {
 			infos[i].LastRunAt = &at
 		}
 	}
-	return c.JSON(http.StatusOK, map[string][]playbookInfo{coll: infos})
+	page, err := paginate(r, infos, defaultListLimit,
+		func(pb playbookInfo) cursorKey { return stringKey(pb.Name) })
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, playbookListResponse(page))
 }
 
 // runInfo is the run summary used by the collection run list. The full output
@@ -94,7 +102,9 @@ type runInfo struct {
 // @Param   org path string true "Organization name"
 // @Param   collection path string true "Collection (target) name"
 // @Param   limit query int false "Maximum number of runs" default(50)
-// @Success 200 {array} runInfo
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} runListResponse
+// @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown collection"
@@ -105,15 +115,11 @@ func (a *API) CollectionRuns(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	limit := intQuery(c.Request(), "limit", 50)
-	if limit > 200 {
-		limit = 200
-	}
-	runs, err := a.Store.ListRuns(c.Request().Context(), 1000)
+	runs, err := a.Store.ListRuns(c.Request().Context(), 0)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	infos := make([]runInfo, 0, limit)
+	infos := make([]runInfo, 0, len(runs))
 	for _, run := range runs {
 		if run.Target != coll {
 			continue
@@ -125,11 +131,13 @@ func (a *API) CollectionRuns(c *echo.Context) error {
 			Hosts: run.Hosts, FailedHosts: run.FailedHosts, Check: run.Check,
 			Logs: run.Logs, Errors: run.Errors,
 		})
-		if len(infos) == limit {
-			break
-		}
 	}
-	return c.JSON(http.StatusOK, infos)
+	page, err := paginate(c.Request(), infos, defaultListLimit,
+		func(run runInfo) cursorKey { return numericKey(run.ID) })
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, runListResponse(page))
 }
 
 // CollectionRun godoc

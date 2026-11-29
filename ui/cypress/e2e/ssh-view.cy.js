@@ -37,7 +37,7 @@ describe('SSH view', () => {
     cy.request(
       '/api/v1/orgs/default/collections/alpha/playbooks/web/hosts/10.0.1.10/hostkeys',
     ).then(({ body }) => {
-      expect(body[0].status).to.eq('approved')
+      expect(body.data[0].status).to.eq('approved')
     })
   })
 

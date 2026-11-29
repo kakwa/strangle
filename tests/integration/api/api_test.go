@@ -35,9 +35,9 @@ var orgTargets = []cfg.TargetConfig{
 	},
 }
 
-func newOrgServer(st store.Store, opts ...api.Option) *api.Server {
+func newOrgServer(st store.Store) *api.Server {
 	apr := ansible_playbook_wrapper.NewAnsible(orgTargets, stubExecutor{}, st, zap.NewNop())
-	return api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop(), opts...)
+	return api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop())
 }
 
 // seedRunAt persists one successful run for a collection/playbook/host triple.
@@ -141,10 +141,7 @@ func TestOrgAndCollectionResources(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/v1/orgs: status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	var orgs []orgInfo
-	if err := json.Unmarshal(rec.Body.Bytes(), &orgs); err != nil {
-		t.Fatalf("decode orgs: %v", err)
-	}
+	orgs, _ := decodeList[orgInfo](t, rec.Body.Bytes())
 	if len(orgs) != 2 || orgs[0].Name != cfg.DefaultOrg || orgs[1].Name != "lab" {
 		t.Fatalf("orgs = %+v, want default and lab in order", orgs)
 	}
@@ -181,9 +178,9 @@ func TestOrgAndCollectionResources(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET new org collections: status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	var colls []collectionInfo
-	if err := json.Unmarshal(rec.Body.Bytes(), &colls); err != nil || len(colls) != 0 {
-		t.Fatalf("new org collections = %s (%v), want empty", rec.Body.String(), err)
+	colls, _ := decodeList[collectionInfo](t, rec.Body.Bytes())
+	if len(colls) != 0 {
+		t.Fatalf("new org collections = %s, want empty", rec.Body.String())
 	}
 
 	rec = doGet(t, s, "/api/v1/orgs/lab/collections/edge")
@@ -275,15 +272,12 @@ func TestCollectionScopedResources(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET playbooks: status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	var pbs map[string][]playbookInfo
-	if err := json.Unmarshal(rec.Body.Bytes(), &pbs); err != nil {
-		t.Fatalf("decode playbooks: %v", err)
-	}
-	if len(pbs) != 1 || len(pbs["home"]) != 2 {
+	pbs, _ := decodeList[playbookInfo](t, rec.Body.Bytes())
+	if len(pbs) != 2 {
 		t.Fatalf("playbooks = %+v, want two home playbooks and no other collection", pbs)
 	}
 	byName := map[string]playbookInfo{}
-	for _, pb := range pbs["home"] {
+	for _, pb := range pbs {
 		byName[pb.Name] = pb
 	}
 	if byName["site"].LastStatus != "ok" || byName["site"].LastRunAt == nil {
@@ -299,10 +293,7 @@ func TestCollectionScopedResources(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s: status = %d, body %s", path, rec.Code, rec.Body.String())
 		}
-		var runs []store.HostRunRecord
-		if err := json.Unmarshal(rec.Body.Bytes(), &runs); err != nil {
-			t.Fatalf("decode host runs: %v", err)
-		}
+		runs, _ := decodeList[store.HostRunRecord](t, rec.Body.Bytes())
 		return runs
 	}
 	homeRuns := hostRuns("/api/v1/orgs/default/collections/home/playbooks/site/hosts/web1/runs")

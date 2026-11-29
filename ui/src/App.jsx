@@ -68,10 +68,14 @@ function playbookHostPath(org, collection, playbook, host, resource = '') {
   return resource ? `${base}/${resource}` : base
 }
 
-// The API should always return arrays/objects, but older or partial responses
-// may contain null. Normalize them so a rendering bug cannot take down the UI.
+// List endpoints answer with { data: [...], _links: {...} }. Accept a bare
+// array too so a stale mock or cached response cannot take down the UI.
 function asArray(value) {
-  return Array.isArray(value) ? value : []
+  if (Array.isArray(value)) return value
+  if (value !== null && typeof value === 'object' && Array.isArray(value.data)) {
+    return value.data
+  }
+  return []
 }
 
 function asObject(value) {
@@ -94,7 +98,9 @@ function normalizeHosts(value) {
 function normalizePlaybooks(value) {
   const list = Array.isArray(value)
     ? value
-    : Object.values(asObject(value)).flatMap((pbs) => asArray(pbs))
+    : Array.isArray(value?.data)
+      ? value.data
+      : Object.values(asObject(value)).flatMap((pbs) => asArray(pbs))
   return list.map((pb) => {
     if (typeof pb === 'string') return { name: pb, playbook: '', inventory: '' }
     return {

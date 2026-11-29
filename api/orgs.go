@@ -49,11 +49,19 @@ var orgNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Success 200 {array} orgInfo "Organizations"
+// @Param   limit query int false "Maximum number of entries" default(50)
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} orgListResponse "Organizations"
+// @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Router  /api/v1/orgs [get]
 func (a *API) ListOrgs(c *echo.Context) error {
-	return c.JSON(http.StatusOK, a.visibleOrganizations(c.Request()))
+	page, err := paginate(c.Request(), a.visibleOrganizations(c.Request()), defaultListLimit,
+		func(o orgInfo) cursorKey { return stringKey(o.Name) })
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, orgListResponse(page))
 }
 
 // CreateOrg godoc
@@ -128,7 +136,10 @@ func (a *API) GetOrg(c *echo.Context) error {
 // @Security sessionCookie
 // @Security userBearer
 // @Param   org path string true "Organization name"
-// @Success 200 {array} collectionInfo "Collections"
+// @Param   limit query int false "Maximum number of entries" default(50)
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} collectionListResponse "Collections"
+// @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 404 {object} apiError "unknown org"
 // @Router  /api/v1/orgs/{org}/collections [get]
@@ -136,7 +147,12 @@ func (a *API) ListCollections(c *echo.Context) error {
 	org := c.Param("org")
 	for _, o := range a.visibleOrganizations(c.Request()) {
 		if o.Name == org {
-			return c.JSON(http.StatusOK, o.Collections)
+			page, err := paginate(c.Request(), o.Collections, defaultListLimit,
+				func(col collectionInfo) cursorKey { return stringKey(col.Name) })
+			if err != nil {
+				return err
+			}
+			return c.JSON(http.StatusOK, collectionListResponse(page))
 		}
 	}
 	return apiStatus(http.StatusNotFound, fmt.Errorf("unknown org %q", org))

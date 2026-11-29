@@ -48,6 +48,27 @@ type apiScope struct {
 	collection string
 }
 
+// apiList is the standard envelope returned by every list endpoint. The
+// custom decoder also accepts a bare array so the CLI keeps working against
+// older servers during a rolling upgrade.
+type apiList[T any] struct {
+	Data  []T            `json:"data"`
+	Links map[string]any `json:"_links"`
+}
+
+func (l *apiList[T]) UnmarshalJSON(b []byte) error {
+	var envelope struct {
+		Data  []T            `json:"data"`
+		Links map[string]any `json:"_links"`
+	}
+	if err := json.Unmarshal(b, &envelope); err == nil && envelope.Data != nil {
+		l.Data = envelope.Data
+		l.Links = envelope.Links
+		return nil
+	}
+	return json.Unmarshal(b, &l.Data)
+}
+
 // apiCommands returns the CLI subcommands backed by the versioned HTTP API.
 func apiCommands() []*cobra.Command {
 	return []*cobra.Command{hostsCmd(), hostCmd(), hostkeysCmd()}
@@ -64,10 +85,11 @@ func hostsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var hosts []map[string]any
-			if err := client.do(cmd.Context(), http.MethodGet, scopePath(scope, "hosts"), nil, &hosts); err != nil {
+			var list apiList[map[string]any]
+			if err := client.do(cmd.Context(), http.MethodGet, scopePath(scope, "hosts"), nil, &list); err != nil {
 				return err
 			}
+			hosts := list.Data
 			if opts.json {
 				return writeAPIJSON(cmd, hosts)
 			}
@@ -98,10 +120,11 @@ func hostCmd() *cobra.Command {
 				return err
 			}
 
-			var hosts []map[string]any
-			if err := client.do(cmd.Context(), http.MethodGet, scopePath(scope, "hosts"), nil, &hosts); err != nil {
+			var hostList apiList[map[string]any]
+			if err := client.do(cmd.Context(), http.MethodGet, scopePath(scope, "hosts"), nil, &hostList); err != nil {
 				return err
 			}
+			hosts := hostList.Data
 			var host map[string]any
 			for _, candidate := range hosts {
 				if candidate["name"] == name {
@@ -117,16 +140,17 @@ func hostCmd() *cobra.Command {
 			if opts.limit > 0 {
 				runsPath += "?limit=" + fmt.Sprint(opts.limit)
 			}
-			var runs []map[string]any
-			if err := client.do(cmd.Context(), http.MethodGet, runsPath, nil, &runs); err != nil {
+			var runList apiList[map[string]any]
+			if err := client.do(cmd.Context(), http.MethodGet, runsPath, nil, &runList); err != nil {
 				return err
 			}
+			runs := runList.Data
 			if opts.json {
 				return writeAPIJSON(cmd, map[string]any{"host": host, "runs": runs})
 			}
 			tsv(cmd, "host", host["name"], host["ip"], host["last_status"], host["active"], host["last_run_at"])
 			for _, run := range runs {
-				tsv(cmd, "run", run["id"], run["started_at"], run["playbook"], run["success"], run["exit_code"])
+				tsv(cmd, "run", run["run_id"], run["started_at"], run["playbook"], run["success"], run["exit_code"])
 			}
 			return nil
 		},
@@ -165,11 +189,12 @@ func hostkeysCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var keys []map[string]any
+			var list apiList[map[string]any]
 			path := scopePath(scope, "playbooks", playbook, "hosts", host, "hostkeys")
-			if err := client.do(cmd.Context(), http.MethodGet, path, nil, &keys); err != nil {
+			if err := client.do(cmd.Context(), http.MethodGet, path, nil, &list); err != nil {
 				return err
 			}
+			keys := list.Data
 			if listOpts.json {
 				return writeAPIJSON(cmd, keys)
 			}

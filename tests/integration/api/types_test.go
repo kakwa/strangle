@@ -1,6 +1,10 @@
 package api_test
 
-import "time"
+import (
+	"encoding/json"
+	"testing"
+	"time"
+)
 
 // Local mirrors of the server's JSON response shapes. The integration tests
 // decode into these instead of depending on unexported server types.
@@ -26,4 +30,31 @@ type playbookInfo struct {
 type meResponse struct {
 	Authenticated bool   `json:"authenticated"`
 	Username      string `json:"username,omitempty"`
+}
+
+// testLinks mirrors the shared `_links` object of every list response.
+type testLinks struct {
+	Limit   int               `json:"limit"`
+	HasMore bool              `json:"has_more"`
+	Self    string            `json:"self"`
+	First   string            `json:"first"`
+	Next    string            `json:"next"`
+	Prev    string            `json:"prev"`
+	NextQS  map[string]string `json:"next_qs"`
+	PrevQS  map[string]string `json:"prev_qs"`
+}
+
+func decodeList[T any](t *testing.T, body []byte) ([]T, testLinks) {
+	t.Helper()
+	var envelope struct {
+		Data  []T       `json:"data"`
+		Links testLinks `json:"_links"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatalf("decode list envelope: %v (body %s)", err, body)
+	}
+	if envelope.Data == nil {
+		t.Fatalf("list data is null, want an array (body %s)", body)
+	}
+	return envelope.Data, envelope.Links
 }
