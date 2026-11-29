@@ -2,7 +2,6 @@ package jobmanager
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -10,6 +9,8 @@ import (
 	"net/rpc/jsonrpc"
 	"os"
 	"time"
+
+	ansible "github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 )
 
 // Client is one JSON-RPC client talking to a worker process over its unix
@@ -100,11 +101,12 @@ func (c *Client) Ping(ctx context.Context) error {
 	return nil
 }
 
-// RunPlaybook dispatches one playbook to the worker and returns its exit
-// code, captured output and per-host facts. Cancelling ctx stops waiting for
-// the reply; the worker keeps running the interpreter until it finishes, so
-// its next run cannot overlap the cancelled one.
-func (c *Client) RunPlaybook(ctx context.Context, collection, scope, workingDir string, args ...string) (int, string, map[string]json.RawMessage, error) {
+// RunPlaybook dispatches one playbook to the worker and returns its result,
+// including the structured recap and task results recorded by the callbacks.
+// Cancelling ctx stops waiting for the reply; the worker keeps running the
+// interpreter until it finishes, so its next run cannot overlap the cancelled
+// one.
+func (c *Client) RunPlaybook(ctx context.Context, collection, scope, workingDir string, args ...string) (ansible.Result, error) {
 	var reply RunReply
 	err := c.call(ctx, runMethod, RunArgs{
 		Collection: collection,
@@ -113,12 +115,28 @@ func (c *Client) RunPlaybook(ctx context.Context, collection, scope, workingDir 
 		Args:       args,
 	}, &reply)
 	if err != nil {
-		return 0, "", nil, fmt.Errorf("run playbook on worker: %w", err)
+		return ansible.Result{}, fmt.Errorf("run playbook on worker: %w", err)
+	}
+
+	result := ansible.Result{
+		ExitCode: reply.ExitCode,
+		Output:   reply.Output,
+		Facts:    reply.Facts,
+		Logs:     reply.Logs,
+		Errors:   reply.Errors,
+	}
+	for _, h := range reply.Hosts {
+		result.Hosts = append(result.Hosts, ansible.HostSummary{Host: h.Host, TaskCounters: h.TaskCounters})
+	}
+	for _, ts := range reply.Tasks {
+		result.Tasks = append(result.Tasks, ansible.TaskResult{
+			Task: ts.Task, Host: ts.Host, Status: ts.Status, Diff: ts.Diff, Error: ts.Error,
+		})
 	}
 	if reply.Error != "" {
-		return reply.ExitCode, reply.Output, reply.Facts, errors.New(reply.Error)
+		return result, errors.New(reply.Error)
 	}
-	return reply.ExitCode, reply.Output, reply.Facts, nil
+	return result, nil
 }
 
 // Close closes the connection to the worker.

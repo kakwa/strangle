@@ -2,7 +2,6 @@ package ansible_playbook_wrapper_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/tests/testutil"
@@ -34,9 +33,13 @@ func TestRunCycleRecordsEveryTarget(t *testing.T) {
 	executed := make(chan string, 4)
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.TargetConfig{namedTarget("zeta", t.TempDir()), namedTarget("alpha", t.TempDir())},
-		executorFunc(func(_ context.Context, target, _ string, _ string, _ ...string) (int, string, map[string]json.RawMessage, error) {
+		executorFunc(func(_ context.Context, target, _ string, _ string, _ ...string) (ansible_playbook_wrapper.Result, error) {
 			executed <- target
-			return 0, "PLAY RECAP *******\nweb1 : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0\n", nil, nil
+			return ansible_playbook_wrapper.Result{
+				Hosts: []ansible_playbook_wrapper.HostSummary{{
+					Host: "web1", TaskCounters: store.TaskCounters{Ok: 1},
+				}},
+			}, nil
 		}),
 		st, zap.NewNop(),
 	)
@@ -70,13 +73,16 @@ func TestInFlightRunStateAndRunnerError(t *testing.T) {
 	var stateDuringRun string
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.TargetConfig{namedTarget("prod", t.TempDir())},
-		executorFunc(func(ctx context.Context, _, _, _ string, _ ...string) (int, string, map[string]json.RawMessage, error) {
+		executorFunc(func(ctx context.Context, _, _, _ string, _ ...string) (ansible_playbook_wrapper.Result, error) {
 			record, err := st.Run(ctx, id)
 			if err != nil {
 				t.Fatalf("read in-flight run: %v", err)
 			}
 			stateDuringRun = record.State
-			return 3, "TASK [boom] *****\nfatal: boom", nil, errors.New("worker socket closed")
+			return ansible_playbook_wrapper.Result{
+				ExitCode: 3,
+				Output:   "TASK [boom] *****\nfatal: boom",
+			}, errors.New("worker socket closed")
 		}),
 		st, zap.NewNop(),
 	)
@@ -118,9 +124,9 @@ func TestCancellationIsRecorded(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ansible_playbook_wrapper.WithRunID(ctx, id))
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.TargetConfig{namedTarget("prod", t.TempDir())},
-		executorFunc(func(context.Context, string, string, string, ...string) (int, string, map[string]json.RawMessage, error) {
+		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
 			cancel()
-			return 0, "", nil, nil
+			return ansible_playbook_wrapper.Result{}, nil
 		}),
 		st, zap.NewNop(),
 	)
@@ -139,15 +145,18 @@ func TestCancellationIsRecorded(t *testing.T) {
 	}
 }
 
-func TestHostsComeOnlyFromRecap(t *testing.T) {
+func TestHostsComeOnlyFromResults(t *testing.T) {
 	ctx := context.Background()
 	st := testutil.OpenDB(t, "applier")
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.TargetConfig{namedTarget("prod", t.TempDir())},
-		executorFunc(func(context.Context, string, string, string, ...string) (int, string, map[string]json.RawMessage, error) {
-			return 0, "PLAY RECAP *******\n"+
-				"web1 : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0\n"+
-				"db1  : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0\n", nil, nil
+		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
+			return ansible_playbook_wrapper.Result{
+				Hosts: []ansible_playbook_wrapper.HostSummary{
+					{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}},
+					{Host: "db1", TaskCounters: store.TaskCounters{Ok: 1, Changed: 1}},
+				},
+			}, nil
 		}),
 		st, zap.NewNop(),
 	)
@@ -155,10 +164,10 @@ func TestHostsComeOnlyFromRecap(t *testing.T) {
 		t.Fatalf("Trigger() error: %v", err)
 	}
 
-	// Only recap'd hosts exist; web2 never ran, so it has no row.
+	// Only reported hosts exist; web2 never ran, so it has no row.
 	hosts, err := st.ListHosts(ctx)
 	if err != nil || len(hosts) != 2 {
-		t.Fatalf("ListHosts() = %v, %v; want the two recap'd hosts", hosts, err)
+		t.Fatalf("ListHosts() = %v, %v; want the two reported hosts", hosts, err)
 	}
 	byName := map[string]store.HostRecord{}
 	for _, h := range hosts {

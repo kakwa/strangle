@@ -33,7 +33,7 @@ SQLite).
 
 | Record       | Contents                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------ |
-| `Run`        | Target, playbook, start/finish, duration, exit code, host counts, full output                          |
+| `Run`        | Target, playbook, start/finish, duration, exit code, host counts, full output, playbook-level logs/errors |
 | `HostRun`    | Per-run recap: ok/changed/failed/unreachable/skipped/rescued/ignored                                   |
 | `TaskResult` | Append-only per-run history of each host × task, with status, diff, error                              |
 | `TaskState`  | Latest state per host/task; internal, not exposed through the API                                      |

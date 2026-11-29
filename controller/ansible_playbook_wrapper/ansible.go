@@ -5,7 +5,6 @@ package ansible_playbook_wrapper
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"sync"
@@ -17,11 +16,12 @@ import (
 )
 
 // Executor runs one playbook and reports its outcome: the ansible-playbook
-// exit code, the captured output, per-host facts and an error for failures
-// outside the interpreter (setup, transport or a closed worker). The master's
-// worker pool implements it; tests can provide their own.
+// exit code, its display output, the structured results recorded by the
+// callbacks (per-host recap, per-task results and facts) and an error for
+// failures outside the interpreter (setup, transport or a closed worker).
+// The master's worker pool implements it; tests can provide their own.
 type Executor interface {
-	RunPlaybook(ctx context.Context, collection, scope, workingDir string, args ...string) (int, string, map[string]json.RawMessage, error)
+	RunPlaybook(ctx context.Context, collection, scope, workingDir string, args ...string) (Result, error)
 }
 
 type runIDKey struct{}
@@ -229,8 +229,9 @@ func (a *Ansible) runTarget(ctx context.Context, t cfg.TargetConfig, only ...cfg
 	return targetErr
 }
 
-// runPlaybook dispatches one playbook to the worker pool, parses the output
-// and persists the results.
+// runPlaybook dispatches one playbook to the worker pool and persists the
+// structured results it returns. The display output is stored as-is; it is
+// never parsed for recap lines or task outcomes.
 func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb cfg.PlaybookConfig, sshScope string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -240,9 +241,10 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	started := time.Now().UTC()
 	a.markRunning(ctx, id, started)
 	check := checkFrom(ctx)
-	exitCode, output, facts, runErr := a.exec.RunPlaybook(ctx, target.Name, sshScope, pb.WorkingDir, pb.Args(check)...)
+	result, runErr := a.exec.RunPlaybook(ctx, target.Name, sshScope, pb.WorkingDir, pb.Args(check)...)
 	finished := time.Now().UTC()
 
+	output := result.Output
 	if runErr != nil {
 		if output != "" {
 			output += "\n"
@@ -250,7 +252,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 		output += fmt.Sprintf("[strangle] runner error: %v", runErr)
 	}
 
-	summaries, tasks := Parse(output)
+	summaries, tasks := result.Hosts, result.Tasks
 
 	state := store.RunStateCompleted
 	canceled := false
@@ -298,8 +300,8 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 		StartedAt:    started,
 		FinishedAt:   finished,
 		DurationMS:   finished.Sub(started).Milliseconds(),
-		ExitCode:     exitCode,
-		Success:      !canceled && runErr == nil && exitCode == 0,
+		ExitCode:     result.ExitCode,
+		Success:      !canceled && runErr == nil && result.ExitCode == 0,
 		Hosts:        len(summaries),
 		ChangedHosts: changedHosts,
 		FailedHosts:  failedHosts,
@@ -308,6 +310,8 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 		Canceled:     canceled,
 		Check:        check,
 		Inventory:    pb.Inventory,
+		Logs:         result.Logs,
+		Errors:       result.Errors,
 	}
 
 	// The run has completed: persist its results even if the context was
@@ -316,7 +320,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 		Run:   run,
 		Hosts: hostRuns,
 		Tasks: taskStates,
-		Facts: facts,
+		Facts: result.Facts,
 	}); err != nil {
 		return fmt.Errorf("save run: %w", err)
 	}
@@ -324,17 +328,19 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	a.logger.Info("playbook recorded",
 		zap.String("target", pb.TargetName),
 		zap.String("playbook", pb.Name),
-		zap.Int("exit_code", exitCode),
+		zap.Int("exit_code", result.ExitCode),
 		zap.Bool("success", run.Success),
 		zap.Int("hosts", run.Hosts),
 		zap.Int64("duration_ms", run.DurationMS),
+		zap.Int("playbook_logs", len(result.Logs)),
+		zap.Int("playbook_errors", len(result.Errors)),
 	)
 
 	if runErr != nil {
 		return runErr
 	}
-	if exitCode != 0 {
-		return fmt.Errorf("ansible-playbook exited with code %d", exitCode)
+	if result.ExitCode != 0 {
+		return fmt.Errorf("ansible-playbook exited with code %d", result.ExitCode)
 	}
 	return nil
 }

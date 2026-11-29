@@ -21,16 +21,16 @@ const (
 
 // HostRecord is a host's current state, scoped to the target it appears in.
 type HostRecord struct {
-	Target        string     `json:"target"`
-	Name          string     `json:"name"`
-	IP            string     `json:"ip,omitempty"`
-	User          string     `json:"user,omitempty"`
-	Groups        []string   `json:"groups,omitempty"`
-	FirstSeenAt   time.Time  `json:"first_seen_at"`
-	LastSeenAt    time.Time  `json:"last_seen_at"`
-	LastRunAt     time.Time  `json:"last_run_at"`
-	LastStatus    string     `json:"last_status"` // ok | changed | failed | unreachable | ""
-	LastChangeAt  *time.Time `json:"last_change_at,omitempty"`
+	Target       string     `json:"target"`
+	Name         string     `json:"name"`
+	IP           string     `json:"ip,omitempty"`
+	User         string     `json:"user,omitempty"`
+	Groups       []string   `json:"groups,omitempty"`
+	FirstSeenAt  time.Time  `json:"first_seen_at"`
+	LastSeenAt   time.Time  `json:"last_seen_at"`
+	LastRunAt    time.Time  `json:"last_run_at"`
+	LastStatus   string     `json:"last_status"` // ok | changed | failed | unreachable | ""
+	LastChangeAt *time.Time `json:"last_change_at,omitempty"`
 	// Facts is the latest ansible_facts blob collected for this host. It is
 	// replaced only by a later run that actually returned facts.
 	Facts json.RawMessage `json:"facts,omitempty"`

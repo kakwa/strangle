@@ -5,7 +5,6 @@ package ansible_playbook_wrapper
 
 import (
 	"embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -33,17 +32,25 @@ import (
 const setupScript = `
 import io as _strangle_io
 import signal as _strangle_signal
-# The facts callback writes into this module; the store is cleared at the
-# start of every run so a playbook without fact gathering cannot inherit
-# facts from an earlier one.
-import sys as _strangle_facts_sys
-import types as _strangle_facts_types
+# The callbacks write their objects into these modules; they are cleared at
+# the start of every run so a playbook cannot inherit data from an earlier one.
+import sys as _strangle_stores_sys
+import types as _strangle_stores_types
 
-_strangle_facts_store = _strangle_facts_sys.modules.get('strangle_facts_store')
+_strangle_facts_store = _strangle_stores_sys.modules.get('strangle_facts_store')
 if _strangle_facts_store is None:
-    _strangle_facts_store = _strangle_facts_types.ModuleType('strangle_facts_store')
-    _strangle_facts_sys.modules['strangle_facts_store'] = _strangle_facts_store
+    _strangle_facts_store = _strangle_stores_types.ModuleType('strangle_facts_store')
+    _strangle_stores_sys.modules['strangle_facts_store'] = _strangle_facts_store
 _strangle_facts_store.facts = {}
+
+_strangle_results_store = _strangle_stores_sys.modules.get('strangle_results_store')
+if _strangle_results_store is None:
+    _strangle_results_store = _strangle_stores_types.ModuleType('strangle_results_store')
+    _strangle_stores_sys.modules['strangle_results_store'] = _strangle_results_store
+_strangle_results_store.results = []
+_strangle_results_store.summary = []
+_strangle_results_store.logs = []
+_strangle_results_store.errors = []
 
 _strangle_orig_signal = _strangle_signal.signal
 _strangle_protected = (_strangle_signal.SIGINT, _strangle_signal.SIGTERM)
@@ -76,8 +83,12 @@ def _strangle_reset_ansible():
     import warnings
     warnings.filterwarnings('ignore', message='AnsibleCollectionFinder has already been configured')
 
-    # Drop facts gathered by the previous run.
+    # Drop facts and results gathered by the previous run.
     _strangle_facts_store.facts = {}
+    _strangle_results_store.results = []
+    _strangle_results_store.summary = []
+    _strangle_results_store.logs = []
+    _strangle_results_store.errors = []
 
     # Ansible caches parsed CLI args and vault secrets in process-wide
     # singletons. Clear them so each Run gets a fresh set of arguments.
@@ -100,17 +111,6 @@ def _strangle_reset_ansible():
                 _d._warns.clear()
                 _d._deprecations.clear()
 `
-
-// Result is the outcome of a playbook run.
-type Result struct {
-	// ExitCode is the value returned by ansible-playbook (0 on success).
-	ExitCode int
-	// Output is everything Ansible wrote to stdout and stderr, including --diff.
-	Output string
-	// Facts is the latest ansible_facts blob collected per host by the
-	// callback plugin, keyed by the host name from the result line.
-	Facts map[string]json.RawMessage
-}
 
 type request struct {
 	args  []string
@@ -202,11 +202,14 @@ func NewRunner(multi *ssh.Multi) (*Runner, error) {
 		return fail(err)
 	}
 	enabled := os.Getenv("ANSIBLE_CALLBACKS_ENABLED")
-	if !strings.Contains(enabled, "strangle_facts") {
+	for _, name := range []string{"strangle_facts", "strangle_results"} {
+		if strings.Contains(enabled, name) {
+			continue
+		}
 		if enabled != "" {
 			enabled += ","
 		}
-		enabled += "strangle_facts"
+		enabled += name
 		if err := os.Setenv("ANSIBLE_CALLBACKS_ENABLED", enabled); err != nil {
 			return fail(err)
 		}
@@ -395,40 +398,14 @@ func run(dir string, args []string) (result Result, err error) {
 		value.DecRef()
 	}
 	decRef(inner)
+
+	// All structured data comes from the callback modules: reading it while
+	// the interpreter is still on this thread keeps the objects alive for
+	// the conversion and avoids any dependency on the display output.
+	result.Hosts, result.Tasks, result.Logs, result.Errors = readResults()
 	result.Facts = readFacts()
 
 	return result, err
-}
-
-// readFacts serializes the facts collected by the callback plugin into Go.
-// Errors are non-fatal: a playbook still succeeds even if facts cannot be
-// extracted, so callers simply see no facts for that run.
-func readFacts() map[string]json.RawMessage {
-	const script = `
-import json as _strangle_facts_json_lib
-import sys as _strangle_facts_sys
-_strangle_facts_module = _strangle_facts_sys.modules.get('strangle_facts_store')
-_strangle_facts_json = _strangle_facts_json_lib.dumps(
-    getattr(_strangle_facts_module, 'facts', {}), sort_keys=True)
-`
-	if rc := cpy.PyRun_SimpleString(script); rc != 0 {
-		return nil
-	}
-	mainMod := cpy.PyImport_AddModule("__main__")
-	value := mainMod.GetAttrString("_strangle_facts_json")
-	if value == nil {
-		return nil
-	}
-	defer value.DecRef()
-	text := cpy.PyUnicode_AsUTF8(value)
-	if text == "" {
-		return nil
-	}
-	out := map[string]json.RawMessage{}
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		return nil
-	}
-	return out
 }
 
 // pyString renders s as a Python string literal. Go's quoting uses only

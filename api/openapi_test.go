@@ -55,8 +55,8 @@ func (openAPINoEnqueuer) EnqueueRun(context.Context, string, string, uint64, boo
 
 type openAPIExecutor struct{}
 
-func (openAPIExecutor) RunPlaybook(context.Context, string, string, string, ...string) (int, string, map[string]json.RawMessage, error) {
-	return 0, "", nil, nil
+func (openAPIExecutor) RunPlaybook(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
+	return ansible_playbook_wrapper.Result{}, nil
 }
 
 // newOpenAPITestServer builds a server with no store: the documentation

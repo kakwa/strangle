@@ -2,7 +2,6 @@ package ansible_playbook_wrapper_test
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/kakwa/strangle/config"
@@ -28,17 +27,18 @@ func openDBWithDSN(t *testing.T, label string) (*store.DB, string) {
 // through store.Store into the existing run-history tables. River is not
 // involved here and never owns job results.
 func TestResultsUseGormTables(t *testing.T) {
-	const output = `TASK [Install nginx] *******
---- before
-+++ after
-@@ -1 +1 @@
--old
-+new
-changed: [web1]
-
-PLAY RECAP *******
-web1 : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
-`
+	result := ansible_playbook_wrapper.Result{
+		Hosts: []ansible_playbook_wrapper.HostSummary{{
+			Host:         "web1",
+			TaskCounters: store.TaskCounters{Changed: 1},
+		}},
+		Tasks: []ansible_playbook_wrapper.TaskResult{{
+			Task:   "Install nginx",
+			Host:   "web1",
+			Status: "changed",
+			Diff:   "--- before\n+++ after\n@@ -1 +1 @@\n-old\n+new",
+		}},
+	}
 	st, dsn := openDBWithDSN(t, "applier-results")
 	defer st.Close()
 	ctx := context.Background()
@@ -46,8 +46,8 @@ web1 : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0 
 
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.TargetConfig{testTarget(t.TempDir())},
-		executorFunc(func(context.Context, string, string, string, ...string) (int, string, map[string]json.RawMessage, error) {
-			return 0, output, nil, nil
+		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
+			return result, nil
 		}),
 		st, zap.NewNop(),
 	)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kakwa/strangle/controller/jobmanager"
+	"github.com/kakwa/strangle/model"
 	"go.uber.org/zap"
 )
 
@@ -64,6 +65,8 @@ func TestClientServerRoundTrip(t *testing.T) {
 			ExitCode: 7,
 			Output:   "playbook output",
 			Facts:    map[string]json.RawMessage{"host": json.RawMessage(`{"ok":true}`)},
+			Hosts:    []HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Changed: 1}}},
+			Tasks:    []TaskOutcome{{Task: "Write marker", Host: "web1", Status: "changed", Diff: "+new"}},
 		}
 	}})
 
@@ -71,7 +74,7 @@ func TestClientServerRoundTrip(t *testing.T) {
 		t.Fatalf("Ping: %v", err)
 	}
 
-	code, out, facts, err := cli.RunPlaybook(context.Background(), "home", "home/ping", "/work", "-m", "debug")
+	result, err := cli.RunPlaybook(context.Background(), "home", "home/ping", "/work", "-m", "debug")
 	if err != nil {
 		t.Fatalf("RunPlaybook: %v", err)
 	}
@@ -84,11 +87,17 @@ func TestClientServerRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(got, wantArgs) {
 		t.Errorf("args = %+v, want %+v", got, wantArgs)
 	}
-	if code != 7 || out != "playbook output" {
-		t.Errorf("result = (%d, %q), want (7, %q)", code, out, "playbook output")
+	if result.ExitCode != 7 || result.Output != "playbook output" {
+		t.Errorf("result = (%d, %q), want (7, %q)", result.ExitCode, result.Output, "playbook output")
 	}
-	if string(facts["host"]) != `{"ok":true}` {
-		t.Errorf("facts = %v, want host facts", facts)
+	if string(result.Facts["host"]) != `{"ok":true}` {
+		t.Errorf("facts = %v, want host facts", result.Facts)
+	}
+	if len(result.Hosts) != 1 || result.Hosts[0].Host != "web1" || result.Hosts[0].Changed != 1 {
+		t.Errorf("hosts = %+v, want web1 with changed=1", result.Hosts)
+	}
+	if len(result.Tasks) != 1 || result.Tasks[0].Status != "changed" || result.Tasks[0].Diff != "+new" {
+		t.Errorf("tasks = %+v, want one changed task with a diff", result.Tasks)
 	}
 }
 
@@ -97,12 +106,12 @@ func TestRunPlaybookErrorPropagation(t *testing.T) {
 		return RunReply{ExitCode: 3, Output: "partial output", Error: "setup failed"}
 	}})
 
-	code, out, _, err := cli.RunPlaybook(context.Background(), "", "", ".")
+	result, err := cli.RunPlaybook(context.Background(), "", "", ".")
 	if err == nil || err.Error() != "setup failed" {
 		t.Fatalf("RunPlaybook error = %v, want %q", err, "setup failed")
 	}
-	if code != 3 || out != "partial output" {
-		t.Errorf("result = (%d, %q), want (3, %q)", code, out, "partial output")
+	if result.ExitCode != 3 || result.Output != "partial output" {
+		t.Errorf("result = (%d, %q), want (3, %q)", result.ExitCode, result.Output, "partial output")
 	}
 }
 
@@ -118,7 +127,7 @@ func TestRunPlaybookCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, _, _, err := cli.RunPlaybook(ctx, "", "", ".")
+		_, err := cli.RunPlaybook(ctx, "", "", ".")
 		done <- err
 	}()
 
@@ -171,9 +180,9 @@ func TestConcurrentCalls(t *testing.T) {
 	errs := make(chan error, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
-			_, out, _, err := cli.RunPlaybook(context.Background(), "", "", ".")
-			if err == nil && out != "ok" {
-				err = &unexpectedOutput{out}
+			result, err := cli.RunPlaybook(context.Background(), "", "", ".")
+			if err == nil && result.Output != "ok" {
+				err = &unexpectedOutput{result.Output}
 			}
 			errs <- err
 		}()

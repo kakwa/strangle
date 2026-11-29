@@ -3,19 +3,20 @@ package ansible_playbook_wrapper_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/tests/testutil"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangle/tests/testutil"
 	"go.uber.org/zap"
 )
 
-type executorFunc func(ctx context.Context, collection, scope, workingDir string, args ...string) (int, string, map[string]json.RawMessage, error)
+type executorFunc func(ctx context.Context, collection, scope, workingDir string, args ...string) (ansible_playbook_wrapper.Result, error)
 
-func (f executorFunc) RunPlaybook(ctx context.Context, collection, scope, workingDir string, args ...string) (int, string, map[string]json.RawMessage, error) {
+func (f executorFunc) RunPlaybook(ctx context.Context, collection, scope, workingDir string, args ...string) (ansible_playbook_wrapper.Result, error) {
 	return f(ctx, collection, scope, workingDir, args...)
 }
 
@@ -39,9 +40,9 @@ func TestCheckModeRun(t *testing.T) {
 	var gotArgs []string
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.TargetConfig{testTarget(t.TempDir())},
-		executorFunc(func(_ context.Context, _, _, _ string, args ...string) (int, string, map[string]json.RawMessage, error) {
+		executorFunc(func(_ context.Context, _, _, _ string, args ...string) (ansible_playbook_wrapper.Result, error) {
 			gotArgs = args
-			return 0, "PLAY [all] ***\n", nil, nil
+			return ansible_playbook_wrapper.Result{Output: "PLAY [all] ***"}, nil
 		}),
 		st, zap.NewNop(),
 	)
@@ -61,22 +62,24 @@ func TestCheckModeRun(t *testing.T) {
 }
 
 func TestTaskResultsAreKeptForEveryRun(t *testing.T) {
-	const output = `TASK [Install nginx] *******
---- before
-+++ after
-@@ -1 +1 @@
--old
-+new
-changed: [web1]
-
-PLAY RECAP *******
-web1 : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
-`
+	result := ansible_playbook_wrapper.Result{
+		Output: "TASK [Install nginx] *******\nchanged: [web1]",
+		Hosts: []ansible_playbook_wrapper.HostSummary{{
+			Host:         "web1",
+			TaskCounters: store.TaskCounters{Changed: 1},
+		}},
+		Tasks: []ansible_playbook_wrapper.TaskResult{{
+			Task:   "Install nginx",
+			Host:   "web1",
+			Status: "changed",
+			Diff:   "--- before\n+++ after\n@@ -1 +1 @@\n-old\n+new",
+		}},
+	}
 	st := testutil.OpenDB(t, "applier")
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.TargetConfig{testTarget(t.TempDir())},
-		executorFunc(func(context.Context, string, string, string, ...string) (int, string, map[string]json.RawMessage, error) {
-			return 0, output, nil, nil
+		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
+			return result, nil
 		}),
 		st, zap.NewNop(),
 	)
@@ -103,19 +106,56 @@ web1 : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0 
 	}
 }
 
-func TestFactsAreSavedAndRefreshed(t *testing.T) {
-	const output = `TASK [Gathering Facts] *******
-ok: [web1]
-
-PLAY RECAP *******
-web1 : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
-`
-	st := testutil.OpenDB(t, "applier")
-	facts := map[string]json.RawMessage{"web1": []byte(`{"ansible_hostname":"web1"}`)}
+func TestPlaybookLogsAndErrorsAreSaved(t *testing.T) {
+	ctx := context.Background()
+	st := testutil.OpenDB(t, "applier-playbook-log")
+	id := uint64(23)
+	if err := st.SaveRun(ctx, store.RunInput{Run: store.RunRecord{
+		ID: id, State: store.RunStateQueued,
+	}}); err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+	logs := []store.PlaybookLog{
+		{Event: "play_start", Message: "Bootstrap hosts"},
+		{Event: "warning", Message: "deprecated module"},
+	}
+	errs := []store.PlaybookLog{{Event: "error", Message: "Task failed: boom"}}
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.TargetConfig{testTarget(t.TempDir())},
-		executorFunc(func(context.Context, string, string, string, ...string) (int, string, map[string]json.RawMessage, error) {
-			return 0, output, facts, nil
+		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
+			return ansible_playbook_wrapper.Result{Logs: logs, Errors: errs}, nil
+		}),
+		st, zap.NewNop(),
+	)
+	if err := apr.Trigger(ansible_playbook_wrapper.WithRunID(ctx, id), "prod", "site"); err != nil {
+		t.Fatalf("Trigger() error: %v", err)
+	}
+	run, err := st.Run(ctx, id)
+	if err != nil {
+		t.Fatalf("Run(%d) error: %v", id, err)
+	}
+	if !slices.Equal(run.Logs, logs) {
+		t.Errorf("run.Logs = %+v, want %+v", run.Logs, logs)
+	}
+	if !slices.Equal(run.Errors, errs) {
+		t.Errorf("run.Errors = %+v, want %+v", run.Errors, errs)
+	}
+}
+
+func TestFactsAreSavedAndRefreshed(t *testing.T) {
+	result := ansible_playbook_wrapper.Result{
+		Facts: map[string]json.RawMessage{"web1": []byte(`{"ansible_hostname":"web1"}`)},
+		Hosts: []ansible_playbook_wrapper.HostSummary{{
+			Host:         "web1",
+			TaskCounters: store.TaskCounters{Ok: 1},
+		}},
+	}
+	st := testutil.OpenDB(t, "applier")
+	facts := result.Facts
+	apr := ansible_playbook_wrapper.NewAnsible(
+		[]cfg.TargetConfig{testTarget(t.TempDir())},
+		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
+			return result, nil
 		}),
 		st, zap.NewNop(),
 	)
@@ -136,8 +176,8 @@ web1 : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0 
 	// A later run without facts must not erase the last known blob.
 	apr = ansible_playbook_wrapper.NewAnsible(
 		[]cfg.TargetConfig{testTarget(t.TempDir())},
-		executorFunc(func(context.Context, string, string, string, ...string) (int, string, map[string]json.RawMessage, error) {
-			return 0, output, nil, nil
+		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
+			return ansible_playbook_wrapper.Result{}, nil
 		}),
 		st, zap.NewNop(),
 	)

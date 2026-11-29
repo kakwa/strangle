@@ -3,7 +3,11 @@
 // schema or generated code.
 package jobprotocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/kakwa/strangle/model"
+)
 
 // ServiceName is the net/rpc service name both sides register and call.
 const ServiceName = "Worker"
@@ -23,10 +27,30 @@ type RunArgs struct {
 	Args       []string `json:"args,omitempty"`
 }
 
-// RunReply carries the exit code, captured output and per-host facts.
+// TaskOutcome is the wire form of one task result on one host.
+type TaskOutcome struct {
+	Task   string `json:"task"`
+	Host   string `json:"host"`
+	Status string `json:"status"`
+	Diff   string `json:"diff,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// HostCounters is the wire form of one host's recap counters.
+type HostCounters struct {
+	Host string `json:"host"`
+	store.TaskCounters
+}
+
+// RunReply carries the exit code, display output, structured results and
+// per-host facts. The master never parses Output to build task states.
 type RunReply struct {
 	ExitCode int                        `json:"exit_code"`
 	Output   string                     `json:"output"`
 	Error    string                     `json:"error,omitempty"`
 	Facts    map[string]json.RawMessage `json:"facts,omitempty"`
+	Hosts    []HostCounters             `json:"hosts,omitempty"`
+	Tasks    []TaskOutcome              `json:"tasks,omitempty"`
+	Logs     []store.PlaybookLog        `json:"logs,omitempty"`
+	Errors   []store.PlaybookLog        `json:"errors,omitempty"`
 }

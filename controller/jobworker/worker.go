@@ -6,6 +6,7 @@ package jobworker
 import (
 	"sync"
 
+	"github.com/kakwa/strangle/common/jobprotocol"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/controller/ssh"
 )
@@ -27,9 +28,9 @@ func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi) *Serve
 	return &Server{runner: runner, multi: multi}
 }
 
-// RunPlaybook executes one playbook and returns its exit code, captured
-// output and per-host facts. net/rpc runs each call in its own goroutine;
-// the mutex keeps runs on this worker from overlapping.
+// RunPlaybook executes one playbook and returns its exit code, display
+// output, structured results and per-host facts. net/rpc runs each call in
+// its own goroutine; the mutex keeps runs on this worker from overlapping.
 func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -47,12 +48,23 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	}
 
 	result, err := s.runner.RunDir(req.WorkingDir, req.Args...)
-	return RunReply{
+	reply := RunReply{
 		ExitCode: result.ExitCode,
 		Output:   result.Output,
 		Error:    errorString(err),
 		Facts:    result.Facts,
+		Logs:     result.Logs,
+		Errors:   result.Errors,
 	}
+	for _, h := range result.Hosts {
+		reply.Hosts = append(reply.Hosts, jobprotocol.HostCounters{Host: h.Host, TaskCounters: h.TaskCounters})
+	}
+	for _, ts := range result.Tasks {
+		reply.Tasks = append(reply.Tasks, jobprotocol.TaskOutcome{
+			Task: ts.Task, Host: ts.Host, Status: ts.Status, Diff: ts.Diff, Error: ts.Error,
+		})
+	}
+	return reply
 }
 
 func errorString(err error) string {

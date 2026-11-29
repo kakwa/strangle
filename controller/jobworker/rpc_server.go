@@ -15,10 +15,12 @@ import (
 
 // The RPC message types are shared with the manager side of the connection.
 type (
-	PingArgs  = jobprotocol.PingArgs
-	PingReply = jobprotocol.PingReply
-	RunArgs   = jobprotocol.RunArgs
-	RunReply  = jobprotocol.RunReply
+	PingArgs     = jobprotocol.PingArgs
+	PingReply    = jobprotocol.PingReply
+	RunArgs      = jobprotocol.RunArgs
+	RunReply     = jobprotocol.RunReply
+	HostCounters = jobprotocol.HostCounters
+	TaskOutcome  = jobprotocol.TaskOutcome
 )
 
 // Handler is implemented by the worker process, which owns the interpreter

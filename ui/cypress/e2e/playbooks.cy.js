@@ -39,4 +39,15 @@ describe('Playbooks', () => {
     cy.contains('td', 'bootstrap').closest('tr').should('contain.text', 'never run')
     cy.contains('td', 'web').should('not.exist')
   })
+
+  it('shows playbook-level logs and errors on recent runs', () => {
+    cy.contains('h4', 'Recent playbook runs').should('be.visible')
+    cy.contains('td', '#42').click()
+    cy.contains('Playbook logs').should('be.visible')
+    cy.contains('deprecated module: apt').should('be.visible')
+
+    cy.contains('td', '#41').click()
+    cy.contains('Playbook errors').should('be.visible')
+    cy.contains('Task failed: connection closed').should('be.visible')
+  })
 })

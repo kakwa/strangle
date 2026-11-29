@@ -28,6 +28,11 @@ type RunRecord struct {
 	// Inventory is the inventory file/path used by this run. Together with
 	// Target and Playbook it identifies a host's context.
 	Inventory string `gorm:"size:1024" json:"inventory,omitempty"`
+	// Logs and Errors hold playbook-level messages that are not tied to a
+	// host/task result (play banners, warnings, host-less errors). Per-host
+	// task outcomes live in task_run_results instead.
+	Logs   []PlaybookLog `gorm:"type:jsonb;serializer:json" json:"logs,omitempty"`
+	Errors []PlaybookLog `gorm:"type:jsonb;serializer:json" json:"errors,omitempty"`
 }
 
 func (RunRecord) TableName() string { return "runs" }

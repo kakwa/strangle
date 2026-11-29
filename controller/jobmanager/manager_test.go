@@ -14,6 +14,7 @@ import (
 
 	"github.com/kakwa/strangle/common/sandboxing"
 	"github.com/kakwa/strangle/controller/jobworker"
+	"github.com/kakwa/strangle/model"
 )
 
 // TestMain lets the test binary double as the fake worker process: the
@@ -80,7 +81,11 @@ func runFakeWorker(args []string) int {
 type fakeHandler struct{}
 
 func (fakeHandler) RunPlaybook(RunArgs) RunReply {
-	return RunReply{Output: "fake output"}
+	return RunReply{
+		Output: "fake output",
+		Hosts:  []HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}}},
+		Tasks:  []TaskOutcome{{Task: "Say hello", Host: "web1", Status: "ok"}},
+	}
 }
 
 // newFakeManager starts a manager whose workers are fake (this test binary).
@@ -202,12 +207,18 @@ func TestManagerRunPlaybook(t *testing.T) {
 	ctx := context.Background()
 
 	for i := 0; i < 4; i++ {
-		code, out, _, err := m.RunPlaybook(ctx, "", "", ".", "-m", "debug")
+		result, err := m.RunPlaybook(ctx, "", "", ".", "-m", "debug")
 		if err != nil {
 			t.Fatalf("RunPlaybook() error: %v", err)
 		}
-		if code != 0 || out != "fake output" {
-			t.Errorf("RunPlaybook() = (%d, %q), want (0, \"fake output\")", code, out)
+		if result.ExitCode != 0 || result.Output != "fake output" {
+			t.Errorf("RunPlaybook() = (%d, %q), want (0, \"fake output\")", result.ExitCode, result.Output)
+		}
+		if len(result.Hosts) != 1 || result.Hosts[0].Host != "web1" || result.Hosts[0].Ok != 1 {
+			t.Errorf("RunPlaybook() hosts = %+v, want web1 with ok=1", result.Hosts)
+		}
+		if len(result.Tasks) != 1 || result.Tasks[0].Status != "ok" {
+			t.Errorf("RunPlaybook() tasks = %+v, want one ok task", result.Tasks)
 		}
 	}
 
@@ -248,11 +259,11 @@ func TestManagerRoutesSandboxedRunsByCollection(t *testing.T) {
 	}
 
 	for _, coll := range []string{"home", "edge"} {
-		if _, _, _, err := m.RunPlaybook(ctx, coll, "", ".", "-m", "debug"); err != nil {
+		if _, err := m.RunPlaybook(ctx, coll, "", ".", "-m", "debug"); err != nil {
 			t.Errorf("RunPlaybook(%q) error: %v", coll, err)
 		}
 	}
-	if _, _, _, err := m.RunPlaybook(ctx, "unknown", "", ".", "-m", "debug"); err == nil {
+	if _, err := m.RunPlaybook(ctx, "unknown", "", ".", "-m", "debug"); err == nil {
 		t.Error("RunPlaybook(unknown) error = nil, want an error")
 	}
 }
@@ -261,7 +272,7 @@ func TestManagerRunPlaybookAfterStop(t *testing.T) {
 	m := newFakeManager(t, 1, nil)
 	_ = m.Stop()
 
-	_, _, _, err := m.RunPlaybook(context.Background(), "", "", ".", "-m", "debug")
+	_, err := m.RunPlaybook(context.Background(), "", "", ".", "-m", "debug")
 	if err == nil || err.Error() != "no workers available" {
 		t.Errorf("RunPlaybook() error = %v, want \"no workers available\"", err)
 	}

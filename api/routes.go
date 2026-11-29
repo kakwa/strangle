@@ -52,6 +52,8 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	coll := e.Group(apiPrefix + "/orgs/:org/collections/:collection")
 	coll.GET("/hosts", api.ListHosts)
 	coll.GET("/playbooks", api.CollectionPlaybooks)
+	coll.GET("/runs", api.CollectionRuns)
+	coll.GET("/runs/:run", api.CollectionRun)
 	coll.POST("/hook", api.Hook)
 	coll.GET("/tokens", api.ListTokens)
 	coll.POST("/tokens", api.CreateToken)

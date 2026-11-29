@@ -48,6 +48,12 @@ func TestRunner(t *testing.T) {
 		if !strings.Contains(result.Output, "PLAY RECAP") {
 			t.Errorf("Output does not contain the play recap:\n%s", result.Output)
 		}
+		if len(result.Hosts) != 1 || result.Hosts[0].Host != "localhost" || result.Hosts[0].Ok != 1 {
+			t.Errorf("Hosts = %+v, want localhost with ok=1", result.Hosts)
+		}
+		if len(result.Tasks) != 1 || result.Tasks[0].Task != "Say hello" || result.Tasks[0].Status != "ok" {
+			t.Errorf("Tasks = %+v, want one ok task named Say hello", result.Tasks)
+		}
 	})
 
 	// Local connection avoids SSH for the embedded-interpreter tests below.
@@ -109,6 +115,40 @@ func TestRunner(t *testing.T) {
 		if !strings.Contains(result.Output, "expected failure") {
 			t.Errorf("Output does not contain the failure message:\n%s", result.Output)
 		}
+		if len(result.Hosts) != 1 || result.Hosts[0].Failed != 1 {
+			t.Errorf("Hosts = %+v, want localhost with failed=1", result.Hosts)
+		}
+		if len(result.Tasks) != 1 || result.Tasks[0].Status != "failed" ||
+			!strings.Contains(result.Tasks[0].Error, "expected failure") {
+			t.Errorf("Tasks = %+v, want one failed task with the failure message", result.Tasks)
+		}
+	})
+
+	t.Run("playbook logs and errors", func(t *testing.T) {
+		args := append([]string{"--diff"}, append(local, failPlaybook)...)
+		result, err := runner.Run(args...)
+		skipIfAnsibleMissing(t, err)
+		if err != nil {
+			t.Fatalf("Run() error: %v", err)
+		}
+		var playStart bool
+		for _, entry := range result.Logs {
+			if entry.Event == "play_start" {
+				playStart = true
+			}
+		}
+		if !playStart {
+			t.Errorf("Logs = %+v, want a play-level log entry", result.Logs)
+		}
+		var displayError bool
+		for _, entry := range result.Errors {
+			if strings.Contains(entry.Message, "expected failure") {
+				displayError = true
+			}
+		}
+		if !displayError {
+			t.Errorf("Errors = %+v, want the play-level failure message", result.Errors)
+		}
 	})
 
 	// These subtests verify that output is not degraded when playbooks run
@@ -134,6 +174,10 @@ func TestRunner(t *testing.T) {
 		}
 		if !strings.Contains(result.Output, "--- before") || !strings.Contains(result.Output, "+++ after:") {
 			t.Errorf("Output does not contain the diff block:\n%s", result.Output)
+		}
+		if len(result.Tasks) != 1 || result.Tasks[0].Status != "changed" ||
+			!strings.Contains(result.Tasks[0].Diff, "marker") {
+			t.Errorf("Tasks = %+v, want one changed task with a diff containing marker", result.Tasks)
 		}
 	})
 

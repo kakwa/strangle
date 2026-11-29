@@ -5,7 +5,6 @@ package jobmanager
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kakwa/strangle/common/sandboxing"
+	ansible "github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"go.uber.org/zap"
 )
 
@@ -513,13 +513,13 @@ func (m *Manager) pickSlot(collection string) (*slot, *Client) {
 	return nil, nil
 }
 
-func (m *Manager) RunPlaybook(ctx context.Context, collection, scope, workingDir string, args ...string) (int, string, map[string]json.RawMessage, error) {
+func (m *Manager) RunPlaybook(ctx context.Context, collection, scope, workingDir string, args ...string) (ansible.Result, error) {
 	s, cli := m.pickSlot(collection)
 	if cli == nil {
 		if m.sandbox != nil {
-			return 0, "", nil, fmt.Errorf("no worker available for collection %q", collection)
+			return ansible.Result{}, fmt.Errorf("no worker available for collection %q", collection)
 		}
-		return 0, "", nil, fmt.Errorf("no workers available")
+		return ansible.Result{}, fmt.Errorf("no workers available")
 	}
 	defer func() {
 		m.mu.Lock()
@@ -527,11 +527,7 @@ func (m *Manager) RunPlaybook(ctx context.Context, collection, scope, workingDir
 		m.mu.Unlock()
 	}()
 
-	code, output, facts, err := cli.RunPlaybook(ctx, collection, scope, workingDir, args...)
-	if err != nil {
-		return 0, output, facts, err
-	}
-	return code, output, facts, nil
+	return cli.RunPlaybook(ctx, collection, scope, workingDir, args...)
 }
 
 // WorkerStatuses returns one entry per worker slot, with liveness probed

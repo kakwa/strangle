@@ -1,15 +1,14 @@
 """Ansible callback that keeps each host's latest facts for strangle.
 
-The Go host owns the embedded interpreter, so facts are stored in a plain
-Python module instead of being printed into the captured playbook output. The
-runner reads that module after every play and hands the JSON blob to the
-applier. This works for any task that returns ansible_facts (including the
-implicit Gathering Facts task) without enabling verbose output.
+The Go host owns the embedded interpreter, so facts are stored as Python
+objects in a plain module instead of being printed into the display output.
+The runner reads that module after every play and converts it to JSON blobs.
+This works for any task that returns ansible_facts (including the implicit
+Gathering Facts task) without enabling verbose output.
 """
 
 from __future__ import annotations
 
-import json
 import sys
 import types
 from typing import Any
@@ -41,13 +40,7 @@ class CallbackModule(CallbackBase):
         host = getattr(result._host, 'name', None) or result._host.get_name()
         if not host:
             return
-        try:
-            # Facts regularly contain non-JSON-native values (dates, IPs,
-            # AnsibleUnsafeText), so stringify anything unusual.
-            serializable = json.loads(json.dumps(facts, default=str, sort_keys=True))
-        except (TypeError, ValueError):
-            return
         store = _facts_store()
         current = store.facts.get(host, {})
-        current.update(serializable)
+        current.update(dict(facts))
         store.facts[host] = current

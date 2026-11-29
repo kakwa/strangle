@@ -2,7 +2,6 @@ package api_test
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,8 +17,8 @@ import (
 // playbooks; it only records their results in the store.
 type stubExecutor struct{}
 
-func (stubExecutor) RunPlaybook(context.Context, string, string, string, ...string) (int, string, map[string]json.RawMessage, error) {
-	return 0, "", nil, nil
+func (stubExecutor) RunPlaybook(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
+	return ansible_playbook_wrapper.Result{}, nil
 }
 
 // newTestServer builds a server with the package's standard test targets over

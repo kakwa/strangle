@@ -543,6 +543,135 @@ function PlaybooksView({ playbooks, loading }) {
   )
 }
 
+// PlaybookRunsView shows the messages Ansible emitted outside a host task.
+// Those are stored on the run itself (logs/errors), separately from the
+// per-host task results shown on the host detail screen.
+function PlaybookRunsView({ org, collection, loading }) {
+  const [runs, setRuns] = useState([])
+  const [openRun, setOpenRun] = useState(null)
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    setRuns([])
+    setOpenRun(null)
+    setError(null)
+    if (!org || !collection || loading) return undefined
+    let active = true
+    const refresh = async () => {
+      try {
+        const res = await fetch(collectionPath(org, collection, 'runs?limit=20'))
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const data = asArray(await res.json())
+        if (active) {
+          setRuns(data)
+          setError(null)
+        }
+      } catch (err) {
+        if (active) setError(err.message)
+      }
+    }
+    refresh()
+    const id = setInterval(refresh, POLL_INTERVAL_MS)
+    return () => {
+      active = false
+      clearInterval(id)
+    }
+  }, [org, collection, loading])
+
+  const renderMessages = (title, entries, color) => {
+    if (!entries || entries.length === 0) return null
+    return (
+      <div>
+        <Text size="sm" fw={600} c={color} mb={4}>{title}</Text>
+        <Stack gap={4}>
+          {entries.map((entry, index) => (
+            <Group key={`${entry.event}-${index}`} gap="xs" align="flex-start" wrap="nowrap">
+              <Badge size="xs" variant="light" color={color}>{entry.event || 'message'}</Badge>
+              <Text size="sm" ff="monospace" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                {entry.message}
+              </Text>
+            </Group>
+          ))}
+        </Stack>
+      </div>
+    )
+  }
+
+  return (
+    <Card withBorder>
+      <Title order={4} mb="sm">Recent playbook runs</Title>
+      {error && <Alert color="red" mb="sm" title="Could not load runs">{error}</Alert>}
+      <Table>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>Run</Table.Th>
+            <Table.Th>Playbook</Table.Th>
+            <Table.Th>Started</Table.Th>
+            <Table.Th>Status</Table.Th>
+            <Table.Th>Duration</Table.Th>
+            <Table.Th>Hosts</Table.Th>
+            <Table.Th>Failed</Table.Th>
+            <Table.Th>Messages</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {runs.flatMap((r) => {
+            const logs = asArray(r.logs)
+            const errs = asArray(r.errors)
+            const row = (
+              <Table.Tr
+                key={r.id}
+                onClick={() => setOpenRun(openRun === r.id ? null : r.id)}
+                style={{ cursor: 'pointer' }}
+              >
+                <Table.Td>#{r.id}</Table.Td>
+                <Table.Td><Text fw="semibold">{r.playbook}</Text></Table.Td>
+                <Table.Td>{fmtTime(r.started_at)}</Table.Td>
+                <Table.Td>
+                  <Group gap="xs" wrap="nowrap">
+                    <StatusBadge status={r.success ? 'ok' : 'failed'} />
+                    {r.state && r.state !== 'completed' && (
+                      <Text size="xs" c="dimmed">{r.state}</Text>
+                    )}
+                  </Group>
+                </Table.Td>
+                <Table.Td>{r.duration_ms} ms</Table.Td>
+                <Table.Td>{r.hosts}</Table.Td>
+                <Table.Td>
+                  <Text component="span" c={r.failed_hosts > 0 ? 'red' : 'inherit'}>{r.failed_hosts}</Text>
+                </Table.Td>
+                <Table.Td>{logs.length + errs.length}</Table.Td>
+              </Table.Tr>
+            )
+            if (openRun !== r.id) return [row]
+            return [
+              row,
+              <Table.Tr key={`${r.id}-messages`}>
+                <Table.Td colSpan={8}>
+                  <Stack gap="sm">
+                    {renderMessages('Playbook logs', logs, 'blue')}
+                    {renderMessages('Playbook errors', errs, 'red')}
+                    {logs.length === 0 && errs.length === 0 && (
+                      <Text size="sm" c="dimmed">No playbook-level messages recorded.</Text>
+                    )}
+                  </Stack>
+                </Table.Td>
+              </Table.Tr>,
+            ]
+          })}
+          {runs.length === 0 && (
+            <Table.Tr>
+              <Table.Td colSpan={8}>
+                {loading ? 'Loading runs…' : 'No playbook runs recorded for this collection yet'}
+              </Table.Td>
+            </Table.Tr>
+          )}
+        </Table.Tbody>
+      </Table>
+    </Card>
+  )
+}
+
 // HostDetail reads runs from the playbook-scoped host URL. The playbook is an
 // explicit selector because runs are no longer available through a global
 // host endpoint. Host task changes were removed from the API entirely.
@@ -1400,6 +1529,11 @@ function AppInner({ user, onLogout }) {
                     loading={!scopeLoaded}
                   />
                   <PlaybooksView playbooks={playbooks} loading={!scopeLoaded} />
+                  <PlaybookRunsView
+                    org={selectedOrg}
+                    collection={selectedCollection}
+                    loading={!scopeLoaded}
+                  />
                 </Stack>
               }
             />

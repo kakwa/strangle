@@ -144,6 +144,40 @@ const HOST_RUNS = {
   ],
 }
 
+// Collection-level runs carry the playbook-level logs/errors that are not tied
+// to a host/task result. They are the records shown on the Playbooks screen.
+const COLLECTION_RUNS = {
+  'default/alpha': [
+    {
+      id: 42, playbook: 'web', started_at: iso(30 * MIN), finished_at: iso(30 * MIN - 3800),
+      duration_ms: 3800, exit_code: 0, success: true, state: 'completed',
+      hosts: 2, failed_hosts: 0,
+      logs: [
+        { event: 'playbook_start', message: 'playbooks/web.yml' },
+        { event: 'play_start', message: 'Configure web servers' },
+        { event: 'warning', message: 'deprecated module: apt' },
+      ],
+      errors: [],
+    },
+    {
+      id: 41, playbook: 'common', started_at: iso(3 * HOUR), finished_at: iso(3 * HOUR - 2100),
+      duration_ms: 2100, exit_code: 2, success: false, state: 'completed',
+      hosts: 2, failed_hosts: 1,
+      logs: [{ event: 'play_start', message: 'Common setup' }],
+      errors: [{ event: 'error', message: 'Task failed: connection closed' }],
+    },
+  ],
+  'lab/beta': [
+    {
+      id: 44, playbook: 'databases', started_at: iso(10 * MIN), finished_at: iso(10 * MIN - 5000),
+      duration_ms: 5000, exit_code: 2, success: false, state: 'completed',
+      hosts: 1, failed_hosts: 1,
+      logs: [{ event: 'play_start', message: 'Configure databases' }],
+      errors: [{ event: 'error', message: 'Task failed: database unreachable' }],
+    },
+  ],
+}
+
 const HOSTKEY_FIXTURES = [
   {
     org: 'default', collection: 'alpha', playbook: 'web', host: '10.0.1.10',
@@ -449,8 +483,28 @@ function handleApi(req, res, url) {
     return json(res, 200, detail)
   }
 
-  // Playbook/host-scoped runs and host keys (deeper paths than the generic
-  // collection subresources below).
+  // Collection-level runs (with playbook-level logs/errors) and the deeper
+  // playbook/host-scoped runs and host keys.
+  const collectionRun = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/runs(?:\/([^/]+))?$/)
+  if (collectionRun) {
+    const org = decodeURIComponent(collectionRun[1])
+    const collection = decodeURIComponent(collectionRun[2])
+    if (!collectionExists(org, collection)) {
+      return json(res, 404, { error: 'unknown collection' })
+    }
+    const runs = COLLECTION_RUNS[`${org}/${collection}`] || []
+    if (req.method === 'GET' && !collectionRun[3]) {
+      const limit = Number(url.searchParams.get('limit') || 50)
+      return json(res, 200, runs.slice(0, limit))
+    }
+    if (req.method === 'GET' && collectionRun[3]) {
+      const run = runs.find((r) => String(r.id) === collectionRun[3])
+      if (!run) return json(res, 404, { error: 'unknown run' })
+      return json(res, 200, { ...run, output: 'PLAY [Configure] *****\n' })
+    }
+    return json(res, 405, { error: 'method not allowed' })
+  }
+
   const hostResource = p.match(
     /^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/playbooks\/([^/]+)\/hosts\/([^/]+)\/(runs|hostkeys)$/,
   )
