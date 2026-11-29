@@ -3,7 +3,7 @@ package logging
 import "testing"
 
 func TestNew(t *testing.T) {
-	for _, lvl := range []string{"debug", "info", "warn", "error"} {
+	for _, lvl := range []string{"debug", "info", "warn", "warning", "error"} {
 		l, err := New(lvl)
 		if err != nil {
 			t.Fatalf("New(%q) error: %v", lvl, err)

@@ -106,6 +106,15 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = lg.Sync() }()
 
+	// River emits its own client and migration logs at a separately
+	// configurable level, so they can be kept quiet while strangle's logs
+	// stay verbose. The queue adds the riverqueue component field itself.
+	riverLG, err := logging.New(conf.Server.RiverLogs.Level)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = riverLG.Sync() }()
+
 	// Each subsystem tags its own entries; these component loggers are for
 	// the master/worker process-level entries that sit outside them.
 	apiLG := logging.WithComponent(lg, logging.ComponentAPI)
@@ -201,7 +210,7 @@ func run(cmd *cobra.Command, args []string) error {
 	// runs.
 	jobQueue, err = jobqueue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, target, playbook string, runID uint64, check bool) error {
 		return apr.Trigger(ansible_playbook_wrapper.WithCheck(ansible_playbook_wrapper.WithRunID(ctx, runID), check), target, playbook)
-	}, lg)
+	}, riverLG)
 	if err != nil {
 		return fail("failed to initialize job queue: %w", err)
 	}

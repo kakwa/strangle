@@ -105,6 +105,8 @@ var _ = Describe("TestLoad", func() {
 		serverPath, collectionPath, err := writeTree(`
 listen_addr: ":9000"
 log_level: debug
+river_logs:
+  level: error
 schedule: "@every 5m"
 database:
   dsn: postgres://u:p@localhost/db
@@ -122,6 +124,7 @@ auth:
 		got := cfg.Server
 		Expect(got.ListenAddr).To(Equal(":9000"))
 		Expect(got.LogLevel).To(Equal("debug"))
+		Expect(got.RiverLogs.Level).To(Equal("error"))
 		Expect(got.Schedule).To(Equal("@every 5m"))
 		Expect(got.Database.DSN).To(Equal("postgres://u:p@localhost/db"))
 		Expect(got.Auth.Token).To(Equal("abc"))
@@ -192,6 +195,15 @@ auth:
 
 		wantCheck := append([]string{"--diff", "-i", "inventory", "--check"}, wantArgs[3:]...)
 		Expect(site.Args(true)).To(Equal(wantCheck))
+	})
+
+	It("accepts warning as an alias for warn in river_logs.level", func() {
+		serverPath, collectionPath, err := writeTree("river_logs:\n  level: warning\n", collOne, strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg, err := Load(serverPath, collectionPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.RiverLogs.Level).To(Equal("warn"))
 	})
 })
 
@@ -312,6 +324,7 @@ playbooks:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cfg.Server.ListenAddr).To(Equal(":8080"))
 		Expect(cfg.Server.LogLevel).To(Equal("info"))
+		Expect(cfg.Server.RiverLogs.Level).To(Equal("warn"))
 		Expect(cfg.Server.Schedule).To(Equal("@every 15m"))
 		targetDir := filepath.Join(filepath.Dir(collectionPath), "proj")
 		Expect(cfg.Targets[0].WorkingDir).To(Equal(targetDir))
@@ -592,6 +605,13 @@ var _ = Describe("TestLoadErrors", func() {
 			coll:     collOK,
 			strangle: strOK,
 			want:     "log_level",
+		},
+		{
+			name:     "invalid river log level",
+			server:   "river_logs:\n  level: verbose\n",
+			coll:     collOK,
+			strangle: strOK,
+			want:     "river_logs.level",
 		},
 		{
 			name:     "invalid host key policy",

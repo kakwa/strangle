@@ -7,6 +7,11 @@ listen_addr: ":8080"
 # Log level: debug, info, warn or error. Defaults to info.
 log_level: debug 
 
+# River's own logs (client and migrator) have a separate level so they can be
+# kept quiet without hiding strangle's logs. Defaults to warn (warning).
+river_logs:
+  level: warn
+
 # Fallback for jobs that do not define their own schedule in strangle.yml.
 # Uses robfig/cron v3 format (five-field cron or a descriptor such as
 # "@every 30m"). Defaults to "@every 15m".

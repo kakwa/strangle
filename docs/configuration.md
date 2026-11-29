@@ -20,6 +20,7 @@ rejected.
 | --------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `listen_addr`                     | `:8080`      | HTTP address for the API and UI                                                                                                             |
 | `log_level`                       | `info`       | `debug`, `info`, `warn`, `error` (JSON logs on stderr)                                                                                      |
+| `river_logs.level`                | `warn`       | River client/migrator logs only: `debug`, `info`, `warn`, `error` (`warning` accepted)                                                     |
 | `schedule`                        | `@every 15m` | Fallback cron schedule for jobs without one ([robfig/cron v3](https://github.com/robfig/cron))                                              |
 | `workers`                         | `1`          | Worker processes; one embedded interpreter each, so this is the run concurrency                                                             |
 | `database.dsn`                    | —            | `postgres://` selects PostgreSQL, anything else SQLite. Accounts, history and the River queue use it; River's SQLite driver is experimental |
@@ -31,6 +32,10 @@ rejected.
 | `host_cleanup.interval`           | `1h`         | Stale-host cleanup cadence when `delay` is set                                                                                              |
 | `host_cleanup.delay`              | —            | Remove hosts absent from the inventory snapshot and unseen for this duration                                                                |
 | `tls.cert_file` / `tls.key_file`  | —            | Serve API and UI over HTTPS; both required, otherwise plain HTTP                                                                            |
+
+River's client and migration logs are filtered independently of `log_level`,
+so the default `warn` level suppresses its routine chatter. Strangle's own
+`riverqueue`-tagged scheduler entries still follow `log_level`.
 
 Retention and host cleanup are off until a limit is set; both accept
 per-collection overrides in `collection.yml`. Only finished runs are pruned, so

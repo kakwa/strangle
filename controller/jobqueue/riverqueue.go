@@ -100,11 +100,13 @@ type Client struct {
 
 // Open connects to the database at dsn, applies River's migrations and builds
 // a client that works playbook runs with at most workers concurrent runs.
-// A postgres:// DSN selects PostgreSQL; anything else selects SQLite.
-func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Context, target, playbook string, runID uint64, check bool) error, logger *zap.Logger) (*Client, error) {
+// A postgres:// DSN selects PostgreSQL; anything else selects SQLite. The
+// logger is dedicated to River's own logs and may use a different level from
+// strangle's main logger.
+func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Context, target, playbook string, runID uint64, check bool) error, riverLogger *zap.Logger) (*Client, error) {
 	// River logs through slog; the adapter writes to a zap core that already
 	// carries the component field, so every River entry is tagged too.
-	sugared := logging.WithComponent(logger, logging.ComponentRiverQueue)
+	sugared := logging.WithComponent(riverLogger, logging.ComponentRiverQueue)
 	slogLogger := slog.New(newZapSlogHandler(sugared.Desugar().Core()))
 	riverWorkers := river.NewWorkers()
 	river.AddWorker(riverWorkers, &PlaybookWorker{RunWithID: func(ctx context.Context, target, playbook string, runID uint64, check bool) error {

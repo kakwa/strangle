@@ -16,7 +16,7 @@ func New(level string) (*zap.Logger, error) {
 		lvl = zap.DebugLevel
 	case "info":
 		lvl = zap.InfoLevel
-	case "warn":
+	case "warn", "warning":
 		lvl = zap.WarnLevel
 	case "error":
 		lvl = zap.ErrorLevel

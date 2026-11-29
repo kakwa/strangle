@@ -2,6 +2,9 @@
 # SQLite runs the store and the (experimental) River SQLite queue in one file.
 listen_addr: ":8080"
 log_level: info
+# River's own logs use a separate level; warning by default.
+river_logs:
+  level: warn
 # Short cadence so runs appear quickly in the demo UI.
 schedule: "@every 30s"
 workers: 1

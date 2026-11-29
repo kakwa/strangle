@@ -62,6 +62,10 @@ type ServerConfig struct {
 	// LogLevel is the log level: debug, info, warn or error. Defaults to
 	// "info".
 	LogLevel string `yaml:"log_level,omitempty"`
+	// RiverLogs holds the logging settings for the River job queue library.
+	// It is independent of LogLevel so River's internal chatter can be
+	// quietened without hiding strangle's own logs. Defaults to warn.
+	RiverLogs RiverLogsConfig `yaml:"river_logs,omitempty"`
 	// Schedule is the fallback schedule for jobs that do not set one in
 	// strangle.yml, in robfig/cron v3 format. Defaults to @every 15m.
 	Schedule string `yaml:"schedule,omitempty"`
@@ -86,6 +90,15 @@ type ServerConfig struct {
 	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
 	// TLS enables HTTPS for the HTTP server. Both files must be set.
 	TLS TLSConfig `yaml:"tls,omitempty"`
+}
+
+// RiverLogsConfig is the `river_logs` block of server.yml. It only applies to
+// logs emitted by the River library (client and migrator); strangle's own
+// scheduler entries still follow server.log_level.
+type RiverLogsConfig struct {
+	// Level is debug, info, warn (also accepted: warning) or error.
+	// Defaults to warn.
+	Level string `yaml:"level,omitempty"`
 }
 
 // TLSConfig points at the certificate and private key used by the HTTP
@@ -1088,13 +1101,11 @@ func (s *ServerConfig) validate() error {
 	if s.ListenAddr == "" {
 		s.ListenAddr = ":8080"
 	}
-	if s.LogLevel == "" {
-		s.LogLevel = "info"
+	if err := validateLogLevel("server", "log_level", &s.LogLevel, "info"); err != nil {
+		return err
 	}
-	switch s.LogLevel {
-	case "debug", "info", "warn", "error":
-	default:
-		return fmt.Errorf("server: log_level must be one of debug, info, warn, error (got %q)", s.LogLevel)
+	if err := validateLogLevel("server", "river_logs.level", &s.RiverLogs.Level, "warn"); err != nil {
+		return err
 	}
 	if strings.TrimSpace(s.Schedule) == "" {
 		s.Schedule = "@every 15m"
@@ -1116,6 +1127,23 @@ func (s *ServerConfig) validate() error {
 	}
 	if (s.TLS.CertFile == "") != (s.TLS.KeyFile == "") {
 		return errors.New("server: tls.cert_file and tls.key_file must be set together")
+	}
+	return nil
+}
+
+// validateLogLevel applies the default and checks the level against the
+// values accepted by common/logging. "warning" is accepted as an alias for
+// "warn" and normalized to it.
+func validateLogLevel(where, field string, level *string, def string) error {
+	if *level == "" {
+		*level = def
+	}
+	switch *level {
+	case "debug", "info", "warn", "error":
+	case "warning":
+		*level = "warn"
+	default:
+		return fmt.Errorf("%s: %s must be one of debug, info, warn, error (got %q)", where, field, *level)
 	}
 	return nil
 }
