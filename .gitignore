@@ -59,3 +59,7 @@ hostkeys.pending.json
 # swagger stuff
 api/docs/docs.go
 api/docs/swagger*
+
+# Generated database schema diagram (scripts/gen-dbschema)
+strangle-dbschema.dot
+strangle-dbschema.svg
