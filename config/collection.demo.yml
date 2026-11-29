@@ -1,0 +1,5 @@
+# Self-contained demo collection: a local playbook applied to localhost.
+# Paths resolve against this file's directory; see tests/demo/strangle.yml.
+collections:
+  - name: demo
+    path: ../tests/demo

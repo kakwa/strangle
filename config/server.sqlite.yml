@@ -1,0 +1,9 @@
+# Local demo server configuration: no PostgreSQL needed.
+# SQLite runs the store and the (experimental) River SQLite queue in one file.
+listen_addr: ":8080"
+log_level: info
+# Short cadence so runs appear quickly in the demo UI.
+schedule: "@every 30s"
+workers: 1
+database:
+  dsn: sqlite:///tmp/strangle-demo.db

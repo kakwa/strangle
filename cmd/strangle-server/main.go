@@ -73,7 +73,7 @@ func serveCmd() *cobra.Command {
 		Short: "Start the strangle server (master process).",
 		RunE:  run,
 	}
-	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "config/api.yml", "path to the server configuration file")
+	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "config/server.yml", "path to the server configuration file")
 	cmd.Flags().StringVarP(&collectionConfigPath, "collection-config", "c", "config/collection.yml", "path to the collection configuration file")
 	return cmd
 }
@@ -87,7 +87,7 @@ func workerCmd() *cobra.Command {
 		RunE:  runWorker,
 	}
 	cmd.Flags().StringVar(&socketPath, "socket", "", "unix socket path to serve the worker JSON-RPC API on (required)")
-	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "config/api.yml", "path to the server configuration file")
+	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "config/server.yml", "path to the server configuration file")
 	cmd.Flags().StringVarP(&collectionConfigPath, "collection-config", "c", "config/collection.yml", "path to the collection configuration file")
 	cmd.Flags().StringVar(&sandboxManifestPath, "sandbox", "", "Landlock manifest written by the master (internal use)")
 	_ = cmd.MarkFlagRequired("socket")
