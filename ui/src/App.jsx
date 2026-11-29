@@ -110,12 +110,16 @@ function normalizePlaybooks(value) {
       : Object.values(asObject(value)).flatMap((pbs) => asArray(pbs))
   return list.map((pb) => {
     if (typeof pb === 'string') return { name: pb, playbook: '', inventory: '' }
+    const hosts = Number(pb?.hosts)
+    const failedHosts = Number(pb?.failed_hosts)
     return {
       name: pb?.name ?? '',
       playbook: pb?.playbook ?? '',
       inventory: pb?.inventory ?? '',
       last_status: pb?.last_status ?? '',
       last_run_at: pb?.last_run_at ?? null,
+      hosts: Number.isFinite(hosts) ? hosts : 0,
+      failed_hosts: Number.isFinite(failedHosts) ? failedHosts : 0,
     }
   })
 }
@@ -176,6 +180,15 @@ const STATUS_COLORS = {
 function StatusBadge({ status }) {
   const color = STATUS_COLORS[status] || 'gray'
   return <Badge color={color} variant="light">{status || 'unknown'}</Badge>
+}
+
+// Host success rate of the latest run: green when every host succeeded,
+// orange while at least 80% succeeded, red below that.
+function hostStatusColor(ok, total) {
+  if (total <= 0) return 'gray'
+  if (ok >= total) return 'green'
+  if (ok * 5 >= total * 4) return 'orange'
+  return 'red'
 }
 
 // Code blocks use react-code-blocks (Prism) so line numbers belong to the
@@ -529,43 +542,57 @@ function PlaybooksView({ org, collection, playbooks, loading, hostHrefForPlayboo
             <Table.Th>Path</Table.Th>
             <Table.Th>Inventory</Table.Th>
             <Table.Th>Status</Table.Th>
+            <Table.Th>Last run</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {playbooks.map((pb) => (
-            <Table.Tr key={pb.name}>
-              <Table.Td>
-                <Text
-                  component={Link}
-                  to={hostHrefForPlaybook(pb.name)}
-                  onClick={onNavigate}
-                  fw="semibold"
-                  c="blue"
-                >
-                  {pb.name}
-                </Text>
-              </Table.Td>
-              <Table.Td>
-                {pb.playbook ? fileLink(pb.name, 'playbook', pb.playbook) : '—'}
-              </Table.Td>
-              <Table.Td>
-                {pb.inventory ? fileLink(pb.name, 'inventory', pb.inventory) : '—'}
-              </Table.Td>
-              <Table.Td>
-                {pb.last_status ? (
-                  <Group gap="xs" wrap="nowrap">
-                    <StatusBadge status={pb.last_status} />
-                    <Text size="xs" c="dimmed">{fmtAgo(pb.last_run_at)}</Text>
-                  </Group>
-                ) : (
-                  <Text size="xs" c="dimmed">never run</Text>
-                )}
-              </Table.Td>
-            </Table.Tr>
-          ))}
+          {playbooks.map((pb) => {
+            const okHosts = pb.hosts - pb.failed_hosts
+            return (
+              <Table.Tr key={pb.name}>
+                <Table.Td>
+                  <Text
+                    component={Link}
+                    to={hostHrefForPlaybook(pb.name)}
+                    onClick={onNavigate}
+                    fw="semibold"
+                    c="blue"
+                  >
+                    {pb.name}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  {pb.playbook ? fileLink(pb.name, 'playbook', pb.playbook) : '—'}
+                </Table.Td>
+                <Table.Td>
+                  {pb.inventory ? fileLink(pb.name, 'inventory', pb.inventory) : '—'}
+                </Table.Td>
+                <Table.Td>
+                  {pb.last_run_at ? (
+                    <Badge
+                      color={hostStatusColor(okHosts, pb.hosts)}
+                      variant="light"
+                      title={`${okHosts} of ${pb.hosts} hosts OK`}
+                    >
+                      {okHosts} / {pb.hosts} {pb.hosts === 1 ? 'Host' : 'Hosts'} OK
+                    </Badge>
+                  ) : (
+                    <Text size="xs" c="dimmed">never run</Text>
+                  )}
+                </Table.Td>
+                <Table.Td>
+                  {pb.last_run_at ? (
+                    <Text size="xs" c="dimmed" title={fmtTime(pb.last_run_at)}>
+                      {fmtAgo(pb.last_run_at)}
+                    </Text>
+                  ) : '—'}
+                </Table.Td>
+              </Table.Tr>
+            )
+          })}
           {playbooks.length === 0 && (
             <Table.Tr>
-              <Table.Td colSpan={4}>
+              <Table.Td colSpan={5}>
                 {loading ? 'Loading playbooks…' : 'No playbooks configured for this collection'}
               </Table.Td>
             </Table.Tr>

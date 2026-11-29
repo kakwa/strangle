@@ -13,23 +13,37 @@ describe('Playbooks', () => {
   const selectCollection = (name) =>
     cy.contains('label', 'Collection').parent().find('select').select(name)
 
-  it('lists playbooks with path, inventory and status', () => {
+  it('lists playbooks with path, inventory, host counts and last run', () => {
     cy.contains('td', 'web')
       .closest('tr')
       .should('contain.text', 'playbooks/web.yml')
       .and('contain.text', 'inventory/hosts')
+      .and('contain.text', '2 / 2 Hosts OK')
+      .and('contain.text', '30m ago')
 
     cy.contains('td', 'common')
       .closest('tr')
       .should('contain.text', 'playbooks/common.yml')
       .and('contain.text', 'inventory/hosts')
+      .and('contain.text', '4 / 5 Hosts OK')
+      .and('contain.text', '3h ago')
   })
 
-  it('shows successful and failed statuses from the collection', () => {
-    cy.contains('td', 'web').closest('tr').should('contain.text', 'ok')
-    cy.contains('td', 'common').closest('tr').should('contain.text', 'ok')
-    cy.contains('button', 'Run').should('not.exist')
-    cy.contains('button', 'Check').should('not.exist')
+  it('colors host counts by success rate', () => {
+    const badge = (title) => cy.get(`[title="${title}"]`)
+    const color = (title, expected) =>
+      badge(title).should(($el) => expect($el.attr('style')).to.contain(expected))
+
+    // All hosts ok, 80% ok and below 80% ok.
+    badge('2 of 2 hosts OK').should('contain.text', '2 / 2 Hosts OK')
+    color('2 of 2 hosts OK', 'green')
+    badge('4 of 5 hosts OK').should('contain.text', '4 / 5 Hosts OK')
+    color('4 of 5 hosts OK', 'orange')
+
+    selectOrg('lab')
+    selectCollection('beta')
+    badge('0 of 1 hosts OK').should('contain.text', '0 / 1 Host OK')
+    color('0 of 1 hosts OK', 'red')
   })
 
   it('links playbook names to the filtered hosts page', () => {
@@ -79,7 +93,9 @@ describe('Playbooks', () => {
     selectOrg('lab')
     selectCollection('beta')
 
-    cy.contains('td', 'databases').closest('tr').should('contain.text', 'failed')
+    cy.contains('td', 'databases').closest('tr')
+      .should('contain.text', '0 / 1 Host OK')
+      .and('contain.text', '10m ago')
     cy.contains('td', 'bootstrap').closest('tr').should('contain.text', 'never run')
     cy.contains('td', 'web').should('not.exist')
   })

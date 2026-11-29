@@ -28,17 +28,17 @@ const PLAYBOOKS = {
   alpha: [
     {
       name: 'web', playbook: 'playbooks/web.yml', inventory: 'inventory/hosts',
-      last_status: 'ok', last_run_at: iso(30 * MIN),
+      last_status: 'ok', last_run_at: iso(30 * MIN), hosts: 2, failed_hosts: 0,
     },
     {
       name: 'common', playbook: 'playbooks/common.yml', inventory: 'inventory/hosts',
-      last_status: 'ok', last_run_at: iso(3 * HOUR),
+      last_status: 'ok', last_run_at: iso(3 * HOUR), hosts: 5, failed_hosts: 1,
     },
   ],
   beta: [
     {
       name: 'databases', playbook: 'playbooks/db.yml', inventory: 'inventory/db',
-      last_status: 'failed', last_run_at: iso(10 * MIN),
+      last_status: 'failed', last_run_at: iso(10 * MIN), hosts: 1, failed_hosts: 1,
     },
     { name: 'bootstrap', playbook: 'playbooks/bootstrap.yml', inventory: 'inventory/db' },
   ],
@@ -186,7 +186,7 @@ const COLLECTION_RUNS = {
     {
       id: 41, playbook: 'common', started_at: iso(3 * HOUR), finished_at: iso(3 * HOUR - 2100),
       duration_ms: 2100, exit_code: 2, success: false, state: 'completed',
-      hosts: 2, failed_hosts: 1,
+      hosts: 5, failed_hosts: 1,
       logs: [{ event: 'play_start', message: 'Common setup' }],
       errors: [{ event: 'error', message: 'Task failed: connection closed' }],
     },
