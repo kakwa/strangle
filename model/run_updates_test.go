@@ -36,10 +36,18 @@ func TestRunUpdatesJSONColumns(t *testing.T) {
 		}
 	}
 
-	// An empty (non-nil) slice must stay an empty JSON array, not NULL:
-	// finalizing a run with no play-level messages clears earlier attempts.
-	empty := runUpdates(RunRecord{})["logs"]
-	if got := string(empty.([]byte)); got != "null" {
-		t.Fatalf("runUpdates() empty logs = %q, want null", got)
+	// Nil means "no value" (JSON null); an explicitly empty slice stays an
+	// empty JSON array, so finalizing a run clears an earlier attempt's logs.
+	if got := string(runUpdates(RunRecord{})["logs"].([]byte)); got != "null" {
+		t.Fatalf("runUpdates() nil logs = %q, want null", got)
+	}
+	empty := runUpdates(RunRecord{
+		Logs:   []PlaybookLog{},
+		Errors: []PlaybookLog{},
+	})
+	for _, column := range []string{"logs", "errors"} {
+		if got := string(empty[column].([]byte)); got != "[]" {
+			t.Fatalf("runUpdates()[%q] empty = %q, want []", column, got)
+		}
 	}
 }
