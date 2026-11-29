@@ -6,6 +6,7 @@ import {
   IconKey,
   IconLayoutSidebar,
   IconMoonStars,
+  IconPlayerPlay,
   IconSearch,
   IconServer,
   IconSun,
@@ -67,13 +68,93 @@ function collectionPath(org, collection, resource = '') {
   return resource ? `${base}/${resource}` : base
 }
 
+function playbookPath(org, collection, playbook, resource = '') {
+  const base = `${collectionPath(org, collection)}/playbooks/${encodeURIComponent(playbook)}`
+  return resource ? `${base}/${resource}` : base
+}
+
 function playbookHostPath(org, collection, playbook, host, resource = '') {
-  const base = `${collectionPath(org, collection)}/playbooks/${encodeURIComponent(playbook)}/hosts/${encodeURIComponent(host)}`
+  const base = `${playbookPath(org, collection, playbook)}/hosts/${encodeURIComponent(host)}`
   return resource ? `${base}/${resource}` : base
 }
 
 function playbookFilePath(org, collection, playbook, kind) {
-  return `${collectionPath(org, collection)}/playbooks/${encodeURIComponent(playbook)}/files/${encodeURIComponent(kind)}`
+  return `${playbookPath(org, collection, playbook)}/files/${encodeURIComponent(kind)}`
+}
+
+// Run details are always scoped by playbook, and optionally by host. The host
+// form also works for a queued manual run because that run stores the host as
+// its Ansible limit.
+function runApiPath(org, collection, playbook, host, run) {
+  const suffix = `runs/${encodeURIComponent(run)}`
+  return host
+    ? playbookHostPath(org, collection, playbook, host, suffix)
+    : playbookPath(org, collection, playbook, suffix)
+}
+
+// Run IDs are uint64 nanosecond timestamps (about 1.8e18), far beyond
+// Number.MAX_SAFE_INTEGER. JSON.parse would round them and links would point
+// at a different, nonexistent run. Quote long integer literals while scanning
+// the raw response so IDs survive as exact strings; digits inside JSON strings
+// are left untouched.
+function parseJSONWithStringIDs(text) {
+  let out = ''
+  let quoted = false
+  let escaped = false
+  for (let i = 0; i < text.length;) {
+    const ch = text[i]
+    if (quoted) {
+      out += ch
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') quoted = false
+      i += 1
+      continue
+    }
+    if (ch === '"') {
+      quoted = true
+      out += ch
+      i += 1
+      continue
+    }
+    if (ch >= '0' && ch <= '9') {
+      let end = i
+      while (end < text.length && text[end] >= '0' && text[end] <= '9') end += 1
+      const token = text.slice(i, end)
+      const partOfFloat = /[-+eE.]$/.test(out) || '.eE'.includes(text[end] || '')
+      out += token.length > 15 && !partOfFloat ? `"${token}"` : token
+      i = end
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  return JSON.parse(out)
+}
+
+async function readJSON(res) {
+  return parseJSONWithStringIDs(await res.text())
+}
+
+async function requestError(res) {
+  try {
+    const body = await readJSON(res)
+    if (body?.error) return new Error(body.error)
+  } catch {
+    // Non-JSON error body: fall back to the status code.
+  }
+  return new Error(`HTTP ${res.status}`)
+}
+
+async function triggerRun(url, comment) {
+  const body = comment ? { comment } : {}
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw await requestError(res)
+  return readJSON(res)
 }
 
 // List endpoints answer with { data: [...], _links: {...} }. Accept a bare
@@ -118,6 +199,9 @@ function normalizePlaybooks(value) {
       playbook: pb?.playbook ?? '',
       inventory: pb?.inventory ?? '',
       last_status: pb?.last_status ?? '',
+      // Keep IDs as strings: they are uint64 timestamps and would be rounded
+      // by Number(), producing a link to a different run.
+      last_run_id: pb?.last_run_id ? String(pb.last_run_id) : '',
       last_run_at: pb?.last_run_at ?? null,
       hosts: Number.isFinite(hosts) ? hosts : 0,
       failed_hosts: Number.isFinite(failedHosts) ? failedHosts : 0,
@@ -181,6 +265,23 @@ const STATUS_COLORS = {
 function StatusBadge({ status }) {
   const color = STATUS_COLORS[status] || 'gray'
   return <Badge color={color} variant="light">{status || 'unknown'}</Badge>
+}
+
+// Run records expose a lifecycle state plus a success flag. Completed runs map
+// to the same ok/failed labels used by host recaps; anything else stays visible
+// as its state (queued, running, canceled).
+function runState(run) {
+  if (run?.state && run.state !== 'completed') return run.state
+  if (run?.success === true) return 'ok'
+  if (run?.success === false) return 'failed'
+  return 'unknown'
+}
+
+function fmtDuration(ms) {
+  const value = Number(ms)
+  if (!Number.isFinite(value) || value <= 0) return '—'
+  if (value < 1000) return `${value} ms`
+  return `${(value / 1000).toFixed(2)} s`
 }
 
 // Host success rate of the latest run: green when every host succeeded,
@@ -387,7 +488,7 @@ function HostsTable({ hosts, org, collection, playbooks, playbook, onPlaybookCha
             playbookHostPath(org, collection, playbook, h.name, 'runs?limit=1'),
           )
           if (!res.ok) return false
-          return asArray(await res.json()).length > 0
+          return asArray(await readJSON(res)).length > 0
         } catch {
           return false
         }
@@ -475,11 +576,17 @@ function HostsTable({ hosts, org, collection, playbooks, playbook, onPlaybookCha
   )
 }
 
-function PlaybooksView({ org, collection, playbooks, loading, hostHrefForPlaybook, onNavigate }) {
+function PlaybooksView({
+  org, collection, playbooks, loading, hostHrefForPlaybook, runHref, onNavigate,
+}) {
   const [selection, setSelection] = useState(null)
   const [file, setFile] = useState(null)
   const [fileError, setFileError] = useState(null)
   const [fileLoading, setFileLoading] = useState(false)
+  const [comment, setComment] = useState('')
+  const [busy, setBusy] = useState('')
+  const [actionError, setActionError] = useState(null)
+  const [notice, setNotice] = useState(null)
 
   const openFile = (playbook, kind, label) =>
     setSelection({ playbook, kind, label })
@@ -488,7 +595,24 @@ function PlaybooksView({ org, collection, playbooks, loading, hostHrefForPlayboo
     setSelection(null)
     setFile(null)
     setFileError(null)
+    setComment('')
+    setActionError(null)
+    setNotice(null)
   }, [org, collection])
+
+  const runPlaybook = async (playbook) => {
+    setBusy(playbook)
+    setActionError(null)
+    setNotice(null)
+    try {
+      const result = await triggerRun(playbookPath(org, collection, playbook, 'runs'), comment.trim())
+      setNotice(`Run #${result.run_id} queued for ${playbook}`)
+    } catch (err) {
+      setActionError(err.message)
+    } finally {
+      setBusy('')
+    }
+  }
 
   useEffect(() => {
     setFile(null)
@@ -505,7 +629,7 @@ function PlaybooksView({ org, collection, playbooks, loading, hostHrefForPlayboo
           playbookFilePath(org, collection, selection.playbook, selection.kind),
         )
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const payload = await res.json()
+        const payload = await readJSON(res)
         if (!active) return
         setFile({
           path: payload?.path || selection.label,
@@ -535,7 +659,21 @@ function PlaybooksView({ org, collection, playbooks, loading, hostHrefForPlayboo
 
   return (
     <Card withBorder style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-      <Title order={4} mb="sm">Playbooks</Title>
+      <Group justify="space-between" mb="sm" wrap="wrap">
+        <Title order={4}>Playbooks</Title>
+        <Input
+          aria-label="Run comment"
+          placeholder="Comment for the next run (optional)"
+          leftSection={<IconPlayerPlay size={14} />}
+          value={comment}
+          onChange={(event) => setComment(event.currentTarget.value)}
+          style={{ width: 280 }}
+        />
+      </Group>
+      {actionError && (
+        <Alert color="red" mb="sm" title="Could not trigger run">{actionError}</Alert>
+      )}
+      {notice && <Alert color="teal" mb="sm" title="Run queued">{notice}</Alert>}
       <Table>
         <Table.Thead>
           <Table.Tr>
@@ -544,6 +682,7 @@ function PlaybooksView({ org, collection, playbooks, loading, hostHrefForPlayboo
             <Table.Th>Inventory</Table.Th>
             <Table.Th>Status</Table.Th>
             <Table.Th>Last run</Table.Th>
+            <Table.Th>Actions</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -583,17 +722,44 @@ function PlaybooksView({ org, collection, playbooks, loading, hostHrefForPlayboo
                 </Table.Td>
                 <Table.Td>
                   {pb.last_run_at ? (
-                    <Text size="xs" c="dimmed" title={fmtTime(pb.last_run_at)}>
-                      {fmtAgo(pb.last_run_at)}
-                    </Text>
+                    <Group gap="xs" wrap="nowrap">
+                      {pb.last_run_id && (
+                        <Text
+                          component={Link}
+                          to={runHref(pb.last_run_id, { playbook: pb.name })}
+                          onClick={onNavigate}
+                          size="xs"
+                          c="blue"
+                          title="View task details"
+                        >
+                          #{pb.last_run_id}
+                        </Text>
+                      )}
+                      <Text size="xs" c="dimmed" title={fmtTime(pb.last_run_at)}>
+                        {fmtAgo(pb.last_run_at)}
+                      </Text>
+                    </Group>
                   ) : '—'}
+                </Table.Td>
+                <Table.Td>
+                  <Button
+                    aria-label={`Run ${pb.name}`}
+                    size="xs"
+                    variant="light"
+                    color="green"
+                    leftSection={<IconPlayerPlay size={13} />}
+                    loading={busy === pb.name}
+                    onClick={() => runPlaybook(pb.name)}
+                  >
+                    Run
+                  </Button>
                 </Table.Td>
               </Table.Tr>
             )
           })}
           {playbooks.length === 0 && (
             <Table.Tr>
-              <Table.Td colSpan={5}>
+              <Table.Td colSpan={6}>
                 {loading ? 'Loading playbooks…' : 'No playbooks configured for this collection'}
               </Table.Td>
             </Table.Tr>
@@ -632,14 +798,19 @@ function PlaybooksView({ org, collection, playbooks, loading, hostHrefForPlayboo
 // explicit selector because runs are no longer available through a global
 // host endpoint. A host may be absent from the first playbook's inventory, so
 // when the initial playbook has no runs we probe the other playbooks once and
-// switch to the first one that has runs for this host. Host task changes were
-// removed from the API entirely.
-function HostDetail({ host, record, org, collection, playbooks, onBack }) {
+// switch to the first one that has runs for this host. Per-task results live on
+// the run detail screen linked from each row.
+function HostDetail({ host, record, org, collection, playbooks, runHref, onBack }) {
   const [playbook, setPlaybook] = useState('')
   const [runs, setRuns] = useState([])
   const [error, setError] = useState(null)
   const [manualPlaybook, setManualPlaybook] = useState(false)
   const [autoChecked, setAutoChecked] = useState(false)
+  const [comment, setComment] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState(null)
+  const [notice, setNotice] = useState(null)
+  const [refreshKey, setRefreshKey] = useState(0)
   const options = playbooks.map((pb) => pb.name).filter(Boolean)
   const optionsKey = options.join('\u0000')
 
@@ -647,7 +818,31 @@ function HostDetail({ host, record, org, collection, playbooks, onBack }) {
     setPlaybook('')
     setManualPlaybook(false)
     setAutoChecked(false)
+    setComment('')
+    setActionError(null)
+    setNotice(null)
   }, [org, collection, host])
+
+  const runOnHost = async () => {
+    setBusy(true)
+    setActionError(null)
+    setNotice(null)
+    try {
+      const result = await triggerRun(
+        playbookHostPath(org, collection, playbook, host, 'runs'), comment.trim(),
+      )
+      setNotice(`Run #${result.run_id} queued on ${host}`)
+      setRuns((current) => [{
+        run_id: result.run_id, host, playbook, started_at: new Date().toISOString(),
+        status: 'queued', ok: 0, changed: 0, failed: 0, unreachable: 0, skipped: 0,
+      }, ...current])
+      setRefreshKey((n) => n + 1)
+    } catch (err) {
+      setActionError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   useEffect(() => {
     if (!playbook && options.length > 0) setPlaybook(options[0])
@@ -664,7 +859,7 @@ function HostDetail({ host, record, org, collection, playbooks, onBack }) {
           playbookHostPath(org, collection, name, host, 'runs?limit=1'),
         )
         if (!res.ok) return false
-        return asArray(await res.json()).length > 0
+        return asArray(await readJSON(res)).length > 0
       } catch {
         return false
       }
@@ -675,7 +870,7 @@ function HostDetail({ host, record, org, collection, playbooks, onBack }) {
           playbookHostPath(org, collection, playbook, host, `runs?limit=10`),
         )
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const data = asArray(await res.json())
+        const data = asArray(await readJSON(res))
         if (!active) return
         if (data.length === 0 && !manualPlaybook && !autoChecked && options.length > 1) {
           let found = ''
@@ -706,7 +901,7 @@ function HostDetail({ host, record, org, collection, playbooks, onBack }) {
       active = false
       clearInterval(id)
     }
-  }, [org, collection, playbook, host, manualPlaybook, autoChecked, optionsKey])
+  }, [org, collection, playbook, host, manualPlaybook, autoChecked, optionsKey, refreshKey])
 
   const facts = parseFacts(record?.facts)
   const factsEmpty = facts === null
@@ -746,20 +941,45 @@ function HostDetail({ host, record, org, collection, playbooks, onBack }) {
 
         <Tabs.Panel value="runs" pt="md">
           <Card withBorder>
-            <Group justify="flex-end" mb="sm" wrap="wrap">
-              <NativeSelect
-                aria-label="Playbook"
-                label="Playbook"
-                data={options}
-                value={playbook}
-                onChange={(event) => {
-                  setPlaybook(event.currentTarget.value)
-                  setManualPlaybook(true)
-                }}
-                style={{ minWidth: 220 }}
-              />
+            <Group justify="space-between" mb="sm" wrap="wrap">
+              <Group gap="sm" align="flex-end" wrap="wrap">
+                <NativeSelect
+                  aria-label="Playbook"
+                  label="Playbook"
+                  data={options}
+                  value={playbook}
+                  onChange={(event) => {
+                    setPlaybook(event.currentTarget.value)
+                    setManualPlaybook(true)
+                  }}
+                  style={{ minWidth: 220 }}
+                />
+                <Input
+                  aria-label="Run comment"
+                  placeholder="Comment (optional)"
+                  value={comment}
+                  onChange={(event) => setComment(event.currentTarget.value)}
+                  style={{ width: 200 }}
+                />
+              </Group>
+              <Button
+                aria-label={`Run ${playbook} on ${host}`}
+                size="sm"
+                variant="light"
+                color="green"
+                leftSection={<IconPlayerPlay size={14} />}
+                loading={busy}
+                disabled={!playbook}
+                onClick={runOnHost}
+              >
+                Run on this host
+              </Button>
             </Group>
             {error && <Alert color="red" mb="sm" title="Could not load runs">{error}</Alert>}
+            {actionError && (
+              <Alert color="red" mb="sm" title="Could not trigger run">{actionError}</Alert>
+            )}
+            {notice && <Alert color="teal" mb="sm" title="Run queued">{notice}</Alert>}
             <Table>
               <Table.Thead>
                 <Table.Tr>
@@ -776,7 +996,17 @@ function HostDetail({ host, record, org, collection, playbooks, onBack }) {
               <Table.Tbody>
                 {runs.map((r) => (
                   <Table.Tr key={r.run_id}>
-                    <Table.Td>#{r.run_id}</Table.Td>
+                    <Table.Td>
+                      <Text
+                        component={Link}
+                        to={runHref(r.run_id, { playbook, host })}
+                        c="blue"
+                        fw="semibold"
+                        title="View tasks for this run"
+                      >
+                        #{r.run_id}
+                      </Text>
+                    </Table.Td>
                     <Table.Td>{fmtTime(r.started_at)}</Table.Td>
                     <Table.Td><StatusBadge status={r.status} /></Table.Td>
                     <Table.Td>{r.ok}</Table.Td>
@@ -819,6 +1049,230 @@ function HostDetail({ host, record, org, collection, playbooks, onBack }) {
   )
 }
 
+// RunDetail shows one scoped run: aggregate metadata, playbook-level logs and
+// the per-task results served by the run's /tasks endpoint. The same screen
+// handles playbook and host links; the host variant uses the host-scoped URLs.
+function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) {
+  const [run, setRun] = useState(null)
+  const [tasks, setTasks] = useState([])
+  const [taskLinks, setTaskLinks] = useState(null)
+  const [error, setError] = useState(null)
+  const [selectedID, setSelectedID] = useState(null)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const scope = playbook || ''
+
+  useEffect(() => {
+    setRun(null)
+    setTasks([])
+    setTaskLinks(null)
+    setError(null)
+    setSelectedID(null)
+    if (loading || !org || !collection || !scope || !runID) return undefined
+    let active = true
+
+    const readRunResponse = async (res) => {
+      if (res.status === 404) return { missing: true }
+      if (!res.ok) return { failure: (await requestError(res)).message }
+      return readJSON(res)
+    }
+    const refresh = async () => {
+      try {
+        const detailURL = runApiPath(org, collection, scope, host, runID)
+        const [detail, page] = await Promise.all([
+          readRunResponse(await fetch(detailURL)),
+          readRunResponse(await fetch(`${detailURL}/tasks?limit=50`)),
+        ])
+        if (!active) return
+        if (detail?.missing || page?.missing) {
+          setError('Run not found')
+          return
+        }
+        const failure = detail?.failure || page?.failure
+        if (failure) {
+          setError(failure)
+          return
+        }
+        setRun(detail)
+        setTasks(asArray(page))
+        setTaskLinks(page?._links || null)
+        setError(null)
+      } catch (err) {
+        if (active) setError(err.message)
+      }
+    }
+    refresh()
+    const id = setInterval(refresh, POLL_INTERVAL_MS)
+    return () => {
+      active = false
+      clearInterval(id)
+    }
+  }, [org, collection, scope, host, runID, loading])
+
+  const loadMore = async () => {
+    if (!taskLinks?.next) return
+    setLoadingMore(true)
+    try {
+      const res = await fetch(taskLinks.next)
+      if (!res.ok) {
+        setError((await requestError(res)).message)
+        return
+      }
+      const page = await readJSON(res)
+      setTasks((current) => [...current, ...asArray(page)])
+      setTaskLinks(page?._links || null)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoadingMore(false)
+    }
+  }
+
+  if (loading) return <Center py="xl"><Loader /></Center>
+  if (error && !run) {
+    return <Alert color="red" title="Could not load run">{error}</Alert>
+  }
+  if (!run) return <Center py="xl"><Loader /></Center>
+
+  const state = runState(run)
+  const selected = tasks.find((task) => task.id === selectedID)
+  const okHosts = Number(run.hosts || 0) - Number(run.failed_hosts || 0)
+
+  return (
+    <Stack gap="md" h="100%" style={{ minHeight: 0 }}>
+      <Card withBorder>
+        <Group justify="space-between" wrap="wrap">
+          <Group gap="sm" wrap="wrap">
+            <Title order={4}>Run #{run.id}</Title>
+            <StatusBadge status={state} />
+            <Badge variant="light">{run.playbook || scope}</Badge>
+            {host && <Badge variant="subtle">{host}</Badge>}
+            {run.check && <Badge variant="light" color="blue">check</Badge>}
+          </Group>
+          <Text size="sm" c="dimmed" onClick={onBack} style={{ cursor: 'pointer' }}>
+            {host ? '← back to host' : '← back to playbooks'}
+          </Text>
+        </Group>
+        <Group gap="xl" mt="md" wrap="wrap">
+          <Text size="sm">Started: {fmtTime(run.started_at)}</Text>
+          <Text size="sm">Duration: {fmtDuration(run.duration_ms)}</Text>
+          <Text size="sm">Exit code: {run.exit_code ?? '—'}</Text>
+          <Text size="sm">Hosts OK: {okHosts} / {run.hosts || 0}</Text>
+          {run.comment && <Text size="sm">Comment: {run.comment}</Text>}
+          {run.limit && <Text size="sm">Limit: {run.limit}</Text>}
+        </Group>
+      </Card>
+
+      {error && <Alert color="red" title="Could not refresh run">{error}</Alert>}
+
+      <Card withBorder>
+        <Group justify="space-between" mb="sm">
+          <Title order={5}>Tasks</Title>
+          <Text size="xs" c="dimmed">{tasks.length} shown</Text>
+        </Group>
+        <Table>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Host</Table.Th>
+              <Table.Th>Task</Table.Th>
+              <Table.Th>Status</Table.Th>
+              <Table.Th>Finished</Table.Th>
+              <Table.Th>Details</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {tasks.map((task) => (
+              <Table.Tr key={task.id}>
+                <Table.Td>{task.host || '—'}</Table.Td>
+                <Table.Td>{task.task || '—'}</Table.Td>
+                <Table.Td><StatusBadge status={task.status} /></Table.Td>
+                <Table.Td>{fmtTime(task.finished_at)}</Table.Td>
+                <Table.Td>
+                  <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    onClick={() => setSelectedID(task.id)}
+                  >
+                    Details
+                  </Button>
+                </Table.Td>
+              </Table.Tr>
+            ))}
+            {tasks.length === 0 && (
+              <Table.Tr>
+                <Table.Td colSpan={5}>
+                  {state === 'queued'
+                    ? 'Waiting for the run to start; tasks appear when Ansible finishes.'
+                    : 'No per-task results were recorded for this run.'}
+                </Table.Td>
+              </Table.Tr>
+            )}
+          </Table.Tbody>
+        </Table>
+        {taskLinks?.has_more && (
+          <Button mt="sm" size="xs" variant="light" loading={loadingMore} onClick={loadMore}>
+            Load more tasks
+          </Button>
+        )}
+      </Card>
+
+      {selected && (
+        <Card withBorder>
+          <Group justify="space-between" mb="sm">
+            <Group gap="sm" wrap="wrap">
+              <Title order={5}>{selected.task}</Title>
+              <StatusBadge status={selected.status} />
+              <Text size="xs" c="dimmed">{selected.host}</Text>
+            </Group>
+            <Button variant="subtle" size="compact-sm" onClick={() => setSelectedID(null)}>
+              Close
+            </Button>
+          </Group>
+          {selected.diff
+            ? <CodeView code={selected.diff} path="task.diff" />
+            : selected.error
+              ? <CodeView code={selected.error} language="text" />
+              : <Text size="sm" c="dimmed">No diff or error was captured for this task.</Text>}
+        </Card>
+      )}
+
+      {(run.logs?.length > 0 || run.errors?.length > 0) && (
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+          <Card withBorder>
+            <Title order={5} mb="sm">Playbook log</Title>
+            {run.logs?.length
+              ? run.logs.map((entry, i) => (
+                <Text key={`${entry.event}-${i}`} size="sm">
+                  <Code>{entry.event || 'log'}</Code> {entry.message}
+                </Text>
+              ))
+              : <Text size="sm" c="dimmed">No playbook-level messages.</Text>}
+          </Card>
+          <Card withBorder>
+            <Title order={5} mb="sm">Playbook errors</Title>
+            {run.errors?.length
+              ? run.errors.map((entry, i) => (
+                <Text key={`${entry.event}-${i}`} size="sm" c="red">
+                  <Code>{entry.event || 'error'}</Code> {entry.message}
+                </Text>
+              ))
+              : <Text size="sm" c="dimmed">No playbook-level errors.</Text>}
+          </Card>
+        </SimpleGrid>
+      )}
+
+      {run.output && (
+        <Card
+          withBorder
+          style={{ minHeight: 240, display: 'flex', flexDirection: 'column' }}
+        >
+          <Title order={5} mb="sm">Ansible output</Title>
+          <CodeView code={run.output} language="text" />
+        </Card>
+      )}
+    </Stack>
+  )
+}
+
 // SSHView targets one playbook/host inside one collection. Host keys are read
 // from the playbook/host URL and decisions are PATCH JSON-Patch documents;
 // the old collection-key list and accept/reject POSTs no longer exist.
@@ -847,7 +1301,7 @@ function SSHView({ org, collection, hosts, playbooks }) {
       try {
         const res = await fetch(playbookHostPath(org, collection, playbook, host, 'hostkeys'))
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const data = asArray(await res.json())
+        const data = asArray(await readJSON(res))
         if (active) {
           setKeys(data)
           setError(null)
@@ -878,10 +1332,10 @@ function SSHView({ org, collection, hosts, playbooks }) {
         body: JSON.stringify(patch),
       })
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
+        const data = await readJSON(res).catch(() => ({}))
         throw new Error(data.error || `HTTP ${res.status}`)
       }
-      const updated = asObject(await res.json())
+      const updated = asObject(await readJSON(res))
       setKeys((prev) => prev.map((k) =>
         k.host === updated.host ? { ...k, status: updated.status } : k,
       ))
@@ -1207,6 +1661,10 @@ function sectionFromPath(pathname) {
     return { section: 'Hosts', selectedHost: safeDecode(hostMatch[1]) }
   }
   if (pathname === '/hosts') return { section: 'Hosts', selectedHost: null }
+  const runMatch = pathname.match(/^\/runs\/([^/]+)$/)
+  if (runMatch) {
+    return { section: `Run #${safeDecode(runMatch[1])}`, selectedHost: null }
+  }
   if (pathname === '/playbooks') return { section: 'Playbooks', selectedHost: null }
   if (pathname === '/tokens') return { section: 'Tokens', selectedHost: null }
   if (pathname === '/ssh') return { section: 'SSH', selectedHost: null }
@@ -1215,7 +1673,7 @@ function sectionFromPath(pathname) {
   return { section: 'Dashboard', selectedHost: null }
 }
 
-function HostDetailRoute({ hosts, org, collection, playbooks, loading, onBack }) {
+function HostDetailRoute({ hosts, org, collection, playbooks, runHref, loading, onBack }) {
   const { host } = useParams()
   if (loading) {
     return <Center py="xl"><Loader /></Center>
@@ -1235,6 +1693,25 @@ function HostDetailRoute({ hosts, org, collection, playbooks, loading, onBack })
       org={org}
       collection={collection}
       playbooks={playbooks}
+      runHref={runHref}
+      onBack={onBack}
+    />
+  )
+}
+
+function RunDetailRoute({ org, collection, playbooks, loading, onBack }) {
+  const { run } = useParams()
+  const [params] = useSearchParams()
+  const host = params.get('host') || ''
+  const playbook = params.get('playbook') || playbooks.find((pb) => pb.name)?.name || ''
+  return (
+    <RunDetail
+      runID={run}
+      org={org}
+      collection={collection}
+      playbook={playbook}
+      host={host}
+      loading={loading}
       onBack={onBack}
     />
   )
@@ -1314,7 +1791,7 @@ function AppInner({ onLogout }) {
     try {
       const res = await fetch(`${V1}/orgs`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const raw = asArray(await res.json())
+      const raw = asArray(await readJSON(res))
       setOrgs(raw.map((org) => ({
         ...org,
         collections: asArray(org?.collections),
@@ -1421,6 +1898,15 @@ function AppInner({ onLogout }) {
     if (name) next.set('playbook', name)
     const query = next.toString()
     return `/hosts${query ? `?${query}` : ''}`
+  }
+  const runHref = (run, { playbook: pb = '', host: h = '' } = {}) => {
+    const next = new URLSearchParams()
+    if (selectedOrg) next.set('org', selectedOrg)
+    if (selectedCollection) next.set('collection', selectedCollection)
+    if (pb) next.set('playbook', pb)
+    if (h) next.set('host', h)
+    const query = next.toString()
+    return `/runs/${encodeURIComponent(run)}${query ? `?${query}` : ''}`
   }
   const openHost = (name) => {
     closeMobile()
@@ -1529,6 +2015,7 @@ function AppInner({ onLogout }) {
                   org={selectedOrg}
                   collection={selectedCollection}
                   playbooks={playbooks}
+                  runHref={runHref}
                   loading={!scopeLoaded}
                   onBack={() => navigate(withScope('/hosts'))}
                 />
@@ -1543,7 +2030,22 @@ function AppInner({ onLogout }) {
                   playbooks={playbooks}
                   loading={!scopeLoaded}
                   hostHrefForPlaybook={hostHrefForPlaybook}
+                  runHref={runHref}
                   onNavigate={closeMobile}
+                />
+              }
+            />
+            <Route
+              path="/runs/:run"
+              element={
+                <RunDetailRoute
+                  org={selectedOrg}
+                  collection={selectedCollection}
+                  playbooks={playbooks}
+                  loading={!scopeLoaded}
+                  onBack={() => navigate(params.get('host')
+                    ? withScope(`/hosts/${encodeURIComponent(params.get('host'))}`)
+                    : withScope('/playbooks'))}
                 />
               }
             />

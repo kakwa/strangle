@@ -1,5 +1,5 @@
 // Routing fallbacks: unknown paths land on the dashboard, unknown hosts get
-// a dedicated "not found" state, and routes for removed endpoints are gone.
+// a dedicated "not found" state, and run details are reachable from a scoped URL.
 describe('Routing', () => {
   beforeEach(() => {
     cy.login()
@@ -17,10 +17,16 @@ describe('Routing', () => {
     cy.contains('It may have been removed from the inventory.')
   })
 
-  it('no longer has a run detail route', () => {
-    cy.visit('/runs/3')
-    cy.location('pathname').should('eq', '/')
-    cy.contains('h4', 'Collections').should('be.visible')
+  it('renders a scoped run detail route', () => {
+    cy.intercept(
+      'GET',
+      '/api/v1/orgs/default/collections/alpha/playbooks/web/runs/42',
+    ).as('runDetail')
+    cy.visit('/runs/42?org=default&collection=alpha&playbook=web')
+    cy.wait('@runDetail')
+    cy.location('pathname').should('eq', '/runs/42')
+    cy.contains('h4', 'Run #42').should('be.visible')
+    cy.contains('h5', 'Tasks').should('be.visible')
   })
 
   it('does not serve removed or flattened API endpoints', () => {

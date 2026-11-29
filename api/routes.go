@@ -68,6 +68,7 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	playbook.GET("/runs", api.PlaybookRuns)
 	playbook.POST("/runs", api.TriggerPlaybookRun)
 	playbook.GET("/runs/:run", api.PlaybookRun)
+	playbook.GET("/runs/:run/tasks", api.PlaybookRunTasks)
 
 	// --- playbook-scoped host resources ------------------------------------
 	host := e.Group(apiPrefix + "/orgs/:org/collections/:collection/playbooks/:playbook/hosts/:host")
@@ -75,5 +76,6 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	host.GET("/runs", api.HostRuns)
 	host.POST("/runs", api.TriggerHostRun)
 	host.GET("/runs/:run", api.HostRun)
+	host.GET("/runs/:run/tasks", api.HostRunTasks)
 	host.PATCH("", api.PatchHost)
 }

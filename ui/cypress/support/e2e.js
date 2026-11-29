@@ -5,7 +5,10 @@
 // health, login, logout and me. Cypress' default test isolation clears
 // cookies between tests, so each spec signs in via beforeEach.
 Cypress.Commands.add('login', (username = 'admin', password = 'secret') => {
-  cy.request('POST', '/api/v1/login', { username, password })
+  cy.request('POST', '/api/v1/login', { username, password }).then(() => {
+    // Run-trigger specs mutate fixtures; restore them for every test.
+    cy.request('POST', '/api/v1/_mock/reset-runs')
+  })
 })
 
 // Headless test browsers (Electron) do not fire requestAnimationFrame, so

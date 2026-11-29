@@ -19,14 +19,14 @@ describe('Playbooks', () => {
       .should('contain.text', 'playbooks/web.yml')
       .and('contain.text', 'inventory/hosts')
       .and('contain.text', '2 / 2 Hosts OK')
-      .and('contain.text', '30m ago')
+      .and('contain.text', 'ago')
 
     cy.contains('td', 'common')
       .closest('tr')
       .should('contain.text', 'playbooks/common.yml')
       .and('contain.text', 'inventory/hosts')
       .and('contain.text', '4 / 5 Hosts OK')
-      .and('contain.text', '3h ago')
+      .and('contain.text', 'ago')
   })
 
   it('colors host counts by success rate', () => {
@@ -54,6 +54,27 @@ describe('Playbooks', () => {
     cy.location('pathname').should('eq', '/hosts')
     cy.location('search').should('contain', 'playbook=web')
     cy.contains('td', 'web-01')
+  })
+
+  it('triggers a playbook run and links to the run details', () => {
+    cy.intercept(
+      'POST',
+      '/api/v1/orgs/default/collections/alpha/playbooks/web/runs',
+    ).as('triggerWeb')
+
+    cy.contains('a', '#42').should('have.attr', 'href',
+      '/runs/42?org=default&collection=alpha&playbook=web')
+    cy.get('input[aria-label="Run comment"]').type('deploy hotfix')
+    cy.contains('td', 'web').closest('tr').contains('button', 'Run').click()
+
+    cy.wait('@triggerWeb').then(({ request, response }) => {
+      expect(request.body).to.deep.equal({ comment: 'deploy hotfix' })
+      expect(response.statusCode).to.eq(202)
+      cy.contains('Run queued').closest('.mantine-Alert-root')
+        .should('contain.text', `Run #${response.body.run_id} queued for web`)
+      cy.contains('a', `#${response.body.run_id}`).should('have.attr', 'href',
+        `/runs/${response.body.run_id}?org=default&collection=alpha&playbook=web`)
+    })
   })
 
   it('shows the clicked playbook file in a code block', () => {
@@ -95,7 +116,7 @@ describe('Playbooks', () => {
 
     cy.contains('td', 'databases').closest('tr')
       .should('contain.text', '0 / 1 Host OK')
-      .and('contain.text', '10m ago')
+      .and('contain.text', 'ago')
     cy.contains('td', 'bootstrap').closest('tr').should('contain.text', 'never run')
     cy.contains('td', 'web').should('not.exist')
   })

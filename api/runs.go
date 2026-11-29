@@ -301,3 +301,85 @@ func (a *API) HostRun(c *echo.Context) error {
 	}
 	return c.JSON(http.StatusOK, run)
 }
+
+// runTasks lists the per-task results of one run after verifying the scope of
+// the run detail URL.
+func (a *API) runTasks(c *echo.Context, host string) error {
+	if _, err := a.scopedRunDetail(c, host); err != nil {
+		return err
+	}
+	tasks, err := a.Store.RunTasks(c.Request().Context(), numericIDFrom(c))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return apiStatus(http.StatusNotFound, err)
+		}
+		return apiStatus(http.StatusInternalServerError, err)
+	}
+	if tasks == nil {
+		tasks = []store.TaskRunRecord{}
+	}
+	page, err := paginate(c.Request(), tasks, defaultListLimit,
+		func(task store.TaskRunRecord) cursorKey { return numericKey(task.ID) })
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, taskRunListResponse(page))
+}
+
+// numericIDFrom parses the run ID of a scoped run URL. scopedRunDetail has
+// already validated it before this helper is used.
+func numericIDFrom(c *echo.Context) uint64 {
+	id, _ := strconv.ParseUint(c.Param("run"), 10, 64)
+	return id
+}
+
+// PlaybookRunTasks godoc
+//
+// @ID      get_playbooks_playbook_runs_run_tasks
+// @Summary Task results of one playbook run, newest first
+// @Tags    runs
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   org path string true "Organization name"
+// @Param   collection path string true "Collection (target) name"
+// @Param   playbook path string true "Playbook (job) name from strangle.yml"
+// @Param   run path uint64 true "Run ID"
+// @Param   limit query int false "Maximum number of tasks" default(50)
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} taskRunListResponse "Tasks"
+// @Failure 400 {object} apiError "invalid limit, cursor or run ID"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 403 {object} apiError "access denied"
+// @Failure 404 {object} apiError "unknown run"
+// @Failure 500 {object} apiError "store error"
+// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs/{run}/tasks [get]
+func (a *API) PlaybookRunTasks(c *echo.Context) error {
+	return a.runTasks(c, "")
+}
+
+// HostRunTasks godoc
+//
+// @ID      get_playbooks_playbook_hosts_host_runs_run_tasks
+// @Summary Task results of one host-scoped run, newest first
+// @Tags    hosts
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   org path string true "Organization name"
+// @Param   collection path string true "Collection (target) name"
+// @Param   playbook path string true "Playbook (job) name from strangle.yml"
+// @Param   host path string true "Inventory host name"
+// @Param   run path uint64 true "Run ID"
+// @Param   limit query int false "Maximum number of tasks" default(50)
+// @Param   cursor query string false "Opaque pagination cursor"
+// @Success 200 {object} taskRunListResponse "Tasks"
+// @Failure 400 {object} apiError "invalid limit, cursor or run ID"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 403 {object} apiError "access denied"
+// @Failure 404 {object} apiError "unknown run or host"
+// @Failure 500 {object} apiError "store error"
+// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks [get]
+func (a *API) HostRunTasks(c *echo.Context) error {
+	return a.runTasks(c, c.Param("host"))
+}

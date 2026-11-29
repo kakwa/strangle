@@ -105,6 +105,11 @@ type hostRunListResponse struct {
 	Links listLinks             `json:"_links"`
 }
 
+type taskRunListResponse struct {
+	Data  []store.TaskRunRecord `json:"data"`
+	Links listLinks             `json:"_links"`
+}
+
 type hostKeyListResponse struct {
 	Data  []ssh.HostKey `json:"data"`
 	Links listLinks     `json:"_links"`

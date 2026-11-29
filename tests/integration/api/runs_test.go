@@ -212,6 +212,17 @@ func TestTriggerHostRunUsesURLHostAsLimit(t *testing.T) {
 	if queuedRun.State != store.RunStateQueued || queuedRun.Limit != "web1" {
 		t.Errorf("queued run = %+v, want queued state and web1 limit", queuedRun)
 	}
+	hostList := doGet(t, s, path+"?limit=10")
+	if hostList.Code != http.StatusOK {
+		t.Fatalf("GET host runs: status = %d, body %s", hostList.Code, hostList.Body.String())
+	}
+	listed, _ := decodeList[struct {
+		RunID  uint64 `json:"run_id"`
+		Status string `json:"status"`
+	}](t, hostList.Body.Bytes())
+	if len(listed) != 1 || listed[0].RunID != out.RunID || listed[0].Status != store.RunStateQueued {
+		t.Errorf("host runs = %+v, want the queued web1 run", listed)
+	}
 
 	// Finalize the record with a host recap so the host-scoped detail can
 	// verify that this run really happened on web1.
@@ -246,6 +257,59 @@ func TestTriggerHostRunUsesURLHostAsLimit(t *testing.T) {
 	if rec := doGet(t, s,
 		"/api/v1/orgs/default/collections/home/playbooks/site/hosts/web2/runs/"+id); rec.Code != http.StatusNotFound {
 		t.Errorf("host run through wrong host status = %d, want 404", rec.Code)
+	}
+}
+
+func TestRunTasksAreListedWithEnvelope(t *testing.T) {
+	st := testutil.OpenDB(t, "api-run-tasks")
+	defer st.Close()
+	ctx := context.Background()
+	record := store.RunRecord{Target: "home", Playbook: "site"}
+	if err := st.CreateRun(ctx, &record); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveRun(ctx, store.RunInput{
+		Run: record,
+		Hosts: []store.HostRunRecord{{
+			Host: "web1", Status: "changed", TaskCounters: store.TaskCounters{Changed: 1},
+		}},
+		Tasks: []store.TaskStateRecord{{
+			Target: "home", Host: "web1", Task: "Install nginx", Status: "changed",
+			LastDiff: "--- before\n+++ after", LastRunAt: record.StartedAt,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := newRunTestServer(t, st, &recordingEnqueuer{})
+	id := strconv.FormatUint(record.ID, 10)
+
+	for _, path := range []string{
+		siteRunsPath + "/" + id + "/tasks?limit=1",
+		"/api/v1/orgs/default/collections/home/playbooks/site/hosts/web1/runs/" + id + "/tasks?limit=1",
+	} {
+		rec := doGet(t, s, path)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status = %d, body %s", path, rec.Code, rec.Body.String())
+		}
+		tasks, links := decodeList[struct {
+			ID     uint64 `json:"id"`
+			Host   string `json:"host"`
+			Task   string `json:"task"`
+			Status string `json:"status"`
+			Diff   string `json:"diff"`
+		}](t, rec.Body.Bytes())
+		if len(tasks) != 1 || tasks[0].Host != "web1" || tasks[0].Task != "Install nginx" ||
+			tasks[0].Status != "changed" || tasks[0].Diff == "" {
+			t.Fatalf("tasks = %+v, want the web1 nginx task with a diff", tasks)
+		}
+		if links.Limit != 1 || links.Self == "" {
+			t.Errorf("pagination links = %+v, want an envelope", links)
+		}
+	}
+
+	wrongHost := "/api/v1/orgs/default/collections/home/playbooks/site/hosts/web2/runs/" + id + "/tasks"
+	if rec := doGet(t, s, wrongHost); rec.Code != http.StatusNotFound {
+		t.Errorf("tasks through wrong host status = %d, want 404", rec.Code)
 	}
 }
 

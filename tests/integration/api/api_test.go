@@ -280,7 +280,7 @@ func TestCollectionScopedResources(t *testing.T) {
 	for _, pb := range pbs {
 		byName[pb.Name] = pb
 	}
-	if byName["site"].LastStatus != "ok" || byName["site"].LastRunAt == nil {
+	if byName["site"].LastStatus != "ok" || byName["site"].LastRunAt == nil || byName["site"].LastRunID == 0 {
 		t.Errorf("site playbook = %+v, want last_status ok with a run time", byName["site"])
 	}
 	if byName["site"].Hosts != 1 || byName["site"].FailedHosts != 0 {

@@ -22,6 +22,7 @@ type playbookInfo struct {
 	Playbook    string     `json:"playbook"`
 	Inventory   string     `json:"inventory"`
 	LastStatus  string     `json:"last_status,omitempty"`
+	LastRunID   uint64     `json:"last_run_id,omitempty"`
 	LastRunAt   *time.Time `json:"last_run_at,omitempty"`
 	Hosts       int        `json:"hosts"`
 	FailedHosts int        `json:"failed_hosts"`
@@ -70,6 +71,7 @@ func (a *API) CollectionPlaybooks(c *echo.Context) error {
 	for i := range infos {
 		if run, ok := latest[infos[i].Name]; ok {
 			infos[i].LastStatus = map[bool]string{true: "ok", false: "failed"}[run.Success]
+			infos[i].LastRunID = run.ID
 			at := run.FinishedAt
 			infos[i].LastRunAt = &at
 			infos[i].Hosts = run.Hosts

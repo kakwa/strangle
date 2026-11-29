@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 
 	"github.com/kakwa/strangle/controller/ssh"
 	"github.com/kakwa/strangle/model"
@@ -115,6 +116,34 @@ func (a *API) HostRuns(c *echo.Context) error {
 			filtered = append(filtered, run)
 		}
 	}
+	// A host-scoped manual run has no per-host recap until it finishes, but
+	// its stored limit already identifies the host. Include those queued runs
+	// so the run list and detail endpoint agree as soon as the POST returns.
+	allRuns, err := a.Store.ListRuns(r.Context(), 0)
+	if err != nil {
+		return apiStatus(http.StatusInternalServerError, err)
+	}
+	seen := make(map[uint64]bool, len(filtered))
+	for _, run := range filtered {
+		seen[run.RunID] = true
+	}
+	for _, run := range allRuns {
+		if seen[run.ID] || run.Target != coll || run.Playbook != playbook ||
+			run.Limit != c.Param("host") || !targetVisible(allowed, run.Target) {
+			continue
+		}
+		status := run.State
+		if status == "" || status == store.RunStateCompleted {
+			status = map[bool]string{true: "ok", false: "failed"}[run.Success]
+		}
+		filtered = append(filtered, store.HostRunRecord{
+			RunID: run.ID, Target: run.Target, Playbook: run.Playbook,
+			Host: c.Param("host"), StartedAt: run.StartedAt,
+			DurationMS: run.DurationMS, ExitCode: run.ExitCode,
+			Success: run.Success, Status: status,
+		})
+	}
+	sort.Slice(filtered, func(i, j int) bool { return filtered[i].RunID > filtered[j].RunID })
 	page, err := paginate(r, filtered, 10,
 		func(run store.HostRunRecord) cursorKey { return numericKey(run.RunID) })
 	if err != nil {

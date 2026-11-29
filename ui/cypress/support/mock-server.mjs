@@ -23,22 +23,23 @@ const HOUR = 3_600_000
 const V1 = '/api/v1'
 
 let nextOrgID = 3
+let nextRunID = 45
 
 const PLAYBOOKS = {
   alpha: [
     {
       name: 'web', playbook: 'playbooks/web.yml', inventory: 'inventory/hosts',
-      last_status: 'ok', last_run_at: iso(30 * MIN), hosts: 2, failed_hosts: 0,
+      last_status: 'ok', last_run_id: 42, last_run_at: iso(30 * MIN), hosts: 2, failed_hosts: 0,
     },
     {
       name: 'common', playbook: 'playbooks/common.yml', inventory: 'inventory/hosts',
-      last_status: 'ok', last_run_at: iso(3 * HOUR), hosts: 5, failed_hosts: 1,
+      last_status: 'ok', last_run_id: 41, last_run_at: iso(3 * HOUR), hosts: 5, failed_hosts: 1,
     },
   ],
   beta: [
     {
       name: 'databases', playbook: 'playbooks/db.yml', inventory: 'inventory/db',
-      last_status: 'failed', last_run_at: iso(10 * MIN), hosts: 1, failed_hosts: 1,
+      last_status: 'failed', last_run_id: 44, last_run_at: iso(10 * MIN), hosts: 1, failed_hosts: 1,
     },
     { name: 'bootstrap', playbook: 'playbooks/bootstrap.yml', inventory: 'inventory/db' },
   ],
@@ -200,6 +201,128 @@ const COLLECTION_RUNS = {
       errors: [{ event: 'error', message: 'Task failed: database unreachable' }],
     },
   ],
+}
+
+// Playbook-scoped run lists are derived from the collection fixtures; manual
+// POSTs add to these arrays so the UI immediately sees what it just queued.
+const PLAYBOOK_RUNS = {}
+const RUN_DETAILS = new Map()
+for (const [key, runs] of Object.entries(COLLECTION_RUNS)) {
+  const [org, collection] = key.split('/')
+  for (const run of runs) {
+    const scopedKey = `${org}/${collection}/${run.playbook}`
+    ;(PLAYBOOK_RUNS[scopedKey] ||= []).push(run)
+    RUN_DETAILS.set(String(run.id), {
+      ...run,
+      target: collection,
+      check: false,
+      comment: '',
+      limit: '',
+      output: `PLAY [${run.playbook}] *****\nTASK [Configure] *****\n`,
+    })
+  }
+}
+
+// Host recaps refer to the same playbook runs, so their detail/task URLs must
+// resolve too even when the collection fixture has no aggregate record.
+for (const [key, runs] of Object.entries(HOST_RUNS)) {
+  const [org, collection, playbook, host] = key.split('/')
+  const scopedKey = `${org}/${collection}/${playbook}`
+  for (const run of runs) {
+    if (RUN_DETAILS.has(String(run.run_id))) continue
+    RUN_DETAILS.set(String(run.run_id), {
+      id: run.run_id,
+      target: collection,
+      playbook,
+      started_at: run.started_at,
+      finished_at: run.started_at,
+      duration_ms: run.duration_ms,
+      exit_code: run.exit_code,
+      success: run.success,
+      state: 'completed',
+      hosts: 1,
+      failed_hosts: run.failed,
+      host,
+      limit: host,
+      logs: [],
+      errors: [],
+      output: `PLAY [${playbook}] *****\n`,
+    })
+  }
+}
+
+const RUN_TASKS = {
+  '42': [
+    {
+      id: 4201, run_id: 42, host: 'web-01', task: 'Install nginx', status: 'changed',
+      diff: '--- before\n+++ after\n@@ -1 +1 @@\n-absent\n+present',
+      finished_at: iso(30 * MIN),
+    },
+    {
+      id: 4202, run_id: 42, host: 'web-02', task: 'Install nginx', status: 'ok',
+      finished_at: iso(30 * MIN),
+    },
+    {
+      id: 4203, run_id: 42, host: 'web-01', task: 'Start nginx', status: 'ok',
+      finished_at: iso(30 * MIN),
+    },
+  ],
+  '41': [
+    {
+      id: 4101, run_id: 41, host: 'web-01', task: 'Configure sudoers', status: 'failed',
+      error: 'Task failed: connection closed', finished_at: iso(3 * HOUR),
+    },
+  ],
+  '44': [
+    {
+      id: 4401, run_id: 44, host: 'db-01', task: 'Start PostgreSQL', status: 'failed',
+      error: 'Task failed: database unreachable', finished_at: iso(10 * MIN),
+    },
+  ],
+  '4': [
+    {
+      id: 401, run_id: 4, host: 'db-01', task: 'Start PostgreSQL', status: 'failed',
+      error: 'database unreachable', finished_at: iso(10 * MIN),
+    },
+  ],
+  '3': [
+    {
+      id: 301, run_id: 3, host: 'web-01', task: 'Install nginx', status: 'changed',
+      diff: '--- before\n+++ after\n@@ -1 +1 @@\n-absent\n+present',
+      finished_at: iso(30 * MIN),
+    },
+  ],
+  '1': [
+    {
+      id: 101, run_id: 1, host: 'web-01', task: 'Configure ntp', status: 'ok',
+      finished_at: iso(3 * HOUR),
+    },
+  ],
+}
+
+// Snapshots of the mutable run fixtures. Cypress shares one mock process
+// across specs, so a trigger in one spec must not change the fixtures seen by
+// the next one.
+const clone = (value) => JSON.parse(JSON.stringify(value))
+const BASE_PLAYBOOKS = clone(PLAYBOOKS)
+const BASE_PLAYBOOK_RUNS = clone(PLAYBOOK_RUNS)
+const BASE_HOST_RUNS = clone(HOST_RUNS)
+const BASE_RUN_DETAILS = clone([...RUN_DETAILS])
+const BASE_RUN_TASKS = clone(RUN_TASKS)
+
+function resetRuns() {
+  for (const [key, list] of Object.entries(BASE_PLAYBOOKS)) {
+    PLAYBOOKS[key].splice(0, PLAYBOOKS[key].length, ...clone(list))
+  }
+  for (const key of Object.keys(PLAYBOOK_RUNS)) delete PLAYBOOK_RUNS[key]
+  Object.assign(PLAYBOOK_RUNS, clone(BASE_PLAYBOOK_RUNS))
+  for (const key of Object.keys(HOST_RUNS)) delete HOST_RUNS[key]
+  Object.assign(HOST_RUNS, clone(BASE_HOST_RUNS))
+  RUN_DETAILS.clear()
+  for (const [id, detail] of BASE_RUN_DETAILS) RUN_DETAILS.set(id, clone(detail))
+  for (const key of Object.keys(RUN_TASKS)) delete RUN_TASKS[key]
+  Object.assign(RUN_TASKS, clone(BASE_RUN_TASKS))
+  nextRunID = 45
 }
 
 const HOSTKEY_FIXTURES = [
@@ -390,6 +513,64 @@ function patchHostKeys(req, res, org, collection, playbook, host) {
   })
 }
 
+function playbookExists(org, collection, playbook) {
+  return (PLAYBOOKS[collection] || []).some((pb) => pb.name === playbook)
+}
+
+function hostHasRun(org, collection, playbook, host, id) {
+  const key = `${org}/${collection}/${playbook}/${host}`
+  if ((HOST_RUNS[key] || []).some((run) => String(run.run_id) === String(id))) return true
+  return RUN_DETAILS.get(String(id))?.limit === host
+}
+
+function triggerRun(req, res, org, collection, playbook, host) {
+  readJSON(req, res, (body) => {
+    const comment = typeof body.comment === 'string' ? body.comment.trim() : ''
+    const check = body.check === true
+    const limit = host || (typeof body.limit === 'string' ? body.limit.trim() : '')
+    const id = nextRunID++
+    const run = {
+      id,
+      target: collection,
+      playbook,
+      started_at: new Date().toISOString(),
+      finished_at: null,
+      duration_ms: 0,
+      exit_code: 0,
+      success: false,
+      state: 'queued',
+      hosts: 0,
+      failed_hosts: 0,
+      check,
+      comment,
+      limit,
+      logs: [{ event: 'queued', message: `${playbook}${host ? ` on ${host}` : ''}` }],
+      errors: [],
+      output: '',
+    }
+    const scopedKey = `${org}/${collection}/${playbook}`
+    ;(PLAYBOOK_RUNS[scopedKey] ||= []).unshift(run)
+    RUN_DETAILS.set(String(id), run)
+    RUN_TASKS[String(id)] = []
+    if (host) {
+      const hostKey = `${org}/${collection}/${playbook}/${host}`
+      ;(HOST_RUNS[hostKey] ||= []).unshift({
+        run_id: id, host, playbook, started_at: run.started_at,
+        duration_ms: 0, exit_code: 0, success: false, status: 'queued',
+        ok: 0, changed: 0, failed: 0, unreachable: 0, skipped: 0, rescued: 0, ignored: 0,
+      })
+    }
+    const meta = (PLAYBOOKS[collection] || []).find((pb) => pb.name === playbook)
+    if (meta) {
+      meta.last_run_id = id
+      meta.last_run_at = run.started_at
+    }
+    return json(res, 202, {
+      status: 'queued', run_id: id, target: collection, playbook, check, comment, limit,
+    })
+  })
+}
+
 // --- API -------------------------------------------------------------------
 
 // Minimal stand-in for the swag-generated OpenAPI 3.1 document: just enough
@@ -442,11 +623,110 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs': {
+    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs': {
+      get: {
+        operationId: 'get_playbooks_playbook_runs',
+        summary: 'Run history of one playbook, newest first',
+        tags: ['runs'],
+        parameters: [
+          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
+          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
+        ],
+        responses: {
+          '200': {
+            description: 'Runs',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runListResponse' } } },
+          },
+        },
+        security: [{ sessionCookie: [] }, { userBearer: [] }],
+      },
       post: {
-        operationId: 'post_orgs_org_collections_collection_playbooks_playbook_hosts_host_runs',
-        summary: 'Enqueue a playbook run',
-        tags: ['playbooks'],
+        operationId: 'post_playbooks_playbook_runs',
+        summary: 'Trigger a run of one playbook',
+        tags: ['runs'],
+        parameters: [
+          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
+          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
+        ],
+        requestBody: {
+          required: false,
+          description: 'optional comment, check flag and host limit',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runTriggerRequest' } } },
+        },
+        responses: {
+          '202': {
+            description: 'Run queued',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runTriggerResponse' } } },
+          },
+        },
+        security: [{ sessionCookie: [] }, { userBearer: [] }],
+      },
+    },
+    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs/{run}': {
+      get: {
+        operationId: 'get_playbooks_playbook_runs_run',
+        summary: 'One run of one playbook, including logs and errors',
+        tags: ['runs'],
+        parameters: [
+          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
+          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
+          { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
+        ],
+        responses: {
+          '200': {
+            description: 'Run',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runRecord' } } },
+          },
+        },
+        security: [{ sessionCookie: [] }, { userBearer: [] }],
+      },
+    },
+    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs/{run}/tasks': {
+      get: {
+        operationId: 'get_playbooks_playbook_runs_run_tasks',
+        summary: 'Task results of one playbook run',
+        tags: ['runs'],
+        parameters: [
+          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
+          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
+          { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
+        ],
+        responses: {
+          '200': {
+            description: 'Tasks',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.taskRunListResponse' } } },
+          },
+        },
+        security: [{ sessionCookie: [] }, { userBearer: [] }],
+      },
+    },
+    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs': {
+      get: {
+        operationId: 'get_playbooks_playbook_hosts_host_runs',
+        summary: 'Run history of one host for one playbook',
+        tags: ['hosts'],
+        parameters: [
+          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
+          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
+          { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
+        ],
+        responses: {
+          '200': {
+            description: 'Host runs',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.hostRunListResponse' } } },
+          },
+        },
+        security: [{ sessionCookie: [] }, { userBearer: [] }],
+      },
+      post: {
+        operationId: 'post_playbooks_playbook_hosts_host_runs',
+        summary: 'Trigger a playbook run restricted to one host',
+        tags: ['hosts'],
         parameters: [
           { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
           { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
@@ -454,18 +734,56 @@ const OPENAPI_SPEC = {
           { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
         ],
         requestBody: {
-          required: true,
-          description: 'run options',
-          content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runRequest' } } },
+          required: false,
+          description: 'optional comment and check flag',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runTriggerRequest' } } },
         },
         responses: {
           '202': {
-            description: 'run enqueued',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runResponse' } } },
+            description: 'Run queued',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runTriggerResponse' } } },
           },
-          '401': {
-            description: 'not authenticated',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.apiError' } } },
+        },
+        security: [{ sessionCookie: [] }, { userBearer: [] }],
+      },
+    },
+    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs/{run}': {
+      get: {
+        operationId: 'get_playbooks_playbook_hosts_host_runs_run',
+        summary: 'One run of one host for one playbook',
+        tags: ['hosts'],
+        parameters: [
+          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
+          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
+          { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
+          { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
+        ],
+        responses: {
+          '200': {
+            description: 'Run',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runRecord' } } },
+          },
+        },
+        security: [{ sessionCookie: [] }, { userBearer: [] }],
+      },
+    },
+    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks': {
+      get: {
+        operationId: 'get_playbooks_playbook_hosts_host_runs_run_tasks',
+        summary: 'Task results of one host-scoped run',
+        tags: ['hosts'],
+        parameters: [
+          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
+          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
+          { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
+          { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
+        ],
+        responses: {
+          '200': {
+            description: 'Tasks',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.taskRunListResponse' } } },
           },
         },
         security: [{ sessionCookie: [] }, { userBearer: [] }],
@@ -480,8 +798,40 @@ const OPENAPI_SPEC = {
     schemas: {
       'api.apiError': { type: 'object', properties: { error: { type: 'string' } } },
       'api.statusResponse': { type: 'object', properties: { status: { type: 'string' } } },
-      'api.runRequest': { type: 'object', properties: { limit: { type: 'integer' } } },
-      'api.runResponse': { type: 'object', properties: { run_id: { type: 'integer' } } },
+      'api.runTriggerRequest': {
+        type: 'object',
+        properties: {
+          comment: { type: 'string' }, check: { type: 'boolean' }, limit: { type: 'string' },
+        },
+      },
+      'api.runTriggerResponse': {
+        type: 'object',
+        properties: {
+          status: { type: 'string' }, run_id: { type: 'integer' },
+          target: { type: 'string' }, playbook: { type: 'string' },
+          check: { type: 'boolean' }, comment: { type: 'string' }, limit: { type: 'string' },
+        },
+      },
+      'api.runRecord': {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' }, target: { type: 'string' }, playbook: { type: 'string' },
+          state: { type: 'string' }, success: { type: 'boolean' }, comment: { type: 'string' },
+          limit: { type: 'string' }, output: { type: 'string' },
+        },
+      },
+      'api.runListResponse': {
+        type: 'object',
+        properties: { data: { type: 'array', items: { $ref: '#/components/schemas/api.runRecord' } } },
+      },
+      'api.hostRunListResponse': {
+        type: 'object',
+        properties: { data: { type: 'array', items: { type: 'object' } } },
+      },
+      'api.taskRunListResponse': {
+        type: 'object',
+        properties: { data: { type: 'array', items: { type: 'object' } } },
+      },
       'api.playbookFileResponse': {
         type: 'object',
         properties: {
@@ -542,6 +892,10 @@ function handleApi(req, res, url) {
     }
     if (req.method === 'POST' && p === `${V1}/_mock/reset-tokens`) {
       for (const [raw, t] of tokens) if (t.owner === me.username) tokens.delete(raw)
+      return json(res, 200, { status: 'reset' })
+    }
+    if (req.method === 'POST' && p === `${V1}/_mock/reset-runs`) {
+      resetRuns()
       return json(res, 200, { status: 'reset' })
     }
     return json(res, 404, { error: `unknown mock hook ${p}` })
@@ -606,6 +960,36 @@ function handleApi(req, res, url) {
     return json(res, 200, { playbook, kind, path, content })
   }
 
+  // Playbook-scoped runs: list, manual trigger, detail and per-task results.
+  const playbookRun = p.match(
+    /^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/playbooks\/([^/]+)\/runs(?:\/([^/]+)(?:\/(tasks))?)?$/,
+  )
+  if (playbookRun) {
+    const org = decodeURIComponent(playbookRun[1])
+    const collection = decodeURIComponent(playbookRun[2])
+    const playbook = decodeURIComponent(playbookRun[3])
+    const id = playbookRun[4] ? decodeURIComponent(playbookRun[4]) : null
+    const tasks = playbookRun[5] === 'tasks'
+    if (!collectionExists(org, collection) || !playbookExists(org, collection, playbook)) {
+      return json(res, 404, { error: `unknown playbook ${org}/${collection}/${playbook}` })
+    }
+    if (!id && req.method === 'POST') {
+      return triggerRun(req, res, org, collection, playbook, null)
+    }
+    const detail = id ? RUN_DETAILS.get(id) : null
+    const inScope = detail && detail.target === collection && detail.playbook === playbook
+    if (!id && req.method === 'GET') {
+      return json(res, 200, paged(url, PLAYBOOK_RUNS[`${org}/${collection}/${playbook}`] || []))
+    }
+    if (inScope && req.method === 'GET' && tasks) {
+      return json(res, 200, paged(url, RUN_TASKS[id] || []))
+    }
+    if (inScope && req.method === 'GET') {
+      return json(res, 200, detail)
+    }
+    return json(res, id ? 404 : 405, { error: id ? 'unknown run' : 'method not allowed' })
+  }
+
   // Collection-level runs (with playbook-level logs/errors) and the deeper
   // playbook/host-scoped runs and host keys.
   const collectionRun = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/runs(?:\/([^/]+))?$/)
@@ -628,7 +1012,7 @@ function handleApi(req, res, url) {
   }
 
   const hostResource = p.match(
-    /^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/playbooks\/([^/]+)\/hosts\/([^/]+)\/(runs|hostkeys)$/,
+    /^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/playbooks\/([^/]+)\/hosts\/([^/]+)\/(runs|hostkeys)(?:\/([^/]+)(?:\/(tasks))?)?$/,
   )
   if (hostResource) {
     if (!collectionExists(decodeURIComponent(hostResource[1]), decodeURIComponent(hostResource[2]))) {
@@ -639,11 +1023,28 @@ function handleApi(req, res, url) {
     const playbook = decodeURIComponent(hostResource[3])
     const host = decodeURIComponent(hostResource[4])
     const kind = hostResource[5]
-    if (req.method === 'GET' && kind === 'runs') {
+    const id = hostResource[6] ? decodeURIComponent(hostResource[6]) : null
+    const tasks = hostResource[7] === 'tasks'
+    if (kind === 'runs') {
       const key = `${hOrg}/${hColl}/${playbook}/${host}`
-      return json(res, 200, paged(url, HOST_RUNS[key] || [], 10))
+      if (!id && req.method === 'POST') {
+        return triggerRun(req, res, hOrg, hColl, playbook, host)
+      }
+      if (!id && req.method === 'GET') {
+        return json(res, 200, paged(url, HOST_RUNS[key] || [], 10))
+      }
+      const detail = id ? RUN_DETAILS.get(id) : null
+      const inScope = detail && detail.target === hColl && detail.playbook === playbook
+        && hostHasRun(hOrg, hColl, playbook, host, id)
+      if (inScope && req.method === 'GET' && tasks) {
+        return json(res, 200, paged(url, RUN_TASKS[id] || []))
+      }
+      if (inScope && req.method === 'GET') {
+        return json(res, 200, detail)
+      }
+      return json(res, id ? 404 : 405, { error: id ? 'unknown run or host' : 'method not allowed' })
     }
-    if (kind === 'hostkeys') {
+    if (kind === 'hostkeys' && !id) {
       if (req.method === 'GET') {
         return json(res, 200, paged(url, hostkeys.filter((k) =>
           k.org === hOrg && k.collection === hColl && k.playbook === playbook && k.host === host,

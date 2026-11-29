@@ -44,7 +44,9 @@ Affected endpoints:
 - `GET /api/v1/orgs/{org}/collections/{collection}/runs`
 - `GET /api/v1/orgs/{org}/collections/{collection}/tokens`
 - `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs`
+- `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs/{run}/tasks`
 - `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs`
+- `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks`
 - `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/hostkeys`
 
 Detail endpoints (`GET .../orgs/{org}`, `.../collections/{collection}`,
