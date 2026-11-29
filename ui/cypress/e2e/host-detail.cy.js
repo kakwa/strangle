@@ -1,5 +1,6 @@
 // Host detail: a playbook selector drives the playbook/host-scoped runs URL,
-// Ansible facts are shown, and the removed task-changes panel is absent.
+// runs and Ansible facts are split into tabs, and the removed task-changes
+// panel is absent.
 describe('Host detail', () => {
   beforeEach(() => {
     cy.login()
@@ -18,16 +19,21 @@ describe('Host detail', () => {
 
     cy.get('h4').contains('web-01').should('be.visible')
     cy.contains('p', '← back to hosts')
-    cy.contains('h4', 'Playbook runs')
+
+    cy.contains('[role="tab"]', 'Playbook Runs').should('be.visible')
+    cy.contains('[role="tab"]', 'Ansible Facts').should('be.visible')
     cy.get('table').contains('td', '#3')
     cy.get('table').contains('td', 'changed')
-    cy.contains('h4', 'Ansible facts')
-    cy.contains('pre', '"ansible_hostname": "web-01"')
-    // Nested facts are collapsed by default and expand on click.
-    cy.contains('"ansible_default_ipv4": {…1}')
-      .should('not.contain', '"address"')
-      .click()
-    cy.contains('"address": "10.0.1.10"')
+
+    cy.contains('[role="tab"]', 'Ansible Facts').click()
+    cy.get('.code-view').should('contain.text', '"ansible_hostname": "web-01"')
+      .and('contain.text', '"address": "10.0.1.10"')
+    // Facts are rendered as pretty JSON with real source line numbers.
+    cy.get('.react-syntax-highlighter-line-number').should('have.length', 7)
+      .first().should('contain.text', '1')
+    cy.get('.react-syntax-highlighter-line-number').last().should('contain.text', '7')
+
+    cy.contains('[role="tab"]', 'Playbook Runs').click()
     cy.contains('h4', 'Task changes').should('not.exist')
   })
 
@@ -44,6 +50,19 @@ describe('Host detail', () => {
     cy.wait('@hostRuns')
     cy.get('table').contains('td', '#1')
     cy.get('table').contains('td', '#3').should('not.exist')
+  })
+
+  it('auto-selects the first playbook with runs for the host', () => {
+    cy.intercept(
+      'GET',
+      '/api/v1/orgs/lab/collections/beta/playbooks/bootstrap/hosts/adhoc-01/runs?limit=10',
+    ).as('bootstrapRuns')
+    cy.visit('/hosts/adhoc-01?org=lab&collection=beta')
+    cy.wait('@bootstrapRuns')
+
+    cy.contains('label', 'Playbook').parent().find('select').should('have.value', 'bootstrap')
+    cy.get('table').contains('td', '#5')
+    cy.get('table').contains('td', 'changed')
   })
 
   it('shows an empty state for a host without runs in the playbook', () => {

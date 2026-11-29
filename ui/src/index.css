@@ -8,3 +8,12 @@ body {
 [id] {
   scroll-margin-top: 72px;
 }
+
+/* react-code-blocks renders line numbers inline with each code line. Give
+   them a subtle gutter separator that follows the active color scheme. */
+.code-view .react-syntax-highlighter-line-number {
+  padding-right: 0.75em !important;
+  margin-right: 0.75em;
+  border-right: 1px solid
+    light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4));
+}

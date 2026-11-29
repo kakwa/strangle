@@ -2,13 +2,20 @@ package api
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
 	"github.com/kakwa/strangle/model"
 	"github.com/labstack/echo/v5"
 )
+
+// Playbook files are small configuration sources. Cap reads so a misconfigured
+// path pointing at a huge file cannot stall the API.
+const maxPlaybookFileBytes = 1 << 20
 
 type playbookInfo struct {
 	Name       string     `json:"name"`
@@ -71,6 +78,89 @@ func (a *API) CollectionPlaybooks(c *echo.Context) error {
 		return err
 	}
 	return c.JSON(http.StatusOK, playbookListResponse(page))
+}
+
+// playbookFileResponse is the raw configuration source behind a playbook or
+// inventory entry. Path is the configured path (as shown in the UI), not an
+// absolute filesystem path.
+type playbookFileResponse struct {
+	Playbook string `json:"playbook"`
+	Kind     string `json:"kind"`
+	Path     string `json:"path"`
+	Content  string `json:"content"`
+}
+
+// PlaybookFile godoc
+//
+// @ID      get_orgs_org_collections_collection_playbooks_playbook_files_kind
+// @Summary Content of a playbook or inventory file
+// @Description Reads a file configured for the named playbook. Only the configured playbook/inventory paths can be requested.
+// @Tags    playbooks
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   org path string true "Organization name"
+// @Param   collection path string true "Collection (target) name"
+// @Param   playbook path string true "Playbook name"
+// @Param   kind path string true "File kind" Enums(playbook, inventory)
+// @Success 200 {object} playbookFileResponse
+// @Failure 400 {object} apiError "invalid file kind"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 403 {object} apiError "access denied"
+// @Failure 404 {object} apiError "unknown collection, playbook or file"
+// @Failure 413 {object} apiError "file too large"
+// @Failure 500 {object} apiError "could not read file"
+// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/files/{kind} [get]
+func (a *API) PlaybookFile(c *echo.Context) error {
+	t, err := a.requireCollection(c)
+	if err != nil {
+		return err
+	}
+	name := c.Param("playbook")
+	pb, ok := t.Playbook(name)
+	if !ok {
+		return apiStatus(http.StatusNotFound,
+			fmt.Errorf("unknown playbook %q for collection %q", name, t.Name))
+	}
+
+	kind := c.Param("kind")
+	var configuredPath, resolvedPath string
+	switch kind {
+	case "playbook":
+		configuredPath, resolvedPath = pb.Playbook, pb.PlaybookPath()
+	case "inventory":
+		configuredPath, resolvedPath = pb.Inventory, pb.InventoryPath()
+	default:
+		return apiStatus(http.StatusBadRequest, fmt.Errorf("unknown file kind %q", kind))
+	}
+	if resolvedPath == "" {
+		return apiStatus(http.StatusNotFound, fmt.Errorf("no %s configured for playbook %q", kind, name))
+	}
+
+	f, err := os.Open(resolvedPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return apiStatus(http.StatusNotFound, err)
+		}
+		return apiStatus(http.StatusInternalServerError, err)
+	}
+	defer f.Close()
+
+	data, err := io.ReadAll(io.LimitReader(f, maxPlaybookFileBytes+1))
+	if err != nil {
+		return apiStatus(http.StatusInternalServerError, err)
+	}
+	if len(data) > maxPlaybookFileBytes {
+		return apiStatus(http.StatusRequestEntityTooLarge,
+			fmt.Errorf("%s exceeds the %d byte limit", kind, maxPlaybookFileBytes))
+	}
+
+	return c.JSON(http.StatusOK, playbookFileResponse{
+		Playbook: name,
+		Kind:     kind,
+		Path:     configuredPath,
+		Content:  string(data),
+	})
 }
 
 // runInfo is the run summary used by the collection run list. The full output

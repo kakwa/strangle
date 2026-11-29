@@ -1,5 +1,6 @@
 // Playbooks view: metadata comes from the selected collection's playbooks
-// endpoint. Manual run controls were removed with the run endpoints.
+// endpoint. Playbook names link to the hosts list, and clicking a configured
+// path loads that file into a code block.
 describe('Playbooks', () => {
   beforeEach(() => {
     cy.login()
@@ -31,6 +32,49 @@ describe('Playbooks', () => {
     cy.contains('button', 'Check').should('not.exist')
   })
 
+  it('links playbook names to the filtered hosts page', () => {
+    cy.contains('a', 'web')
+      .should('have.attr', 'href', '/hosts?org=default&collection=alpha&playbook=web')
+      .click()
+
+    cy.location('pathname').should('eq', '/hosts')
+    cy.location('search').should('contain', 'playbook=web')
+    cy.contains('td', 'web-01')
+  })
+
+  it('shows the clicked playbook file in a code block', () => {
+    cy.intercept(
+      'GET',
+      '/api/v1/orgs/default/collections/alpha/playbooks/web/files/playbook',
+    ).as('playbookFile')
+
+    cy.contains('button', 'playbooks/web.yml').click()
+    cy.wait('@playbookFile')
+
+    cy.contains('h5', 'playbooks/web.yml').should('be.visible')
+    cy.get('.code-view').should('contain.text', 'name: Install nginx')
+    // A trailing newline must not produce an extra, empty numbered line.
+    cy.get('.react-syntax-highlighter-line-number').should('have.length', 8)
+      .first().should('contain.text', '1')
+    cy.get('.react-syntax-highlighter-line-number').last().should('contain.text', '8')
+    cy.contains('h4', 'Recent playbook runs').should('not.exist')
+  })
+
+  it('shows the clicked inventory file in a code block', () => {
+    cy.intercept(
+      'GET',
+      '/api/v1/orgs/default/collections/alpha/playbooks/web/files/inventory',
+    ).as('inventoryFile')
+
+    cy.contains('button', 'inventory/hosts').click()
+    cy.wait('@inventoryFile')
+
+    cy.contains('h5', 'inventory/hosts').should('be.visible')
+    cy.get('.code-view').should('contain.text', '[webservers]')
+      .and('contain.text', 'web-02 ansible_host=10.0.1.11')
+    cy.get('.react-syntax-highlighter-line-number').should('have.length.at.least', 3)
+  })
+
   it('switches to another collection and shows its playbooks', () => {
     selectOrg('lab')
     selectCollection('beta')
@@ -38,16 +82,5 @@ describe('Playbooks', () => {
     cy.contains('td', 'databases').closest('tr').should('contain.text', 'failed')
     cy.contains('td', 'bootstrap').closest('tr').should('contain.text', 'never run')
     cy.contains('td', 'web').should('not.exist')
-  })
-
-  it('shows playbook-level logs and errors on recent runs', () => {
-    cy.contains('h4', 'Recent playbook runs').should('be.visible')
-    cy.contains('td', '#42').click()
-    cy.contains('Playbook logs').should('be.visible')
-    cy.contains('deprecated module: apt').should('be.visible')
-
-    cy.contains('td', '#41').click()
-    cy.contains('Playbook errors').should('be.visible')
-    cy.contains('Task failed: connection closed').should('be.visible')
   })
 })

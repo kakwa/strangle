@@ -26,6 +26,7 @@ import {
   SimpleGrid,
   Stack,
   Table,
+  Tabs,
   Text,
   ThemeIcon,
   Title,
@@ -33,7 +34,9 @@ import {
 } from '@mantine/core'
 import { useMantineColorScheme } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
+import { CodeBlock, solarizedDark, solarizedLight } from 'react-code-blocks'
 import {
+  Link,
   Navigate,
   Route,
   Routes,
@@ -66,6 +69,10 @@ function collectionPath(org, collection, resource = '') {
 function playbookHostPath(org, collection, playbook, host, resource = '') {
   const base = `${collectionPath(org, collection)}/playbooks/${encodeURIComponent(playbook)}/hosts/${encodeURIComponent(host)}`
   return resource ? `${base}/${resource}` : base
+}
+
+function playbookFilePath(org, collection, playbook, kind) {
+  return `${collectionPath(org, collection)}/playbooks/${encodeURIComponent(playbook)}/files/${encodeURIComponent(kind)}`
 }
 
 // List endpoints answer with { data: [...], _links: {...} }. Accept a bare
@@ -171,161 +178,79 @@ function StatusBadge({ status }) {
   return <Badge color={color} variant="light">{status || 'unknown'}</Badge>
 }
 
-// Solarized (dark) palette for every code block in the UI.
-const SOLARIZED = {
-  bg: '#073642',
-  border: '#0e4a58',
-  text: '#839496',
-  key: '#268bd2',
-  string: '#859900',
-  number: '#b58900',
-  boolean: '#cb4b16',
-  null: '#dc322f',
-  punct: '#586e75',
+// Code blocks use react-code-blocks (Prism) so line numbers belong to the
+// rendered lines instead of a separate gutter that can drift out of sync.
+// Its built-in light/dark themes are switched along with Mantine's scheme.
+const CODE_THEMES = {
+  light: solarizedLight,
+  dark: solarizedDark,
 }
 
-const CODE_BLOCK_STYLE = {
+const CODE_PANEL_STYLE = {
   flex: 1,
   minWidth: 0,
-  overflow: 'auto',
-  maxHeight: 300,
-  background: SOLARIZED.bg,
-  border: `1px solid ${SOLARIZED.border}`,
+  minHeight: 0,
+  height: '100%',
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+  border: '1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))',
   borderRadius: 'var(--mantine-radius-md)',
-  padding: 'var(--mantine-spacing-sm)',
 }
 
-const CODE_TEXT_STYLE = {
-  margin: 0,
-  fontFamily: 'monospace',
-  fontSize: 12,
-  lineHeight: 1.6,
-  color: SOLARIZED.text,
+const CODE_LINE_HEIGHT = 1.6
+
+// Prefer the file extension when one is available; otherwise guess from the
+// content so raw fact strings and pasted snippets still get highlighted.
+function detectCodeLanguage(code, path) {
+  const ext = String(path ?? '').split('.').pop()?.toLowerCase()
+  if (ext === 'yaml' || ext === 'yml') return 'yaml'
+  if (ext === 'json') return 'json'
+  if (ext === 'ini' || ext === 'cfg' || ext === 'conf') return 'ini'
+
+  const text = String(code).trim()
+  if (!text) return 'text'
+  try { JSON.parse(text); return 'json' } catch { /* not JSON */ }
+  if (/^\[[^\]]+\]\s*$/m.test(text)) return 'ini'
+  if (/^---\s*$/m.test(text) || /^\s*(?:-\s+)?[\w."'-]+\s*:/m.test(text)) return 'yaml'
+  return 'text'
 }
 
-// CodeBlock shows raw code on the solarized dark background with basic JSON
-// syntax coloring. Non-JSON content is rendered as-is.
-function CodeBlock({ code }) {
-  const text = String(code)
-  let highlighted = null
-  try {
-    JSON.parse(text)
-    highlighted = highlightJson(text)
-  } catch {
-    highlighted = text
-  }
-  return (
-    <div style={CODE_BLOCK_STYLE}>
-      <pre style={CODE_TEXT_STYLE}>{highlighted}</pre>
-    </div>
-  )
-}
-
-// highlightJson tokenizes a JSON document into colored spans: property keys
-// (a string followed by a colon), string values, numbers, booleans, null and
-// punctuation. The regex is single-pass, so it is O(n) in the document size.
-function highlightJson(code) {
-  const token = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false)\b|\bnull\b|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b|[{}\[\],:]/g
-  const out = []
-  let last = 0
-  let i = 0
-  for (const m of code.matchAll(token)) {
-    if (m.index > last) out.push(code.slice(last, m.index))
-    let color = SOLARIZED.punct
-    if (m[1] !== undefined) color = m[2] ? SOLARIZED.key : SOLARIZED.string
-    else if (m[3] !== undefined) color = SOLARIZED.boolean
-    else if (m[4] !== undefined) color = SOLARIZED.null
-    else if (m[5] !== undefined) color = SOLARIZED.number
-    const end = m[2] ? m.index + m[0].length : m.index + m[1].length
-    out.push(
-      <span key={i++} style={{ color }}>
-        {code.slice(m.index, end)}
-      </span>,
-    )
-    last = end
-  }
-  if (last < code.length) out.push(code.slice(last))
-  return out
-}
-
-// JsonNode renders one value of the foldable facts tree. Containers
-// (objects and arrays) are collapsed below depth 1 and toggle on click.
-function JsonNode({ name, value, depth, isLast }) {
-  const [open, setOpen] = useState(depth < 1)
-  const isContainer = value !== null && typeof value === 'object'
-  const label = name !== undefined && (
-    <>
-      <span style={{ color: SOLARIZED.key }}>{JSON.stringify(name)}</span>
-      <span style={{ color: SOLARIZED.punct }}>{': '}</span>
-    </>
-  )
-  const comma = isLast ? '' : <span style={{ color: SOLARIZED.punct }}>{','}</span>
-
-  if (!isContainer) {
-    let color = SOLARIZED.text
-    let shown = String(value)
-    if (value === null) { color = SOLARIZED.null }
-    else if (typeof value === 'string') { color = SOLARIZED.string; shown = JSON.stringify(value) }
-    else if (typeof value === 'number') { color = SOLARIZED.number }
-    else if (typeof value === 'boolean') { color = SOLARIZED.boolean }
-    return (
-      <div style={{ paddingLeft: depth * 16 }}>
-        {label}
-        <span style={{ color }}>{shown}</span>
-        {comma}
-      </div>
-    )
-  }
-
-  const isArr = Array.isArray(value)
-  const entries = isArr ? value : Object.entries(value)
-  const openBrace = isArr ? '[' : '{'
-  const closeBrace = isArr ? ']' : '}'
-  const summary = isArr ? `[…${entries.length}]` : `{…${entries.length}}`
-  const head = open && entries.length > 0 ? openBrace : open ? openBrace + closeBrace : summary
+// CodeView renders raw files (playbooks, inventories) and JSON facts with
+// Prism line numbers. The same component covers both so facts get stable
+// source line numbers rather than row numbers from a collapsible tree.
+function CodeView({ code, language, path }) {
+  const { colorScheme } = useMantineColorScheme()
+  const theme = CODE_THEMES[colorScheme] ?? solarizedLight
+  // Ignore a trailing newline: it would otherwise render as an extra,
+  // empty numbered line in the highlighter.
+  const text = String(code ?? '').replace(/\n+$/, '')
+  const lang = language || detectCodeLanguage(text, path)
 
   return (
-    <div style={{ paddingLeft: depth * 16 }}>
-      <div
-        style={{ display: 'flex', cursor: 'pointer' }}
-        onClick={() => setOpen(!open)}
-      >
-        <span style={{ width: 14, flexShrink: 0, color: SOLARIZED.punct }}>{open ? '▾' : '▸'}</span>
-        <span style={{ whiteSpace: 'nowrap' }}>
-          {label}
-          <span style={{ color: SOLARIZED.punct }}>{head}</span>
-          {comma}
-        </span>
-      </div>
-      {open && entries.length > 0 && (
-        <>
-          {entries.map((entry, idx) => (
-            <JsonNode
-              key={isArr ? idx : entry[0]}
-              name={isArr ? undefined : entry[0]}
-              value={isArr ? entry : entry[1]}
-              depth={depth + 1}
-              isLast={idx === entries.length - 1}
-            />
-          ))}
-          <div style={{ paddingLeft: 16 }}>
-            <span style={{ width: 14, display: 'inline-block' }} />
-            <span style={{ color: SOLARIZED.punct }}>{closeBrace}</span>
-          </div>
-        </>
-      )}
-    </div>
-  )
-}
-
-// JsonTree is the foldable view of the Ansible facts blob, rendered on the
-// solarized dark background with the same token colors as CodeBlock.
-function JsonTree({ data }) {
-  return (
-    <div style={CODE_BLOCK_STYLE}>
-      <pre style={CODE_TEXT_STYLE}>
-        <JsonNode value={data} depth={0} />
-      </pre>
+    <div className="code-view" style={{ ...CODE_PANEL_STYLE, background: theme.backgroundColor }}>
+      <CodeBlock
+        text={text}
+        language={lang}
+        theme={theme}
+        showLineNumbers
+        customStyle={{
+          flex: 1,
+          minHeight: 0,
+          margin: 0,
+          padding: 'var(--mantine-spacing-sm)',
+          overflow: 'auto',
+          borderRadius: 0,
+          fontFamily: 'var(--mantine-font-family-monospace)',
+          fontSize: 12,
+          lineHeight: CODE_LINE_HEIGHT,
+        }}
+        codeContainerStyle={{
+          fontFamily: 'var(--mantine-font-family-monospace)',
+          fontSize: 12,
+          lineHeight: CODE_LINE_HEIGHT,
+        }}
+      />
     </div>
   )
 }
@@ -340,28 +265,6 @@ function parseFacts(facts) {
     }
   }
   return facts
-}
-
-// CollectionPicker is shared by collection-scoped screens. Organization is
-// selected from the navbar; the collection stays in the URL so a scope is
-// bookmarkable.
-function CollectionPicker({ orgs, org, collection, onChange, loading }) {
-  const collections = orgs.find((o) => o.name === org)?.collections || []
-  return (
-    <Card withBorder>
-      <Group align="flex-end" gap="md" wrap="wrap">
-        <NativeSelect
-          label="Collection"
-          data={collections.map((c) => c.name)}
-          value={collection}
-          onChange={(event) => onChange(org, event.currentTarget.value)}
-          disabled={collections.length === 0}
-          style={{ minWidth: 200 }}
-        />
-        {loading && <Loader size="sm" aria-label="Loading collection" />}
-      </Group>
-    </Card>
-  )
 }
 
 // The dashboard has no stats endpoint to call: every number is counted from
@@ -382,10 +285,6 @@ function Dashboard({ data }) {
 
   return (
     <Stack gap="md">
-      <Group gap="sm">
-        <a href="#dash-overview" onClick={(e) => { e.preventDefault(); document.getElementById('dash-overview')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Overview</a>
-        <a href="#dash-collections" onClick={(e) => { e.preventDefault(); document.getElementById('dash-collections')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Collections</a>
-      </Group>
       <div id="dash-overview">
         <SimpleGrid cols={{ base: 2, md: 4 }} gap="md">
           <Stat label="Hosts" value={allHosts.length} icon={IconServer} />
@@ -439,16 +338,69 @@ function Dashboard({ data }) {
   )
 }
 
-function HostsTable({ hosts, onHost, loading }) {
+function HostsTable({ hosts, org, collection, playbooks, playbook, onPlaybookChange, onHost, loading }) {
   const [query, setQuery] = useState('')
+  const [playbookHosts, setPlaybookHosts] = useState([])
+  const [probing, setProbing] = useState(false)
+  const options = playbooks.map((pb) => pb.name).filter(Boolean)
+  const optionsKey = options.join('\u0000')
+  const hostNamesKey = hosts.map((h) => h.name).join('\u0000')
   const needle = query.trim().toLowerCase()
   const visible = hosts.filter(
-    (h) => !needle || h.name.toLowerCase().includes(needle),
+    (h) => playbookHosts.includes(h.name)
+      && (!needle || h.name.toLowerCase().includes(needle)),
   )
+
+  useEffect(() => {
+    if (options.length === 0) return
+    if (!playbook || !options.includes(playbook)) {
+      onPlaybookChange(options[0], true)
+    }
+  }, [optionsKey, playbook, onPlaybookChange])
+
+  useEffect(() => {
+    setPlaybookHosts([])
+    if (!org || !collection || !playbook) {
+      setProbing(false)
+      return undefined
+    }
+    let active = true
+    setProbing(true)
+    ;(async () => {
+      const withRuns = await Promise.all(hosts.map(async (h) => {
+        try {
+          const res = await fetch(
+            playbookHostPath(org, collection, playbook, h.name, 'runs?limit=1'),
+          )
+          if (!res.ok) return false
+          return asArray(await res.json()).length > 0
+        } catch {
+          return false
+        }
+      }))
+      if (active) {
+        setPlaybookHosts(hosts.filter((_, index) => withRuns[index]).map((h) => h.name))
+        setProbing(false)
+      }
+    })()
+    return () => { active = false }
+  }, [org, collection, playbook, hostNamesKey])
+
   return (
     <Card withBorder>
-      <Group justify="space-between" mb="md">
-        <Title order={4}>Hosts</Title>
+      <Group justify="space-between" mb="md" wrap="wrap">
+        <Group gap="sm" align="flex-end">
+          <NativeSelect
+            aria-label="Playbook"
+            label="Playbook"
+            data={options}
+            value={playbook}
+            onChange={(event) => onPlaybookChange(event.currentTarget.value)}
+            disabled={options.length === 0}
+            style={{ minWidth: 220 }}
+          />
+          {probing && <Loader size="sm" aria-label="Loading hosts for playbook" />}
+        </Group>
         <Input
           aria-label="Search hosts by name"
           placeholder="Search hosts by name"
@@ -491,7 +443,15 @@ function HostsTable({ hosts, onHost, loading }) {
           {visible.length === 0 && (
             <Table.Tr>
               <Table.Td colSpan={6}>
-                {loading ? 'Loading hosts…' : 'No hosts in this collection'}
+                {loading
+                ? 'Loading hosts…'
+                : probing
+                  ? `Loading hosts for ${playbook || 'this playbook'}…`
+                  : options.length === 0
+                    ? 'No playbooks configured for this collection'
+                    : playbookHosts.length === 0
+                      ? `No hosts have runs in ${playbook} yet`
+                      : 'No hosts in this collection'}
               </Table.Td>
             </Table.Tr>
           )}
@@ -501,9 +461,66 @@ function HostsTable({ hosts, onHost, loading }) {
   )
 }
 
-function PlaybooksView({ playbooks, loading }) {
+function PlaybooksView({ org, collection, playbooks, loading, hostHrefForPlaybook, onNavigate }) {
+  const [selection, setSelection] = useState(null)
+  const [file, setFile] = useState(null)
+  const [fileError, setFileError] = useState(null)
+  const [fileLoading, setFileLoading] = useState(false)
+
+  const openFile = (playbook, kind, label) =>
+    setSelection({ playbook, kind, label })
+
+  useEffect(() => {
+    setSelection(null)
+    setFile(null)
+    setFileError(null)
+  }, [org, collection])
+
+  useEffect(() => {
+    setFile(null)
+    setFileError(null)
+    if (!selection || !org || !collection) {
+      setFileLoading(false)
+      return undefined
+    }
+    let active = true
+    setFileLoading(true)
+    ;(async () => {
+      try {
+        const res = await fetch(
+          playbookFilePath(org, collection, selection.playbook, selection.kind),
+        )
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const payload = await res.json()
+        if (!active) return
+        setFile({
+          path: payload?.path || selection.label,
+          content: typeof payload?.content === 'string' ? payload.content : '',
+        })
+      } catch (err) {
+        if (active) setFileError(err.message)
+      } finally {
+        if (active) setFileLoading(false)
+      }
+    })()
+    return () => { active = false }
+  }, [org, collection, selection?.playbook, selection?.kind])
+
+  const fileLink = (playbook, kind, label) => (
+    <UnstyledButton onClick={() => openFile(playbook, kind, label)}>
+      <Text
+        size="sm"
+        ff="monospace"
+        c="blue"
+        style={{ textDecoration: 'underline' }}
+      >
+        {label}
+      </Text>
+    </UnstyledButton>
+  )
+
   return (
-    <Card withBorder>
+    <Card withBorder style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       <Title order={4} mb="sm">Playbooks</Title>
       <Table>
         <Table.Thead>
@@ -517,12 +534,22 @@ function PlaybooksView({ playbooks, loading }) {
         <Table.Tbody>
           {playbooks.map((pb) => (
             <Table.Tr key={pb.name}>
-              <Table.Td><Text fw="semibold">{pb.name}</Text></Table.Td>
               <Table.Td>
-                <Text size="sm" ff="monospace">{pb.playbook || '—'}</Text>
+                <Text
+                  component={Link}
+                  to={hostHrefForPlaybook(pb.name)}
+                  onClick={onNavigate}
+                  fw="semibold"
+                  c="blue"
+                >
+                  {pb.name}
+                </Text>
               </Table.Td>
               <Table.Td>
-                <Text size="sm" ff="monospace">{pb.inventory || '—'}</Text>
+                {pb.playbook ? fileLink(pb.name, 'playbook', pb.playbook) : '—'}
+              </Table.Td>
+              <Table.Td>
+                {pb.inventory ? fileLink(pb.name, 'inventory', pb.inventory) : '—'}
               </Table.Td>
               <Table.Td>
                 {pb.last_status ? (
@@ -545,161 +572,75 @@ function PlaybooksView({ playbooks, loading }) {
           )}
         </Table.Tbody>
       </Table>
-    </Card>
-  )
-}
 
-// PlaybookRunsView shows the messages Ansible emitted outside a host task.
-// Those are stored on the run itself (logs/errors), separately from the
-// per-host task results shown on the host detail screen.
-function PlaybookRunsView({ org, collection, loading }) {
-  const [runs, setRuns] = useState([])
-  const [openRun, setOpenRun] = useState(null)
-  const [error, setError] = useState(null)
-
-  useEffect(() => {
-    setRuns([])
-    setOpenRun(null)
-    setError(null)
-    if (!org || !collection || loading) return undefined
-    let active = true
-    const refresh = async () => {
-      try {
-        const res = await fetch(collectionPath(org, collection, 'runs?limit=20'))
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const data = asArray(await res.json())
-        if (active) {
-          setRuns(data)
-          setError(null)
-        }
-      } catch (err) {
-        if (active) setError(err.message)
-      }
-    }
-    refresh()
-    const id = setInterval(refresh, POLL_INTERVAL_MS)
-    return () => {
-      active = false
-      clearInterval(id)
-    }
-  }, [org, collection, loading])
-
-  const renderMessages = (title, entries, color) => {
-    if (!entries || entries.length === 0) return null
-    return (
-      <div>
-        <Text size="sm" fw={600} c={color} mb={4}>{title}</Text>
-        <Stack gap={4}>
-          {entries.map((entry, index) => (
-            <Group key={`${entry.event}-${index}`} gap="xs" align="flex-start" wrap="nowrap">
-              <Badge size="xs" variant="light" color={color}>{entry.event || 'message'}</Badge>
-              <Text size="sm" ff="monospace" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                {entry.message}
-              </Text>
+      {selection && (
+        <Card
+          withBorder
+          mt="md"
+          style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+        >
+          <Group justify="space-between" mb="sm" wrap="wrap">
+            <Group gap="sm" wrap="wrap">
+              <Title order={5}>{selection.label}</Title>
+              <Text size="xs" c="dimmed">{selection.playbook}</Text>
             </Group>
-          ))}
-        </Stack>
-      </div>
-    )
-  }
-
-  return (
-    <Card withBorder>
-      <Title order={4} mb="sm">Recent playbook runs</Title>
-      {error && <Alert color="red" mb="sm" title="Could not load runs">{error}</Alert>}
-      <Table>
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Run</Table.Th>
-            <Table.Th>Playbook</Table.Th>
-            <Table.Th>Started</Table.Th>
-            <Table.Th>Status</Table.Th>
-            <Table.Th>Duration</Table.Th>
-            <Table.Th>Hosts</Table.Th>
-            <Table.Th>Failed</Table.Th>
-            <Table.Th>Messages</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {runs.flatMap((r) => {
-            const logs = asArray(r.logs)
-            const errs = asArray(r.errors)
-            const row = (
-              <Table.Tr
-                key={r.id}
-                onClick={() => setOpenRun(openRun === r.id ? null : r.id)}
-                style={{ cursor: 'pointer' }}
-              >
-                <Table.Td>#{r.id}</Table.Td>
-                <Table.Td><Text fw="semibold">{r.playbook}</Text></Table.Td>
-                <Table.Td>{fmtTime(r.started_at)}</Table.Td>
-                <Table.Td>
-                  <Group gap="xs" wrap="nowrap">
-                    <StatusBadge status={r.success ? 'ok' : 'failed'} />
-                    {r.state && r.state !== 'completed' && (
-                      <Text size="xs" c="dimmed">{r.state}</Text>
-                    )}
-                  </Group>
-                </Table.Td>
-                <Table.Td>{r.duration_ms} ms</Table.Td>
-                <Table.Td>{r.hosts}</Table.Td>
-                <Table.Td>
-                  <Text component="span" c={r.failed_hosts > 0 ? 'red' : 'inherit'}>{r.failed_hosts}</Text>
-                </Table.Td>
-                <Table.Td>{logs.length + errs.length}</Table.Td>
-              </Table.Tr>
-            )
-            if (openRun !== r.id) return [row]
-            return [
-              row,
-              <Table.Tr key={`${r.id}-messages`}>
-                <Table.Td colSpan={8}>
-                  <Stack gap="sm">
-                    {renderMessages('Playbook logs', logs, 'blue')}
-                    {renderMessages('Playbook errors', errs, 'red')}
-                    {logs.length === 0 && errs.length === 0 && (
-                      <Text size="sm" c="dimmed">No playbook-level messages recorded.</Text>
-                    )}
-                  </Stack>
-                </Table.Td>
-              </Table.Tr>,
-            ]
-          })}
-          {runs.length === 0 && (
-            <Table.Tr>
-              <Table.Td colSpan={8}>
-                {loading ? 'Loading runs…' : 'No playbook runs recorded for this collection yet'}
-              </Table.Td>
-            </Table.Tr>
+            <Button variant="subtle" size="compact-sm" onClick={() => setSelection(null)}>
+              Close
+            </Button>
+          </Group>
+          {fileError && (
+            <Alert color="red" mb="sm" title="Could not load file">{fileError}</Alert>
           )}
-        </Table.Tbody>
-      </Table>
+          {fileLoading
+            ? <Loader size="sm" aria-label="Loading file" />
+            : <CodeView code={file?.content ?? ''} path={file?.path ?? selection.label} />}
+        </Card>
+      )}
     </Card>
   )
 }
 
 // HostDetail reads runs from the playbook-scoped host URL. The playbook is an
 // explicit selector because runs are no longer available through a global
-// host endpoint. Host task changes were removed from the API entirely.
+// host endpoint. A host may be absent from the first playbook's inventory, so
+// when the initial playbook has no runs we probe the other playbooks once and
+// switch to the first one that has runs for this host. Host task changes were
+// removed from the API entirely.
 function HostDetail({ host, record, org, collection, playbooks, onBack }) {
   const [playbook, setPlaybook] = useState('')
   const [runs, setRuns] = useState([])
   const [error, setError] = useState(null)
+  const [manualPlaybook, setManualPlaybook] = useState(false)
+  const [autoChecked, setAutoChecked] = useState(false)
   const options = playbooks.map((pb) => pb.name).filter(Boolean)
+  const optionsKey = options.join('\u0000')
 
   useEffect(() => {
     setPlaybook('')
+    setManualPlaybook(false)
+    setAutoChecked(false)
   }, [org, collection, host])
 
   useEffect(() => {
     if (!playbook && options.length > 0) setPlaybook(options[0])
-  }, [options, playbook])
+  }, [optionsKey, playbook])
 
   useEffect(() => {
     setRuns([])
     setError(null)
     if (!org || !collection || !playbook) return undefined
     let active = true
+    const hasRuns = async (name) => {
+      try {
+        const res = await fetch(
+          playbookHostPath(org, collection, name, host, 'runs?limit=1'),
+        )
+        if (!res.ok) return false
+        return asArray(await res.json()).length > 0
+      } catch {
+        return false
+      }
+    }
     const refresh = async () => {
       try {
         const res = await fetch(
@@ -707,10 +648,26 @@ function HostDetail({ host, record, org, collection, playbooks, onBack }) {
         )
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = asArray(await res.json())
-        if (active) {
-          setRuns(data)
-          setError(null)
+        if (!active) return
+        if (data.length === 0 && !manualPlaybook && !autoChecked && options.length > 1) {
+          let found = ''
+          for (const name of options) {
+            if (name === playbook) continue
+            if (!active) return
+            if (await hasRuns(name)) {
+              found = name
+              break
+            }
+          }
+          if (!active) return
+          setAutoChecked(true)
+          if (found) {
+            setPlaybook(found)
+            return
+          }
         }
+        setRuns(data)
+        setError(null)
       } catch (err) {
         if (active) setError(err.message)
       }
@@ -721,14 +678,15 @@ function HostDetail({ host, record, org, collection, playbooks, onBack }) {
       active = false
       clearInterval(id)
     }
-  }, [org, collection, playbook, host])
+  }, [org, collection, playbook, host, manualPlaybook, autoChecked, optionsKey])
 
   const facts = parseFacts(record?.facts)
-  const factsEmpty = facts !== null
-    && (typeof facts !== 'object' || Object.keys(facts).length === 0)
+  const factsEmpty = facts === null
+    || (typeof facts === 'object' && Object.keys(facts).length === 0)
+  const factsCode = typeof facts === 'string' ? facts : JSON.stringify(facts, null, 2)
 
   return (
-    <Stack gap="md">
+    <Stack gap="md" h="100%" style={{ minHeight: 0 }}>
       <Card withBorder>
         <Group justify="space-between">
           <Group gap="sm" align="center">
@@ -747,70 +705,88 @@ function HostDetail({ host, record, org, collection, playbooks, onBack }) {
         </Group>
       </Card>
 
-      {facts !== null && !factsEmpty && (
-        <Card withBorder>
-          <Title order={4} mb="sm">Ansible facts</Title>
-          {typeof facts === 'string'
-            ? <CodeBlock code={facts} />
-            : <JsonTree data={facts} />}
-        </Card>
-      )}
+      <Tabs
+        defaultValue="runs"
+        variant="outline"
+        radius="md"
+        style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+      >
+        <Tabs.List>
+          <Tabs.Tab value="runs">Playbook Runs</Tabs.Tab>
+          <Tabs.Tab value="facts">Ansible Facts</Tabs.Tab>
+        </Tabs.List>
 
-      <Card withBorder>
-        <Group justify="space-between" mb="sm" wrap="wrap">
-          <Title order={4}>Playbook runs</Title>
-          <NativeSelect
-            aria-label="Playbook"
-            label="Playbook"
-            data={options}
-            value={playbook}
-            onChange={(event) => setPlaybook(event.currentTarget.value)}
-            style={{ minWidth: 220 }}
-          />
-        </Group>
-        {error && <Alert color="red" mb="sm" title="Could not load runs">{error}</Alert>}
-        <Table>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Run</Table.Th>
-              <Table.Th>Started</Table.Th>
-              <Table.Th>Status</Table.Th>
-              <Table.Th>ok</Table.Th>
-              <Table.Th>changed</Table.Th>
-              <Table.Th>failed</Table.Th>
-              <Table.Th>unreachable</Table.Th>
-              <Table.Th>skipped</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {runs.map((r) => (
-              <Table.Tr key={r.run_id}>
-                <Table.Td>#{r.run_id}</Table.Td>
-                <Table.Td>{fmtTime(r.started_at)}</Table.Td>
-                <Table.Td><StatusBadge status={r.status} /></Table.Td>
-                <Table.Td>{r.ok}</Table.Td>
-                <Table.Td>{r.changed}</Table.Td>
-                <Table.Td>
-                  <Text component="span" c={r.failed > 0 ? 'red' : 'inherit'}>{r.failed}</Text>
-                </Table.Td>
-                <Table.Td>
-                  <Text component="span" c={r.unreachable > 0 ? 'orange' : 'inherit'}>{r.unreachable}</Text>
-                </Table.Td>
-                <Table.Td>{r.skipped}</Table.Td>
-              </Table.Tr>
-            ))}
-            {runs.length === 0 && (
-              <Table.Tr>
-                <Table.Td colSpan={8}>
-                  {options.length === 0
-                    ? 'No playbooks configured for this collection'
-                    : `No runs recorded for this host in ${playbook || 'this playbook'} yet`}
-                </Table.Td>
-              </Table.Tr>
-            )}
-          </Table.Tbody>
-        </Table>
-      </Card>
+        <Tabs.Panel value="runs" pt="md">
+          <Card withBorder>
+            <Group justify="flex-end" mb="sm" wrap="wrap">
+              <NativeSelect
+                aria-label="Playbook"
+                label="Playbook"
+                data={options}
+                value={playbook}
+                onChange={(event) => {
+                  setPlaybook(event.currentTarget.value)
+                  setManualPlaybook(true)
+                }}
+                style={{ minWidth: 220 }}
+              />
+            </Group>
+            {error && <Alert color="red" mb="sm" title="Could not load runs">{error}</Alert>}
+            <Table>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Run</Table.Th>
+                  <Table.Th>Started</Table.Th>
+                  <Table.Th>Status</Table.Th>
+                  <Table.Th>ok</Table.Th>
+                  <Table.Th>changed</Table.Th>
+                  <Table.Th>failed</Table.Th>
+                  <Table.Th>unreachable</Table.Th>
+                  <Table.Th>skipped</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {runs.map((r) => (
+                  <Table.Tr key={r.run_id}>
+                    <Table.Td>#{r.run_id}</Table.Td>
+                    <Table.Td>{fmtTime(r.started_at)}</Table.Td>
+                    <Table.Td><StatusBadge status={r.status} /></Table.Td>
+                    <Table.Td>{r.ok}</Table.Td>
+                    <Table.Td>{r.changed}</Table.Td>
+                    <Table.Td>
+                      <Text component="span" c={r.failed > 0 ? 'red' : 'inherit'}>{r.failed}</Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text component="span" c={r.unreachable > 0 ? 'orange' : 'inherit'}>{r.unreachable}</Text>
+                    </Table.Td>
+                    <Table.Td>{r.skipped}</Table.Td>
+                  </Table.Tr>
+                ))}
+                {runs.length === 0 && (
+                  <Table.Tr>
+                    <Table.Td colSpan={8}>
+                      {options.length === 0
+                        ? 'No playbooks configured for this collection'
+                        : `No runs recorded for this host in ${playbook || 'this playbook'} yet`}
+                    </Table.Td>
+                  </Table.Tr>
+                )}
+              </Table.Tbody>
+            </Table>
+          </Card>
+        </Tabs.Panel>
+
+        <Tabs.Panel value="facts" pt="md" style={{ flex: 1, minHeight: 0 }}>
+          <Card
+            withBorder
+            style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' }}
+          >
+            {!factsEmpty
+              ? <CodeView code={factsCode} language="json" />
+              : <Text size="sm" c="dimmed">No Ansible facts recorded for this host</Text>}
+          </Card>
+        </Tabs.Panel>
+      </Tabs>
     </Stack>
   )
 }
@@ -1274,7 +1250,6 @@ export default function App() {
   }
   return (
     <AppInner
-      user={me.username}
       onLogout={async () => {
         await logout()
         setMe(null)
@@ -1283,7 +1258,7 @@ export default function App() {
   )
 }
 
-function AppInner({ user, onLogout }) {
+function AppInner({ onLogout }) {
   const [orgs, setOrgs] = useState(null)
   const [collectionData, setCollectionData] = useState({})
   const [error, setError] = useState(null)
@@ -1401,9 +1376,24 @@ function AppInner({ user, onLogout }) {
     setParams(next)
   }
 
+  const setPlaybook = (name, replace = false) => {
+    const next = new URLSearchParams(params)
+    if (name) next.set('playbook', name)
+    else next.delete('playbook')
+    setParams(next, { replace })
+  }
+
   // Navigation keeps the current scope so switching sections does not lose
   // the selected collection.
   const withScope = (path) => `${path}${location.search || ''}`
+  const hostHrefForPlaybook = (name) => {
+    const next = new URLSearchParams()
+    if (selectedOrg) next.set('org', selectedOrg)
+    if (selectedCollection) next.set('collection', selectedCollection)
+    if (name) next.set('playbook', name)
+    const query = next.toString()
+    return `/hosts${query ? `?${query}` : ''}`
+  }
   const openHost = (name) => {
     closeMobile()
     navigate(withScope(`/hosts/${encodeURIComponent(name)}`))
@@ -1429,11 +1419,6 @@ function AppInner({ user, onLogout }) {
   const headerTitle = section === 'Hosts' && selectedHost
     ? selectedHost
     : section
-
-  const setOrg = (org) => {
-    const collections = orgs?.find((o) => o.name === org)?.collections || []
-    setScope(org, collections[0]?.name || '')
-  }
 
   return (
     <AppShell
@@ -1476,15 +1461,15 @@ function AppInner({ user, onLogout }) {
           onSection={goSection}
           orgs={orgs || []}
           selectedOrg={selectedOrg}
-          onOrgChange={setOrg}
-          user={user}
+          selectedCollection={selectedCollection}
+          onScopeChange={setScope}
           onLogout={onLogout}
           collapsed={navCollapsed}
         />
       </AppShell.Navbar>
 
-      <AppShell.Main>
-        <Stack gap="lg" p="lg">
+      <AppShell.Main style={{ height: '100vh', overflow: 'auto' }}>
+        <Stack gap="lg" p="lg" h="100%" style={{ minHeight: 0 }}>
           {error && (
             <Alert color="red" title="API unavailable">{error}</Alert>
           )}
@@ -1494,20 +1479,16 @@ function AppInner({ user, onLogout }) {
             <Route
               path="/hosts"
               element={
-                <Stack gap="md">
-                  <CollectionPicker
-                    orgs={orgs || []}
-                    org={selectedOrg}
-                    collection={selectedCollection}
-                    onChange={setScope}
-                    loading={!scopeLoaded}
-                  />
-                  <HostsTable
-                    hosts={hosts}
-                    onHost={openHost}
-                    loading={!scopeLoaded}
-                  />
-                </Stack>
+                <HostsTable
+                  hosts={hosts}
+                  org={selectedOrg}
+                  collection={selectedCollection}
+                  playbooks={playbooks}
+                  playbook={params.get('playbook') || ''}
+                  onPlaybookChange={setPlaybook}
+                  onHost={openHost}
+                  loading={!scopeLoaded}
+                />
               }
             />
             <Route
@@ -1526,57 +1507,32 @@ function AppInner({ user, onLogout }) {
             <Route
               path="/playbooks"
               element={
-                <Stack gap="md">
-                  <CollectionPicker
-                    orgs={orgs || []}
-                    org={selectedOrg}
-                    collection={selectedCollection}
-                    onChange={setScope}
-                    loading={!scopeLoaded}
-                  />
-                  <PlaybooksView playbooks={playbooks} loading={!scopeLoaded} />
-                  <PlaybookRunsView
-                    org={selectedOrg}
-                    collection={selectedCollection}
-                    loading={!scopeLoaded}
-                  />
-                </Stack>
+                <PlaybooksView
+                  org={selectedOrg}
+                  collection={selectedCollection}
+                  playbooks={playbooks}
+                  loading={!scopeLoaded}
+                  hostHrefForPlaybook={hostHrefForPlaybook}
+                  onNavigate={closeMobile}
+                />
               }
             />
             <Route
               path="/ssh"
               element={
-                <Stack gap="md">
-                  <CollectionPicker
-                    orgs={orgs || []}
-                    org={selectedOrg}
-                    collection={selectedCollection}
-                    onChange={setScope}
-                    loading={!scopeLoaded}
-                  />
-                  <SSHView
-                    key={scopeKey}
-                    org={selectedOrg}
-                    collection={selectedCollection}
-                    hosts={hosts}
-                    playbooks={playbooks}
-                  />
-                </Stack>
+                <SSHView
+                  key={scopeKey}
+                  org={selectedOrg}
+                  collection={selectedCollection}
+                  hosts={hosts}
+                  playbooks={playbooks}
+                />
               }
             />
             <Route
               path="/tokens"
               element={
-                <Stack gap="md">
-                  <CollectionPicker
-                    orgs={orgs || []}
-                    org={selectedOrg}
-                    collection={selectedCollection}
-                    onChange={setScope}
-                    loading={!scopeLoaded}
-                  />
-                  <TokensView org={selectedOrg} collection={selectedCollection} />
-                </Stack>
+                <TokensView org={selectedOrg} collection={selectedCollection} />
               }
             />
 

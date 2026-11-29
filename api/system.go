@@ -54,6 +54,10 @@ func (a *API) Login(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return apiStatus(http.StatusBadRequest, err)
 	}
+	if a.AuthDisabled {
+		return apiStatus(http.StatusUnauthorized,
+			errors.New("authentication is disabled by auth_disable"))
+	}
 	if !a.AuthOn || a.Users == nil {
 		return apiStatus(http.StatusUnauthorized,
 			errors.New("authentication is not enabled: no users are configured (strangle-cli user add <name> --password <pw>)"))

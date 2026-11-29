@@ -15,18 +15,19 @@ const apiPrefix = "/api/" + apiVersion
 // collection-access middleware.
 func (s *Server) api() *API {
 	return &API{
-		Applier:    s.applier,
-		Store:      s.store,
-		SSH:        s.ssh,
-		Syncer:     s.syncer,
-		Users:      s.users,
-		Tokens:     s.tokens,
-		Sessions:   s.sessions,
-		Access:     s.access,
-		AuthOn:     s.authOn,
-		AuthToken:  s.authToken,
-		Logger:     s.logger,
-		AuthLogger: s.authLogger,
+		Applier:      s.applier,
+		Store:        s.store,
+		SSH:          s.ssh,
+		Syncer:       s.syncer,
+		Users:        s.users,
+		Tokens:       s.tokens,
+		Sessions:     s.sessions,
+		Access:       s.access,
+		AuthOn:       s.authOn,
+		AuthDisabled: s.authDisabled,
+		AuthToken:    s.authToken,
+		Logger:       s.logger,
+		AuthLogger:   s.authLogger,
 	}
 }
 
@@ -53,6 +54,7 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	coll := e.Group(apiPrefix + "/orgs/:org/collections/:collection")
 	coll.GET("/hosts", api.ListHosts)
 	coll.GET("/playbooks", api.CollectionPlaybooks)
+	coll.GET("/playbooks/:playbook/files/:kind", api.PlaybookFile)
 	coll.GET("/runs", api.CollectionRuns)
 	coll.GET("/runs/:run", api.CollectionRun)
 	coll.POST("/hook", api.Hook)

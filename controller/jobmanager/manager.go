@@ -188,6 +188,12 @@ func (m *Manager) newSlot(name string, i int) (*slot, error) {
 	return s, nil
 }
 
+// workerLog returns the manager's logger tagged with this slot's stable id.
+// The current pid is added to entries that refer to a live process.
+func (s *slot) workerLog(lg *zap.SugaredLogger) *zap.SugaredLogger {
+	return lg.With(zap.Int(logging.WorkerIDKey, s.id))
+}
+
 // addSlot starts one worker and its supervision goroutine.
 func (m *Manager) addSlot(s *slot) error {
 	m.slots = append(m.slots, s)
@@ -199,9 +205,8 @@ func (m *Manager) addSlot(s *slot) error {
 	m.mu.Unlock()
 	m.wg.Add(1)
 	go m.watch(s)
-	m.logger.Infow("worker started",
-		"id", s.id, "pid", pid, "socket", s.socket,
-		"collection", s.collection)
+	s.workerLog(m.logger).Infow("worker started",
+		"pid", pid, "socket", s.socket, "collection", s.collection)
 	return nil
 }
 
@@ -265,7 +270,8 @@ func (m *Manager) start(s *slot) error {
 	// replacement listens on the same path.
 	_ = os.Remove(s.socket)
 
-	args := []string{"worker", "--socket", s.socket, "-s", m.serverConfig, "-c", m.collConfig}
+	args := []string{"worker", "--socket", s.socket, "--worker-id", strconv.Itoa(s.id),
+		"-s", m.serverConfig, "-c", m.collConfig}
 	if s.manifest != "" {
 		args = append(args, "--sandbox", s.manifest)
 	}
@@ -318,8 +324,8 @@ func (m *Manager) watch(s *slot) {
 			return // stopping or permanently dead
 		}
 		if err := cmd.Wait(); err != nil {
-			m.logger.Warnw("worker exited",
-				"id", s.id, "pid", cmd.Process.Pid, "error", err)
+			s.workerLog(m.logger).Warnw("worker exited",
+				"pid", cmd.Process.Pid, "error", err)
 		}
 		if !m.replace(s) {
 			return
@@ -362,7 +368,7 @@ func (m *Manager) replace(s *slot) bool {
 			if gaveUp || stopping {
 				return false
 			}
-			m.logger.Errorw("worker restart failed", "id", s.id, "error", err)
+			s.workerLog(m.logger).Errorw("worker restart failed", "error", err)
 			if !m.sleepCtx(restartDelay(fails)) {
 				return false
 			}
@@ -377,7 +383,7 @@ func (m *Manager) replace(s *slot) bool {
 		}
 		pid := s.cmd.Process.Pid
 		m.mu.Unlock()
-		m.logger.Infow("worker restarted", "id", s.id, "pid", pid)
+		s.workerLog(m.logger).Infow("worker restarted", "pid", pid)
 		return true
 	}
 }
@@ -395,8 +401,8 @@ func (m *Manager) recordFailure(s *slot) bool {
 		return false
 	}
 	s.dead = true
-	m.logger.Errorw("worker permanently down after consecutive failures",
-		"id", s.id, "failures", s.fails)
+	s.workerLog(m.logger).Errorw("worker permanently down after consecutive failures",
+		"failures", s.fails)
 	m.downOnce.Do(func() { close(m.down) })
 	return true
 }
@@ -471,12 +477,13 @@ func (m *Manager) checkHealth() {
 			}
 			m.mu.Unlock()
 			if kill {
-				m.logger.Errorw("worker unresponsive, killing it for restart",
-					"id", s.id, "error", err)
+				s.workerLog(m.logger).Errorw("worker unresponsive, killing it for restart",
+					"pid", cmd.Process.Pid, "error", err)
 				// SIGKILL: a hung worker may not answer a graceful stop.
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			} else {
-				m.logger.Warnw("worker did not answer ping", "id", s.id, "error", err)
+				s.workerLog(m.logger).Warnw("worker did not answer ping",
+					"pid", cmd.Process.Pid, "error", err)
 			}
 			continue
 		}

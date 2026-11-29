@@ -28,4 +28,16 @@ describe('Dark mode', () => {
     cy.get('[aria-label="Toggle dark mode"]').click()
     cy.get('html').should('have.attr', 'data-mantine-color-scheme', 'light')
   })
+
+  it('switches the code view theme with the color scheme', () => {
+    cy.visit('/playbooks?org=default&collection=alpha')
+    cy.contains('button', 'playbooks/web.yml').click()
+    cy.get('.code-view').should('have.css', 'background-color', 'rgb(253, 246, 227)')
+
+    cy.get('[aria-label="Toggle dark mode"]').click()
+    cy.get('.code-view').should('have.css', 'background-color', 'rgb(0, 43, 54)')
+
+    cy.get('[aria-label="Toggle dark mode"]').click()
+    cy.get('.code-view').should('have.css', 'background-color', 'rgb(253, 246, 227)')
+  })
 })

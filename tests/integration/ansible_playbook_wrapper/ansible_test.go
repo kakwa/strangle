@@ -3,6 +3,7 @@ package ansible_playbook_wrapper_test
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -147,67 +148,136 @@ func TestPlaybookLogsAndErrorsAreSaved(t *testing.T) {
 func TestTaskApplicationEventsAreLogged(t *testing.T) {
 	core, logs := observer.New(zap.InfoLevel)
 	st := testutil.OpenDB(t, "applier-task-log")
+	dir := t.TempDir()
 	result := ansible_playbook_wrapper.Result{
 		Hosts: []ansible_playbook_wrapper.HostSummary{
 			{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}},
 			{Host: "web2", TaskCounters: store.TaskCounters{Failed: 1}},
 		},
 		Tasks: []ansible_playbook_wrapper.TaskResult{
+			// Ansible records one result per loop item; these must collapse
+			// into one host entry per task in the log.
+			{Task: "Ensure nginx", Host: "web1", Status: "skipped"},
 			{Task: "Ensure nginx", Host: "web1", Status: "ok"},
+			{Task: "Ensure nginx", Host: "web2", Status: "skipped"},
+			{Task: "Ensure nginx", Host: "web2", Status: "changed", Diff: "+ version"},
 			{Task: "Write config", Host: "web2", Status: "failed", Error: "boom"},
 		},
 		Errors: []store.PlaybookLog{{Event: "error", Message: "Task failed: boom"}},
 	}
 	apr := ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{testTarget(t.TempDir())},
+		[]cfg.TargetConfig{testTarget(dir)},
 		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
 			return result, nil
 		}),
 		st, zap.New(core),
 	)
-	if err := apr.Trigger(context.Background(), "prod", "site"); err != nil {
+	if err := apr.Trigger(ansible_playbook_wrapper.WithRunID(context.Background(), 42), "prod", "site"); err != nil {
 		t.Fatalf("Trigger() error: %v", err)
 	}
 
+	wantInventory := filepath.Join(dir, "inventory")
+	wantPlaybookFile := filepath.Join(dir, "site.yml")
 	entries := logs.FilterMessage("playbook task applied").All()
-	if len(entries) != len(result.Tasks) {
-		t.Fatalf("got %d task events, want %d", len(entries), len(result.Tasks))
+	if len(entries) != 2 {
+		t.Fatalf("got %d task events, want 2 (one per task)", len(entries))
 	}
-	for i, entry := range entries {
+	type wantHost struct {
+		host   string
+		status string
+		diff   string
+		err    string
+		items  int
+	}
+	wants := []struct {
+		task    string
+		hosts   []wantHost
+		wantErr bool
+	}{
+		{
+			task: "Ensure nginx",
+			hosts: []wantHost{
+				{host: "web1", status: "ok", items: 2},
+				{host: "web2", status: "changed", diff: "+ version", items: 2},
+			},
+		},
+		{
+			task:    "Write config",
+			hosts:   []wantHost{{host: "web2", status: "failed", err: "boom"}},
+			wantErr: true,
+		},
+	}
+	for i, want := range wants {
+		entry := entries[i]
 		fields := entry.ContextMap()
+		if got := fields["run"]; got != uint64(42) {
+			t.Errorf("task event %d: run = %v, want 42", i, got)
+		}
 		if got := fields[logging.ComponentKey]; got != logging.ComponentAnsibleRunner {
 			t.Errorf("task event %d: component = %v, want %q", i, got, logging.ComponentAnsibleRunner)
 		}
 		if got := fields["playbook"]; got != "site" {
 			t.Errorf("task event %d: playbook = %v, want site", i, got)
 		}
-		if got := fields["inventory"]; got != "inventory" {
-			t.Errorf("task event %d: inventory = %v, want inventory", i, got)
+		if got := fields["playbook_file"]; got != wantPlaybookFile {
+			t.Errorf("task event %d: playbook_file = %v, want %q", i, got, wantPlaybookFile)
 		}
+		if got := fields["inventory"]; got != wantInventory {
+			t.Errorf("task event %d: inventory = %v, want %q", i, got, wantInventory)
+		}
+		if !filepath.IsAbs(wantInventory) || !filepath.IsAbs(wantPlaybookFile) {
+			t.Fatalf("test setup: expected absolute paths, got %q and %q", wantInventory, wantPlaybookFile)
+		}
+		if got := fields["task"]; got != want.task {
+			t.Errorf("task event %d: task = %v, want %q", i, got, want.task)
+		}
+		if _, ok := fields["host"]; ok {
+			t.Errorf("task event %d: unexpected top-level host field", i)
+		}
+		if _, ok := fields["status"]; ok {
+			t.Errorf("task event %d: unexpected top-level status field", i)
+		}
+
 		hosts, ok := fields["hosts"].([]interface{})
-		if !ok || len(hosts) != 2 || hosts[0] != "web1" || hosts[1] != "web2" {
-			t.Errorf("task event %d: hosts = %v, want [web1 web2]", i, fields["hosts"])
+		if !ok || len(hosts) != len(want.hosts) {
+			t.Fatalf("task event %d: hosts = %v, want %d host objects", i, fields["hosts"], len(want.hosts))
 		}
-		want := result.Tasks[i]
-		if got := fields["task"]; got != want.Task {
-			t.Errorf("task event %d: task = %v, want %q", i, got, want.Task)
+		for j, raw := range hosts {
+			host, ok := raw.(map[string]interface{})
+			if !ok {
+				t.Fatalf("task event %d: host %d = %v, want an object", i, j, raw)
+			}
+			expected := want.hosts[j]
+			if got := host["host"]; got != expected.host {
+				t.Errorf("task event %d: host %d = %v, want %q", i, j, got, expected.host)
+			}
+			if got := host["status"]; got != expected.status {
+				t.Errorf("task event %d: status for %s = %v, want %q", i, expected.host, got, expected.status)
+			}
+			if expected.diff != "" && host["diff"] != expected.diff {
+				t.Errorf("task event %d: diff for %s = %v, want %q", i, expected.host, host["diff"], expected.diff)
+			}
+			if expected.err != "" && host["error"] != expected.err {
+				t.Errorf("task event %d: error for %s = %v, want %q", i, expected.host, host["error"], expected.err)
+			}
+			if expected.items > 1 {
+				if got := host["items"]; got != expected.items {
+					t.Errorf("task event %d: items for %s = %v, want %d", i, expected.host, got, expected.items)
+				}
+			} else if _, ok := host["items"]; ok {
+				t.Errorf("task event %d: unexpected items count for %s", i, expected.host)
+			}
 		}
-		if got := fields["host"]; got != want.Host {
-			t.Errorf("task event %d: host = %v, want %q", i, got, want.Host)
-		}
-		if got := fields["status"]; got != want.Status {
-			t.Errorf("task event %d: status = %v, want %q", i, got, want.Status)
-		}
-		if want.Status == "failed" {
+
+		if want.wantErr {
 			if entry.Level != zap.ErrorLevel {
 				t.Errorf("failed task event level = %v, want error", entry.Level)
-			}
-			if got := fields["error"]; got != want.Error {
-				t.Errorf("failed task event: error = %v, want %q", got, want.Error)
 			}
 			if _, ok := fields["error_logs"]; !ok {
 				t.Error("failed task event has no error_logs field")
 			}
+		} else if entry.Level != zap.InfoLevel {
+			t.Errorf("successful task event level = %v, want info", entry.Level)
 		}
 	}
 

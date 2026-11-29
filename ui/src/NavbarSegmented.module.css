@@ -13,11 +13,6 @@
   overflow: auto;
 }
 
-.title {
-  text-transform: uppercase;
-  letter-spacing: -0.25px;
-}
-
 .link {
   display: flex;
   align-items: center;

@@ -24,6 +24,7 @@ rejected.
 | `schedule`                        | `@every 15m` | Fallback cron schedule for jobs without one ([robfig/cron v3](https://github.com/robfig/cron))                                              |
 | `workers`                         | `1`          | Worker processes; one embedded interpreter each, so this is the run concurrency                                                             |
 | `database.dsn`                    | —            | `postgres://` selects PostgreSQL, anything else SQLite. Accounts, history and the River queue use it; River's SQLite driver is experimental |
+| `auth_disable`                    | `false`      | Force UI authentication off even when accounts exist                                                                                        |
 | `auth.token`                      | —            | Static hook-only token (`Bearer` or `X-Strangle-Token`)                                                                                     |
 | `auth.cli_token`                  | —            | User token used by the CLI; override with `--token`                                                                                         |
 | `sandbox.enabled`                 | `false`      | Landlock isolation, one worker set per collection                                                                                           |
@@ -55,20 +56,23 @@ checks it from inside a worker.
 ## UI authentication
 
 Authentication is on as soon as at least one local account exists (accounts
-live in the configured database), otherwise the server is open. Every
-`/api/v1` request then needs a 12-hour session cookie or a user token, except
-health, login, logout, `me`, the OpenAPI document and the Swagger UI. Manage
-accounts with `strangle-cli user …` (see [CLI](cli.md)).
+live in the configured database), otherwise the server is open. Set
+`auth_disable: true` to force it off even when accounts exist; the example
+`config/server.yml` enables this for local use. Every authenticated `/api/v1`
+request then needs a 12-hour session cookie or a user token, except health,
+login, logout, `me`, the OpenAPI document and the Swagger UI. Manage accounts
+with `strangle-cli user …` (see [CLI](cli.md)).
 
 ## API tokens
 
-A local account can create bearer tokens scoped to one org/collection pair; a
-token used on another pair is rejected. Create them in the UI under *Tokens* or
-with `strangle-cli token …` (see [CLI](cli.md)). Only the SHA-256 digest is
-stored, and the raw `st_…` value is printed once. Send it as
-`Authorization: Bearer st_…` or `X-Strangle-Token: st_…`. The static
-`auth.token` is separate: it only opens the collection `hook` route and is not
-a user account.
+Bearer tokens are scoped to one org/collection pair; a token used on another
+pair is rejected. A session or user token owns the tokens it manages; requests
+without a user identity manage ownerless tokens, so no user account is required.
+Create tokens in the UI under *Tokens* or with `strangle-cli token …` (see
+[CLI](cli.md)). Only the SHA-256 digest is stored, and the raw `st_…` value is
+printed once. Send it as `Authorization: Bearer st_…` or
+`X-Strangle-Token: st_…`. The static `auth.token` is separate: it only opens the
+collection `hook` route and is not a user account.
 
 ## collection.yml
 

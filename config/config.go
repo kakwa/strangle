@@ -75,6 +75,10 @@ type ServerConfig struct {
 	// execute playbook jobs. Each worker owns one embedded Ansible
 	// interpreter, so more workers allow more concurrent runs. Defaults to 1.
 	Workers int `yaml:"workers,omitempty"`
+	// AuthDisable forces UI authentication off even when accounts exist. It
+	// is opt-in (false by default) for local/dev setups where the UI should
+	// stay open to anonymous visitors.
+	AuthDisable bool `yaml:"auth_disable,omitempty"`
 	// Auth configures API authentication. Token is the static sync token;
 	// CLIToken is a user bearer token used by the CLI subcommands.
 	Auth AuthConfig `yaml:"auth,omitempty"`

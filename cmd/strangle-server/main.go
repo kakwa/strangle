@@ -38,6 +38,7 @@ var (
 	collectionConfigPath string
 	socketPath           string
 	sandboxManifestPath  string
+	workerID             int
 )
 
 func main() {
@@ -87,10 +88,12 @@ func workerCmd() *cobra.Command {
 		RunE:  runWorker,
 	}
 	cmd.Flags().StringVar(&socketPath, "socket", "", "unix socket path to serve the worker JSON-RPC API on (required)")
+	cmd.Flags().IntVar(&workerID, "worker-id", -1, "stable id of the worker slot assigned by the master (required)")
 	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "config/server.yml", "path to the server configuration file")
 	cmd.Flags().StringVarP(&collectionConfigPath, "collection-config", "c", "config/collection.yml", "path to the collection configuration file")
 	cmd.Flags().StringVar(&sandboxManifestPath, "sandbox", "", "Landlock manifest written by the master (internal use)")
 	_ = cmd.MarkFlagRequired("socket")
+	_ = cmd.MarkFlagRequired("worker-id")
 	return cmd
 }
 
@@ -224,6 +227,7 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 	srv := api.New(conf.Server.ListenAddr, apr, st, multi, enqueue, syncer, users, tokens, conf.Server.Auth.Token, lg,
 		api.WithCollectionAccess(access),
+		api.WithAuthDisabledIf(conf.Server.AuthDisable),
 		api.WithTLS(conf.Server.TLS.CertFile, conf.Server.TLS.KeyFile))
 
 	done := make(chan struct{})
@@ -316,6 +320,9 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	if socketPath == "" {
 		return errors.New("--socket is required")
 	}
+	if workerID < 0 {
+		return errors.New("--worker-id is required and must be non-negative")
+	}
 
 	// A sandboxed worker is pinned to one collection. Read and apply its
 	// manifest before any SSH manager or embedded interpreter is created,
@@ -352,7 +359,11 @@ func runWorker(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer func() { _ = lg.Sync() }()
-	workerLG := logging.WithComponent(lg, logging.ComponentWorker)
+	// Every component created inside this process inherits the worker id and
+	// pid, so their entries can be matched with the manager's logs even as
+	// the slot's process is restarted.
+	workerBase := logging.WithWorker(lg, workerID)
+	workerLG := logging.WithComponent(workerBase, logging.ComponentWorker)
 
 	if sandboxManifestPath != "" {
 		if !sandboxing.KernelSupported() {
@@ -366,7 +377,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// The worker shares the master's checkouts: resolve the playbooks of
 	// git-backed targets from disk so its SSH managers match what the
 	// master will dispatch. Reload does not touch git.
-	collMgr := collection_manager.New(conf.Targets, workerLG.Desugar())
+	collMgr := collection_manager.New(conf.Targets, workerBase)
 	if err := collMgr.Reload(); err != nil {
 		workerLG.Errorw("failed to fully resolve collection for worker", "error", err)
 	}
@@ -383,13 +394,13 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	}
 	defer runner.Close()
 
-	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, lg))
+	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, workerBase))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	workerLG.Infow("starting worker", "pid", os.Getpid(), "socket", socketPath)
-	return jobworker.Serve(ctx, socketPath, srv, lg, 10*time.Second)
+	workerLG.Infow("starting worker", "socket", socketPath)
+	return jobworker.Serve(ctx, socketPath, srv, workerBase, 10*time.Second)
 }
 
 // shutdown stops the scheduler, drains the job queue (waiting for in-flight

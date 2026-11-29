@@ -31,8 +31,13 @@ workers: 2
 # session requires the token: `Authorization: Bearer <token>` or the
 # `X-Strangle-Token` header.
 #
-# UI authentication is a separate mechanism with no flag: it is on as soon as
-# at least one local account exists. Accounts live in the database above:
+# Disable UI authentication explicitly, even if accounts exist. Defaults to
+# false: authentication is otherwise on as soon as at least one local account
+# exists. Use only for local/dev setups. Without a user identity, tokens are
+# managed under an empty owner.
+auth_disable: true
+
+# Accounts live in the database above:
 #   strangle-cli user add <name> --password-stdin
 # auth:
 #   token: change-me       # webhook token, only accepted by collection hooks

@@ -256,7 +256,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	}
 
 	summaries, tasks := result.Hosts, result.Tasks
-	a.logTaskEvents(pb, summaries, tasks, result.Errors)
+	a.logTaskEvents(pb, id, tasks, result.Errors)
 
 	state := store.RunStateCompleted
 	canceled := false
@@ -355,36 +355,52 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	return nil
 }
 
-// logTaskEvents emits one structured event per host/task outcome. The context
-// carried by each event (playbook, inventory, hosts) is the same context stored
-// on the run, and failures additionally carry Ansible's play-level error log.
-func (a *Ansible) logTaskEvents(pb cfg.PlaybookConfig, hosts []HostSummary, tasks []TaskResult, errs []store.PlaybookLog) {
-	hostNames := make([]string, 0, len(hosts))
-	for _, h := range hosts {
-		hostNames = append(hostNames, h.Host)
-	}
-	sort.Strings(hostNames)
-
+// logTaskEvents emits one structured event per task. Ansible reports one
+// result per host/task, so the results are grouped by task and each host keeps
+// its own status (with diff/error where relevant) inside the hosts array.
+// inventory and playbook_file are absolute paths; `playbook` stays the job
+// name. `run` is the store run ID, matching other run logs. Failures
+// additionally carry Ansible's play-level error log.
+func (a *Ansible) logTaskEvents(pb cfg.PlaybookConfig, runID uint64, tasks []TaskResult, errs []store.PlaybookLog) {
 	baseFields := []any{
+		"run", runID,
 		"target", pb.TargetName,
 		"playbook", pb.Name,
-		"inventory", pb.Inventory,
-		"hosts", hostNames,
+		"playbook_file", pb.PlaybookPath(),
+		"inventory", pb.InventoryPath(),
 	}
 
+	// Preserve the order in which tasks first appeared.
+	type taskGroup struct {
+		name    string
+		results []TaskResult
+	}
+	groups := make([]taskGroup, 0, len(tasks))
+	byName := make(map[string]int, len(tasks))
 	for _, ts := range tasks {
+		i, ok := byName[ts.Task]
+		if !ok {
+			i = len(groups)
+			byName[ts.Task] = i
+			groups = append(groups, taskGroup{name: ts.Task})
+		}
+		groups[i].results = append(groups[i].results, ts)
+	}
+
+	for _, group := range groups {
+		hosts := aggregateTaskHosts(group.results)
 		fields := append([]any{}, baseFields...)
 		fields = append(fields,
-			"host", ts.Host,
-			"task", ts.Task,
-			"status", ts.Status,
+			"task", group.name,
+			"hosts", hosts,
 		)
-		if ts.Diff != "" {
-			fields = append(fields, "diff", ts.Diff)
-		}
-		failed := ts.Status == "failed" || ts.Status == "unreachable" || ts.Error != ""
-		if ts.Error != "" {
-			fields = append(fields, "error", ts.Error)
+
+		failed := false
+		for _, h := range hosts {
+			if h.Status == "failed" || h.Status == "unreachable" || h.Error != "" {
+				failed = true
+				break
+			}
 		}
 		if failed && len(errs) > 0 {
 			fields = append(fields, "error_logs", playbookLogArray(errs))

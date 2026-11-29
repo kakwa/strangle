@@ -51,11 +51,4 @@ describe('Dashboard', () => {
     cy.get('[aria-label="Dashboard"]').click()
     cy.location('pathname').should('eq', '/')
   })
-
-  it('keeps the URL stable when clicking dashboard anchor links', () => {
-    cy.contains('a', 'Overview').click()
-    cy.location('pathname').should('eq', '/')
-    cy.contains('a', 'Collections').click()
-    cy.location('pathname').should('eq', '/')
-  })
 })

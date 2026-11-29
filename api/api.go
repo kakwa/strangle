@@ -62,6 +62,18 @@ func WithCollectionAccess(a auth.CollectionAccess) Option {
 	return func(s *Server) { s.access = a }
 }
 
+// WithAuthDisabled forces UI authentication off, even when user accounts
+// exist, so the UI stays open to anonymous visitors.
+func WithAuthDisabled() Option {
+	return WithAuthDisabledIf(true)
+}
+
+// WithAuthDisabledIf applies the auth_disable server setting. Calling it with
+// false leaves the default behavior (authentication follows the user store).
+func WithAuthDisabledIf(disabled bool) Option {
+	return func(s *Server) { s.authDisabled = disabled }
+}
+
 // WithTLS enables HTTPS on ListenAndServe. Both files must be set; a single
 // file is a configuration error reported when the server starts.
 func WithTLS(certFile, keyFile string) Option {
@@ -72,21 +84,22 @@ func WithTLS(certFile, keyFile string) Option {
 }
 
 type Server struct {
-	addr        string
-	applier     *ansible_playbook_wrapper.Ansible
-	store       store.Store
-	ssh         *ssh.Multi
-	syncer      Syncer
-	users       auth.UserStore
-	tokens      auth.TokenStore
-	sessions    *auth.Sessions
-	authOn      bool
-	authToken   string
-	access      auth.CollectionAccess
-	tlsCertFile string
-	tlsKeyFile  string
-	logger      *zap.SugaredLogger
-	authLogger  *zap.SugaredLogger
+	addr         string
+	applier      *ansible_playbook_wrapper.Ansible
+	store        store.Store
+	ssh          *ssh.Multi
+	syncer       Syncer
+	users        auth.UserStore
+	tokens       auth.TokenStore
+	sessions     *auth.Sessions
+	authOn       bool
+	authDisabled bool
+	authToken    string
+	access       auth.CollectionAccess
+	tlsCertFile  string
+	tlsKeyFile   string
+	logger       *zap.SugaredLogger
+	authLogger   *zap.SugaredLogger
 }
 
 // uiFS is the built web UI, embedded in the binary at compile time
@@ -208,6 +221,10 @@ func (s *Server) registerDocsRoutes(e *echo.Echo) {
 // least one user. Without that the API runs open (dev mode, fresh install).
 // It is idempotent, so Routes() can be called repeatedly.
 func (s *Server) initAuth() {
+	if s.authDisabled {
+		s.authOn = false
+		return
+	}
 	if s.sessions != nil || s.users == nil {
 		return
 	}
@@ -385,18 +402,19 @@ func spaHandler(fsys fs.FS) http.Handler {
 // API holds the dependencies shared by all handlers. It is constructed by the
 // server and used by routes.go to register the route table.
 type API struct {
-	Applier    *ansible_playbook_wrapper.Ansible
-	Store      store.Store
-	SSH        *ssh.Multi
-	Syncer     Syncer
-	Users      auth.UserStore
-	Tokens     auth.TokenStore
-	Sessions   *auth.Sessions
-	Access     auth.CollectionAccess
-	AuthOn     bool
-	AuthToken  string
-	Logger     *zap.SugaredLogger
-	AuthLogger *zap.SugaredLogger
+	Applier      *ansible_playbook_wrapper.Ansible
+	Store        store.Store
+	SSH          *ssh.Multi
+	Syncer       Syncer
+	Users        auth.UserStore
+	Tokens       auth.TokenStore
+	Sessions     *auth.Sessions
+	Access       auth.CollectionAccess
+	AuthOn       bool
+	AuthDisabled bool
+	AuthToken    string
+	Logger       *zap.SugaredLogger
+	AuthLogger   *zap.SugaredLogger
 }
 
 // Auth is the identity resolved for one request by the server's auth

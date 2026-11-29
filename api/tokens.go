@@ -29,14 +29,12 @@ func (a *API) tokenScope(c *echo.Context) (string, string, error) {
 	return c.Param("org"), c.Param("collection"), nil
 }
 
-// tokenOwner resolves the user who may manage tokens of the collection, or a
-// 403 status error when the request carries no user identity.
-func (a *API) tokenOwner(r *http.Request) (string, error) {
-	owner, ok := UserFrom(r)
-	if !ok {
-		return "", apiStatus(http.StatusForbidden, errors.New("a user account is required to manage tokens (use a session or a user token)"))
-	}
-	return owner, nil
+// tokenOwner resolves the identity that owns managed tokens. A session or
+// user token supplies its username; otherwise tokens are ownerless, so token
+// management also works when authentication is disabled.
+func tokenOwner(r *http.Request) string {
+	owner, _ := UserFrom(r)
+	return owner
 }
 
 // ListTokens godoc
@@ -54,7 +52,7 @@ func (a *API) tokenOwner(r *http.Request) (string, error) {
 // @Success 200 {object} tokenListResponse "Tokens"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "a user account is required"
+// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown collection"
 // @Failure 503 {object} apiError "token storage is not configured"
 // @Router  /api/v1/orgs/{org}/collections/{collection}/tokens [get]
@@ -67,10 +65,7 @@ func (a *API) ListTokens(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	owner, err := a.tokenOwner(r)
-	if err != nil {
-		return err
-	}
+	owner := tokenOwner(r)
 	tokens, err := a.Tokens.List(r.Context(), owner, org, collection)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
@@ -97,7 +92,7 @@ func (a *API) ListTokens(c *echo.Context) error {
 // @Success 201 {object} tokenCreateResponse "Created; raw value is shown once"
 // @Failure 400 {object} apiError "invalid request"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "a user account is required"
+// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown collection"
 // @Failure 409 {object} apiError "token already exists"
 // @Failure 503 {object} apiError "token storage is not configured"
@@ -111,10 +106,7 @@ func (a *API) CreateToken(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	owner, err := a.tokenOwner(r)
-	if err != nil {
-		return err
-	}
+	owner := tokenOwner(r)
 	var req tokenCreateRequest
 	if err := c.Bind(&req); err != nil {
 		return apiStatus(http.StatusBadRequest, err)
@@ -146,7 +138,7 @@ func (a *API) CreateToken(c *echo.Context) error {
 // @Param   name path string true "Token name"
 // @Success 204 {string} string "Revoked"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "a user account is required"
+// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown collection or token"
 // @Failure 503 {object} apiError "token storage is not configured"
 // @Router  /api/v1/orgs/{org}/collections/{collection}/tokens/{name} [delete]
@@ -159,10 +151,7 @@ func (a *API) DeleteToken(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	owner, err := a.tokenOwner(r)
-	if err != nil {
-		return err
-	}
+	owner := tokenOwner(r)
 	if err := a.Tokens.Remove(r.Context(), owner, org, collection, c.Param("name")); err != nil {
 		if errors.Is(err, auth.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)

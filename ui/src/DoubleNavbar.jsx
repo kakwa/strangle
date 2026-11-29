@@ -7,29 +7,17 @@ import {
   IconServer,
   IconServer2,
 } from '@tabler/icons-react'
-import {
-  Anchor,
-  ScrollArea,
-  ThemeIcon,
-  Title,
-  Tooltip,
-  UnstyledButton,
-} from '@mantine/core'
+import { ScrollArea, ThemeIcon, Title, Tooltip, UnstyledButton } from '@mantine/core'
 import { Link as RouterLink } from 'react-router-dom'
 import classes from './DoubleNavbar.module.css'
 
 const mainLinks = [
   { icon: IconGauge, label: 'Dashboard' },
-  { icon: IconServer2, label: 'Hosts' },
   { icon: IconBook, label: 'Playbooks' },
+  { icon: IconServer2, label: 'Hosts' },
   { icon: IconFingerprint, label: 'SSH' },
   { icon: IconKey, label: 'Tokens' },
   { icon: IconApi, label: 'API' },
-]
-
-const dashboardLinks = [
-  { id: 'dash-overview', label: 'Overview' },
-  { id: 'dash-collections', label: 'Collections' },
 ]
 
 export function DoubleNavbar({
@@ -86,22 +74,6 @@ export function DoubleNavbar({
             {activeSection === 'hosts' ? (selectedHost || 'Hosts') : active}
           </Title>
           <div className={classes.links}>
-            {activeSection === 'dashboard' &&
-              dashboardLinks.map((link) => (
-                <Anchor
-                  key={link.id}
-                  className={classes.link}
-                  href={`#${link.id}`}
-                  onClick={(event) => {
-                    event.preventDefault()
-                    document
-                      .getElementById(link.id)
-                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                  }}
-                >
-                  {link.label}
-                </Anchor>
-              ))}
             {activeSection === 'hosts' && (
               <ScrollArea.Autosize mah="100%">
                 {hostLinks.length === 0 && (

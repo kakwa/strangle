@@ -225,21 +225,52 @@ func TestStaticTokenCannotManageTokens(t *testing.T) {
 }
 
 func TestTokensNoUserIdentity(t *testing.T) {
-	// No users (auth off) but a token store exists: the endpoints are
-	// reachable, yet without a user identity they are rejected.
+	// No users (auth off) but a token store exists: token management works
+	// with an ownerless token instead of requiring a user account.
 	d := testutil.OpenDB(t, "server")
 	defer d.Close()
 	s := newTokenTestServer(t, d)
 	path := "/api/v1/orgs/default/collections/home/tokens"
 
-	if rec := getWith(t, s, path, nil); rec.Code != http.StatusForbidden {
-		t.Errorf("GET tokens anonymous = %d, want %d", rec.Code, http.StatusForbidden)
+	if rec := getWith(t, s, path, nil); rec.Code != http.StatusOK {
+		t.Errorf("GET tokens anonymous = %d, want %d", rec.Code, http.StatusOK)
 	}
-	if rec := postJSON(t, s, path, `{"name":"x"}`, nil); rec.Code != http.StatusForbidden {
-		t.Errorf("POST tokens anonymous = %d, want %d", rec.Code, http.StatusForbidden)
+	if rec := postJSON(t, s, path, `{"name":"x"}`, nil); rec.Code != http.StatusCreated {
+		t.Errorf("POST tokens anonymous = %d, want %d", rec.Code, http.StatusCreated)
 	}
-	if rec := deleteWith(t, s, path+"/x", nil); rec.Code != http.StatusForbidden {
-		t.Errorf("DELETE token anonymous = %d, want %d", rec.Code, http.StatusForbidden)
+	if rec := deleteWith(t, s, path+"/x", nil); rec.Code != http.StatusNoContent {
+		t.Errorf("DELETE token anonymous = %d, want %d", rec.Code, http.StatusNoContent)
+	}
+}
+
+func TestTokensWithAuthDisabled(t *testing.T) {
+	// auth_disable keeps the API open even with accounts present, so token
+	// management no longer needs a session or user token.
+	d := testutil.OpenDB(t, "auth-disabled")
+	defer d.Close()
+	seedUser(t, d.Users(), "alice", "s3cret")
+	apr := ansible_playbook_wrapper.NewAnsible(orgTargets, stubExecutor{}, d, zap.NewNop())
+	s := api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "", zap.NewNop(),
+		api.WithAuthDisabled())
+
+	path := "/api/v1/orgs/default/collections/home/tokens"
+	if rec := doGet(t, s, "/api/v1/me"); rec.Code != http.StatusOK {
+		t.Errorf("GET me with auth disabled = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if rec := postJSON(t, s, path, `{"name":"ci"}`, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("POST tokens with auth disabled = %d, want %d (body %s)",
+			rec.Code, http.StatusCreated, rec.Body.String())
+	}
+	rec := getWith(t, s, path, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET tokens with auth disabled = %d, want %d", rec.Code, http.StatusOK)
+	}
+	list, _ := decodeList[*auth.Token](t, rec.Body.Bytes())
+	if len(list) != 1 || list[0].Name != "ci" {
+		t.Fatalf("list = %+v, want one token named ci", list)
+	}
+	if rec := deleteWith(t, s, path+"/ci", nil); rec.Code != http.StatusNoContent {
+		t.Errorf("DELETE token with auth disabled = %d, want %d", rec.Code, http.StatusNoContent)
 	}
 }
 

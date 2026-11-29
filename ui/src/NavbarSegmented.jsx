@@ -8,13 +8,13 @@ import {
   IconLogout,
   IconServer2,
 } from '@tabler/icons-react'
-import { NativeSelect, Text, UnstyledButton } from '@mantine/core'
+import { NativeSelect, Stack, UnstyledButton } from '@mantine/core'
 import classes from './NavbarSegmented.module.css'
 
 const sections = [
   { icon: IconGauge, label: 'Dashboard' },
-  { icon: IconServer2, label: 'Hosts' },
   { icon: IconBook, label: 'Playbooks' },
+  { icon: IconServer2, label: 'Hosts' },
   { icon: IconFingerprint, label: 'SSH' },
   { icon: IconKey, label: 'Tokens' },
   { icon: IconApi, label: 'API' },
@@ -25,8 +25,8 @@ export function NavbarSegmented({
   onSection,
   orgs,
   selectedOrg,
-  onOrgChange,
-  user,
+  selectedCollection,
+  onScopeChange,
   onLogout,
   collapsed = false,
 }) {
@@ -35,23 +35,37 @@ export function NavbarSegmented({
     () => (orgs || []).map((o) => ({ label: o.name, value: o.name })),
     [orgs],
   )
+  const activeOrg = selectedOrg || orgData[0]?.value || ''
+  const collections = (orgs || []).find((o) => o.name === activeOrg)?.collections || []
 
   return (
     <nav className={classes.navbar} data-collapsed={collapsed || undefined}>
       <div>
-        {!collapsed && (
-          <Text fw={500} size="sm" className={classes.title} c="dimmed" mb="xs">
-            {user || 'Strangle'}
-          </Text>
-        )}
-
         {orgData.length > 0 && !collapsed && (
-          <NativeSelect
-            aria-label="Organization"
-            value={selectedOrg || orgData[0]?.value}
-            onChange={(event) => onOrgChange(event.currentTarget.value)}
-            data={orgData}
-          />
+          <Stack gap="xs">
+            <NativeSelect
+              aria-label="Organization"
+              label="Organization"
+              size="xs"
+              value={activeOrg}
+              onChange={(event) => {
+                const org = event.currentTarget.value
+                const firstCollection = (orgs || []).find((o) => o.name === org)
+                  ?.collections?.[0]?.name || ''
+                onScopeChange(org, firstCollection)
+              }}
+              data={orgData}
+            />
+            <NativeSelect
+              aria-label="Collection"
+              label="Collection"
+              size="xs"
+              value={selectedCollection || collections[0]?.name || ''}
+              onChange={(event) => onScopeChange(activeOrg, event.currentTarget.value)}
+              data={collections.map((c) => c.name)}
+              disabled={collections.length === 0}
+            />
+          </Stack>
         )}
       </div>
 

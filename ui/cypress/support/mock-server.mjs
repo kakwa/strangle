@@ -44,6 +44,20 @@ const PLAYBOOKS = {
   ],
 }
 
+// File contents served by the playbook-file endpoint. The keys mirror the
+// playbook metadata above so clicking a path in the UI has something real to
+// render in the code block.
+const FILE_CONTENTS = {
+  'alpha/web/playbook': '- name: Configure web\n  hosts: webservers\n  become: true\n  tasks:\n    - name: Install nginx\n      ansible.builtin.package:\n        name: nginx\n        state: present\n',
+  'alpha/web/inventory': '[webservers]\nweb-01 ansible_host=10.0.1.10\nweb-02 ansible_host=10.0.1.11\n',
+  'alpha/common/playbook': '- name: Common setup\n  hosts: all\n  tasks: []\n',
+  'alpha/common/inventory': '[all]\nweb-01\nweb-02\n',
+  'beta/databases/playbook': '- name: Configure databases\n  hosts: databases\n  tasks: []\n',
+  'beta/databases/inventory': '[databases]\ndb-01 ansible_host=10.0.2.10\n',
+  'beta/bootstrap/playbook': '- name: Bootstrap hosts\n  hosts: all\n  tasks: []\n',
+  'beta/bootstrap/inventory': '[all]\ndb-01\nadhoc-01\n',
+}
+
 const COLLECTIONS = [
   {
     id: 1, org: 'default', name: 'alpha', path: './ansible',
@@ -139,6 +153,16 @@ const HOST_RUNS = {
       run_id: 2, host: 'db-01', playbook: 'bootstrap',
       started_at: iso(2 * HOUR), duration_ms: 9000, exit_code: 0, success: true,
       status: 'changed', ok: 5, changed: 1, failed: 0, unreachable: 0, skipped: 0,
+      rescued: 0, ignored: 0,
+    },
+  ],
+  // The host is absent from the first playbook's inventory, but has runs in
+  // the second one. Used to verify automatic playbook selection.
+  'lab/beta/bootstrap/adhoc-01': [
+    {
+      run_id: 5, host: 'adhoc-01', playbook: 'bootstrap',
+      started_at: iso(20 * MIN), duration_ms: 4200, exit_code: 0, success: true,
+      status: 'changed', ok: 4, changed: 1, failed: 0, unreachable: 0, skipped: 0,
       rescued: 0, ignored: 0,
     },
   ],
@@ -394,6 +418,30 @@ const OPENAPI_SPEC = {
         },
       },
     },
+    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/files/{kind}': {
+      get: {
+        operationId: 'get_orgs_org_collections_collection_playbooks_playbook_files_kind',
+        summary: 'Content of a playbook or inventory file',
+        tags: ['playbooks'],
+        parameters: [
+          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
+          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
+          { name: 'kind', in: 'path', required: true, schema: { type: 'string', enum: ['playbook', 'inventory'] }, description: 'File kind' },
+        ],
+        responses: {
+          '200': {
+            description: 'File content',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.playbookFileResponse' } } },
+          },
+          '401': {
+            description: 'not authenticated',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.apiError' } } },
+          },
+        },
+        security: [{ sessionCookie: [] }, { userBearer: [] }],
+      },
+    },
     '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs': {
       post: {
         operationId: 'post_orgs_org_collections_collection_playbooks_playbook_hosts_host_runs',
@@ -434,6 +482,13 @@ const OPENAPI_SPEC = {
       'api.statusResponse': { type: 'object', properties: { status: { type: 'string' } } },
       'api.runRequest': { type: 'object', properties: { limit: { type: 'integer' } } },
       'api.runResponse': { type: 'object', properties: { run_id: { type: 'integer' } } },
+      'api.playbookFileResponse': {
+        type: 'object',
+        properties: {
+          playbook: { type: 'string' }, kind: { type: 'string' },
+          path: { type: 'string' }, content: { type: 'string' },
+        },
+      },
     },
   },
 }
@@ -529,6 +584,26 @@ function handleApi(req, res, url) {
     const detail = collectionDetail(org, collection)
     if (!detail) return json(res, 404, { error: `unknown collection ${org}/${collection}` })
     return json(res, 200, detail)
+  }
+
+  // Raw playbook/inventory sources. Only configured paths are exposed; the
+  // mock mirrors the real endpoint's playbook-name-based lookup.
+  const playbookFile = p.match(
+    /^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/playbooks\/([^/]+)\/files\/(playbook|inventory)$/,
+  )
+  if (playbookFile && req.method === 'GET') {
+    const org = decodeURIComponent(playbookFile[1])
+    const collection = decodeURIComponent(playbookFile[2])
+    const playbook = decodeURIComponent(playbookFile[3])
+    const kind = playbookFile[4]
+    if (!collectionExists(org, collection)) {
+      return json(res, 404, { error: `unknown collection ${org}/${collection}` })
+    }
+    const meta = (PLAYBOOKS[collection] || []).find((pb) => pb.name === playbook)
+    if (!meta) return json(res, 404, { error: `unknown playbook ${playbook}` })
+    const path = kind === 'playbook' ? meta.playbook : meta.inventory
+    const content = FILE_CONTENTS[`${collection}/${playbook}/${kind}`] ?? ''
+    return json(res, 200, { playbook, kind, path, content })
   }
 
   // Collection-level runs (with playbook-level logs/errors) and the deeper

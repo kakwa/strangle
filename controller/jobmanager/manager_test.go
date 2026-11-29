@@ -3,15 +3,19 @@ package jobmanager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/rpc"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
+	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/common/sandboxing"
 	"github.com/kakwa/strangle/controller/jobworker"
 	"github.com/kakwa/strangle/model"
@@ -33,15 +37,29 @@ func TestMain(m *testing.M) {
 // socket stays open (a hung worker).
 func runFakeWorker(args []string) int {
 	var socket string
+	var workerID int
 	for i := 0; i < len(args); i++ {
-		if args[i] == "--socket" && i+1 < len(args) {
+		if i+1 >= len(args) {
+			continue
+		}
+		switch args[i] {
+		case "--socket":
 			socket = args[i+1]
+		case "--worker-id":
+			workerID, _ = strconv.Atoi(args[i+1])
 		}
 	}
 	if socket == "" {
 		return 1
 	}
 	defer os.Remove(socket)
+	// Record what the manager told this process about itself, so the parent
+	// can check that slot ids and pids line up across the process boundary.
+	info := fmt.Sprintf("%d %d\n", workerID, os.Getpid())
+	if err := os.WriteFile(socket+".info", []byte(info), 0o600); err != nil {
+		os.Stderr.WriteString(err.Error() + "\n")
+		return 1
+	}
 
 	srv := rpc.NewServer()
 	if os.Getenv("FAKE_WORKER_HUNG") == "" {
@@ -146,6 +164,19 @@ func pidOf(t *testing.T, m *Manager) int {
 	return 0
 }
 
+func TestSlotWorkerLog(t *testing.T) {
+	core, logs := observer.New(zap.DebugLevel)
+	(&slot{id: 4}).workerLog(zap.New(core).Sugar()).Infow("entry")
+
+	entries := logs.All()
+	if len(entries) != 1 {
+		t.Fatalf("got %d entries, want 1", len(entries))
+	}
+	if got := entries[0].ContextMap()[logging.WorkerIDKey]; got != int64(4) {
+		t.Errorf("%s = %v, want 4", logging.WorkerIDKey, got)
+	}
+}
+
 func TestRestartDelay(t *testing.T) {
 	oldBase, oldMax := restartBackoffBase, restartBackoffMax
 	restartBackoffBase, restartBackoffMax = 100*time.Millisecond, 1*time.Second
@@ -187,6 +218,23 @@ func TestNewManager(t *testing.T) {
 		}
 		if st.Socket == "" {
 			t.Errorf("worker %d: empty socket path", st.ID)
+			continue
+		}
+		data, err := os.ReadFile(st.Socket + ".info")
+		if err != nil {
+			t.Errorf("worker %d: read worker info: %v", st.ID, err)
+			continue
+		}
+		var id, pid int
+		if _, err := fmt.Sscanf(string(data), "%d %d", &id, &pid); err != nil {
+			t.Errorf("worker %d: parse worker info %q: %v", st.ID, data, err)
+			continue
+		}
+		if id != st.ID {
+			t.Errorf("worker id passed to child = %d, want %d", id, st.ID)
+		}
+		if pid != st.PID {
+			t.Errorf("worker pid in child = %d, want %d", pid, st.PID)
 		}
 	}
 

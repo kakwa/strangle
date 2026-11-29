@@ -680,6 +680,24 @@ var _ = Describe("TestLoadServerCLIToken", func() {
 	})
 })
 
+var _ = Describe("TestLoadServerAuthDisable", func() {
+	It("defaults auth_disable to false", func() {
+		serverPath, _, err := writeTree("listen_addr: \":9000\"\n", "collections: []\n", strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := LoadServer(serverPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.AuthDisable).To(BeFalse())
+	})
+
+	It("loads auth_disable from server.yml", func() {
+		serverPath, _, err := writeTree("auth_disable: true\n", "collections: []\n", strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := LoadServer(serverPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.AuthDisable).To(BeTrue())
+	})
+})
+
 var _ = Describe("TestLoadCollectionAppliesOrgDefault", func() {
 	It("defaults the org to default and keeps explicit ones", func() {
 		_, collectionPath, err := writeTree("listen_addr: \":9000\"\n", `
