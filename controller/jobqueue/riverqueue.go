@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver"
@@ -101,7 +102,10 @@ type Client struct {
 // a client that works playbook runs with at most workers concurrent runs.
 // A postgres:// DSN selects PostgreSQL; anything else selects SQLite.
 func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Context, target, playbook string, runID uint64, check bool) error, logger *zap.Logger) (*Client, error) {
-	slogLogger := slog.New(newZapSlogHandler(logger.Core()))
+	// River logs through slog; the adapter writes to a zap core that already
+	// carries the component field, so every River entry is tagged too.
+	sugared := logging.WithComponent(logger, logging.ComponentRiverQueue)
+	slogLogger := slog.New(newZapSlogHandler(sugared.Desugar().Core()))
 	riverWorkers := river.NewWorkers()
 	river.AddWorker(riverWorkers, &PlaybookWorker{RunWithID: func(ctx context.Context, target, playbook string, runID uint64, check bool) error {
 		ctx = ansible_playbook_wrapper.WithCheck(ansible_playbook_wrapper.WithRunID(ctx, runID), check)

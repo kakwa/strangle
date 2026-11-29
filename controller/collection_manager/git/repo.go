@@ -18,6 +18,7 @@ import (
 	"github.com/go-git/go-git/v6/plumbing"
 	gitclient "github.com/go-git/go-git/v6/plumbing/client"
 	githttp "github.com/go-git/go-git/v6/plumbing/transport/http"
+	"github.com/kakwa/strangle/common/logging"
 	"go.uber.org/zap"
 )
 
@@ -30,17 +31,14 @@ type Repo struct {
 	ref    string
 	dir    string
 	token  string
-	logger *zap.Logger
+	logger *zap.SugaredLogger
 }
 
 // New returns a Repo for the given remote. dir is the directory the checkout
 // is kept in; ref is the tracked branch, tag or commit. token is an optional
 // credential for https remotes.
 func New(u, ref, dir, token string, logger *zap.Logger) *Repo {
-	if logger == nil {
-		logger = zap.NewNop()
-	}
-	return &Repo{url: u, ref: ref, dir: dir, token: token, logger: logger}
+	return &Repo{url: u, ref: ref, dir: dir, token: token, logger: logging.Sugar(logger)}
 }
 
 // URL is the remote repository URL, without credentials.
@@ -88,11 +86,8 @@ func (r *Repo) Sync(ctx context.Context) (string, bool, error) {
 		return "", false, err
 	}
 	changed := !hadOld || rev != oldRev
-	r.logger.Info("git synced",
-		zap.String("url", r.url),
-		zap.String("ref", r.ref),
-		zap.String("rev", rev),
-		zap.Bool("changed", changed))
+	r.logger.Infow("git synced",
+		"url", r.url, "ref", r.ref, "rev", rev, "changed", changed)
 	return rev, changed, nil
 }
 

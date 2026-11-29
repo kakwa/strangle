@@ -7,8 +7,10 @@ import (
 	"sync"
 
 	"github.com/kakwa/strangle/common/jobprotocol"
+	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/controller/ssh"
+	"go.uber.org/zap"
 )
 
 // Server implements the worker side of the JSON-RPC protocol. It owns the
@@ -20,12 +22,17 @@ type Server struct {
 	mu     sync.Mutex
 	runner *ansible_playbook_wrapper.Runner
 	multi  *ssh.Multi
+	logger *zap.SugaredLogger
 }
 
 // NewServer returns the worker service backed by the given runner. multi may
 // be nil when no playbook uses the Go-managed SSH transport.
-func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi) *Server {
-	return &Server{runner: runner, multi: multi}
+func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi, logger *zap.Logger) *Server {
+	return &Server{
+		runner: runner,
+		multi:  multi,
+		logger: logging.WithComponent(logger, logging.ComponentWorker),
+	}
 }
 
 // RunPlaybook executes one playbook and returns its exit code, display
@@ -35,11 +42,19 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	s.logger.Infow("worker running playbook",
+		"working_dir", req.WorkingDir,
+		"scope", req.Scope,
+		"args", req.Args,
+	)
+
 	// The bridge carries no scope information, so point the SSH dispatcher
 	// at this job's manager for the duration of the run.
 	if s.multi != nil {
 		if req.Scope != "" {
 			if err := s.multi.SetActive(req.Scope); err != nil {
+				s.logger.Errorw("worker SSH scope failed",
+					"scope", req.Scope, "error", err)
 				return RunReply{Error: err.Error()}
 			}
 		} else {
@@ -63,6 +78,21 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 		reply.Tasks = append(reply.Tasks, jobprotocol.TaskOutcome{
 			Task: ts.Task, Host: ts.Host, Status: ts.Status, Diff: ts.Diff, Error: ts.Error,
 		})
+	}
+
+	fields := []any{
+		"working_dir", req.WorkingDir,
+		"exit_code", reply.ExitCode,
+		"hosts", len(reply.Hosts),
+		"tasks", len(reply.Tasks),
+	}
+	if reply.Error != "" {
+		fields = append(fields, "error", reply.Error)
+	}
+	if reply.Error != "" || reply.ExitCode != 0 {
+		s.logger.Errorw("worker playbook failed", fields...)
+	} else {
+		s.logger.Infow("worker playbook finished", fields...)
 	}
 	return reply
 }

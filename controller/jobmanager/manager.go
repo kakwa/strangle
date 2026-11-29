@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/common/sandboxing"
 	ansible "github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"go.uber.org/zap"
@@ -96,7 +97,7 @@ type Manager struct {
 	serverConfig string
 	collConfig   string
 	ctx          context.Context // used to spawn workers (dialing)
-	logger       *zap.Logger
+	logger       *zap.SugaredLogger
 
 	mu       sync.Mutex
 	slots    []*slot
@@ -127,7 +128,7 @@ func NewManager(ctx context.Context, binPath, serverConfig, collConfig string, c
 		serverConfig: serverConfig,
 		collConfig:   collConfig,
 		ctx:          ctx,
-		logger:       logger,
+		logger:       logging.WithComponent(logger, logging.ComponentWorkerManager),
 		dir:          dir,
 		jobs:         map[int]int64{},
 		down:         make(chan struct{}),
@@ -198,9 +199,9 @@ func (m *Manager) addSlot(s *slot) error {
 	m.mu.Unlock()
 	m.wg.Add(1)
 	go m.watch(s)
-	m.logger.Info("worker started",
-		zap.Int("id", s.id), zap.Int("pid", pid), zap.String("socket", s.socket),
-		zap.String("collection", s.collection))
+	m.logger.Infow("worker started",
+		"id", s.id, "pid", pid, "socket", s.socket,
+		"collection", s.collection)
 	return nil
 }
 
@@ -317,8 +318,8 @@ func (m *Manager) watch(s *slot) {
 			return // stopping or permanently dead
 		}
 		if err := cmd.Wait(); err != nil {
-			m.logger.Warn("worker exited",
-				zap.Int("id", s.id), zap.Int("pid", cmd.Process.Pid), zap.Error(err))
+			m.logger.Warnw("worker exited",
+				"id", s.id, "pid", cmd.Process.Pid, "error", err)
 		}
 		if !m.replace(s) {
 			return
@@ -361,7 +362,7 @@ func (m *Manager) replace(s *slot) bool {
 			if gaveUp || stopping {
 				return false
 			}
-			m.logger.Error("worker restart failed", zap.Int("id", s.id), zap.Error(err))
+			m.logger.Errorw("worker restart failed", "id", s.id, "error", err)
 			if !m.sleepCtx(restartDelay(fails)) {
 				return false
 			}
@@ -376,7 +377,7 @@ func (m *Manager) replace(s *slot) bool {
 		}
 		pid := s.cmd.Process.Pid
 		m.mu.Unlock()
-		m.logger.Info("worker restarted", zap.Int("id", s.id), zap.Int("pid", pid))
+		m.logger.Infow("worker restarted", "id", s.id, "pid", pid)
 		return true
 	}
 }
@@ -394,8 +395,8 @@ func (m *Manager) recordFailure(s *slot) bool {
 		return false
 	}
 	s.dead = true
-	m.logger.Error("worker permanently down after consecutive failures",
-		zap.Int("id", s.id), zap.Int("failures", s.fails))
+	m.logger.Errorw("worker permanently down after consecutive failures",
+		"id", s.id, "failures", s.fails)
 	m.downOnce.Do(func() { close(m.down) })
 	return true
 }
@@ -470,12 +471,12 @@ func (m *Manager) checkHealth() {
 			}
 			m.mu.Unlock()
 			if kill {
-				m.logger.Error("worker unresponsive, killing it for restart",
-					zap.Int("id", s.id), zap.Error(err))
+				m.logger.Errorw("worker unresponsive, killing it for restart",
+					"id", s.id, "error", err)
 				// SIGKILL: a hung worker may not answer a graceful stop.
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			} else {
-				m.logger.Warn("worker did not answer ping", zap.Int("id", s.id), zap.Error(err))
+				m.logger.Warnw("worker did not answer ping", "id", s.id, "error", err)
 			}
 			continue
 		}

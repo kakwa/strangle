@@ -15,17 +15,18 @@ const apiPrefix = "/api/" + apiVersion
 // collection-access middleware.
 func (s *Server) api() *API {
 	return &API{
-		Applier:   s.applier,
-		Store:     s.store,
-		SSH:       s.ssh,
-		Syncer:    s.syncer,
-		Users:     s.users,
-		Tokens:    s.tokens,
-		Sessions:  s.sessions,
-		Access:    s.access,
-		AuthOn:    s.authOn,
-		AuthToken: s.authToken,
-		Logger:    s.logger,
+		Applier:    s.applier,
+		Store:      s.store,
+		SSH:        s.ssh,
+		Syncer:     s.syncer,
+		Users:      s.users,
+		Tokens:     s.tokens,
+		Sessions:   s.sessions,
+		Access:     s.access,
+		AuthOn:     s.authOn,
+		AuthToken:  s.authToken,
+		Logger:     s.logger,
+		AuthLogger: s.authLogger,
 	}
 }
 

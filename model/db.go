@@ -13,21 +13,43 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/config"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
 // DB is a Store backed by PostgreSQL or SQLite.
 type DB struct {
-	gdb *gorm.DB
+	gdb    *gorm.DB
+	logger *zap.SugaredLogger
+}
+
+// OpenOption customizes the database handle.
+type OpenOption func(*openConfig)
+
+type openConfig struct {
+	logger *zap.Logger
+}
+
+// WithLogger makes the store emit component-tagged structured logs through the
+// given logger. The default is a no-op logger.
+func WithLogger(logger *zap.Logger) OpenOption {
+	return func(c *openConfig) { c.logger = logger }
 }
 
 // Open connects to the database described by dsn and migrates the schema.
 // The backend is chosen from the DSN: a postgres:// (or postgresql://) URI
 // opens PostgreSQL, anything else (a file path, a file: URI, or a
 // sqlite:// URI) opens SQLite.
-func Open(ctx context.Context, dsn string) (*DB, error) {
+func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
+	conf := openConfig{}
+	for _, opt := range opts {
+		opt(&conf)
+	}
+	lg := logging.WithComponent(conf.logger, logging.ComponentDB)
+
 	d, err := dialectorFor(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("resolve database dialect: %w", err)
@@ -81,7 +103,8 @@ func Open(ctx context.Context, dsn string) (*DB, error) {
 		FirstOrCreate(&Org{}, Org{Name: cfg.DefaultOrg}).Error; err != nil {
 		return nil, fmt.Errorf("initialize default org: %w", err)
 	}
-	return &DB{gdb: gdb}, nil
+	lg.Infow("database opened", "backend", d.name)
+	return &DB{gdb: gdb, logger: lg}, nil
 }
 
 // runIDCounter allocates run IDs before the database assigns them. Runs are
@@ -110,6 +133,13 @@ func (d *DB) CreateRun(ctx context.Context, in *RunRecord) error {
 
 // runUpdates lists every mutable run column. The map form updates zero
 // values too, which is what finalizing a run needs.
+//
+// JSON columns need their values serialized here: GORM applies a field's
+// serializer when it reads a struct (Create, Updates(struct)), but a map value
+// is passed to the driver as-is. A []PlaybookLog would then be expanded by pgx
+// into a composite/record, which PostgreSQL rejects for a jsonb column
+// (SQLSTATE 42804). jsonBytes produces one JSON document, matching what the
+// field serializer writes on insert.
 func runUpdates(r RunRecord) map[string]any {
 	return map[string]any{
 		"target": r.Target, "playbook": r.Playbook, "started_at": r.StartedAt,
@@ -117,7 +147,7 @@ func runUpdates(r RunRecord) map[string]any {
 		"success": r.Success, "hosts": r.Hosts, "changed_hosts": r.ChangedHosts,
 		"failed_hosts": r.FailedHosts, "output": r.Output, "state": r.State,
 		"canceled": r.Canceled, "check": r.Check, "job_id": r.JobID, "inventory": r.Inventory,
-		"logs": r.Logs, "errors": r.Errors,
+		"logs": jsonBytes(r.Logs), "errors": jsonBytes(r.Errors),
 	}
 }
 
@@ -139,7 +169,7 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 	if in.Run.ID == 0 {
 		in.Run.ID = runIDCounter.Add(1)
 	}
-	return d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		run, err := finalizeRun(tx, in.Run)
 		if err != nil {
 			return err
@@ -172,7 +202,17 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 			return err
 		}
 		return touchChangedHosts(tx, changed, run.FinishedAt)
-	})
+	}); err != nil {
+		return err
+	}
+	d.logger.Debugw("run saved",
+		"run", in.Run.ID,
+		"target", in.Run.Target,
+		"playbook", in.Run.Playbook,
+		"hosts", len(in.Hosts),
+		"tasks", len(in.Tasks),
+	)
+	return nil
 }
 
 // finalizeRun updates a run already created for a queue job, or inserts one

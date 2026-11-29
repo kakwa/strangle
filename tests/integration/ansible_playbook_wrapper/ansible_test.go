@@ -7,11 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 type executorFunc func(ctx context.Context, collection, scope, workingDir string, args ...string) (ansible_playbook_wrapper.Result, error)
@@ -139,6 +141,82 @@ func TestPlaybookLogsAndErrorsAreSaved(t *testing.T) {
 	}
 	if !slices.Equal(run.Errors, errs) {
 		t.Errorf("run.Errors = %+v, want %+v", run.Errors, errs)
+	}
+}
+
+func TestTaskApplicationEventsAreLogged(t *testing.T) {
+	core, logs := observer.New(zap.InfoLevel)
+	st := testutil.OpenDB(t, "applier-task-log")
+	result := ansible_playbook_wrapper.Result{
+		Hosts: []ansible_playbook_wrapper.HostSummary{
+			{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}},
+			{Host: "web2", TaskCounters: store.TaskCounters{Failed: 1}},
+		},
+		Tasks: []ansible_playbook_wrapper.TaskResult{
+			{Task: "Ensure nginx", Host: "web1", Status: "ok"},
+			{Task: "Write config", Host: "web2", Status: "failed", Error: "boom"},
+		},
+		Errors: []store.PlaybookLog{{Event: "error", Message: "Task failed: boom"}},
+	}
+	apr := ansible_playbook_wrapper.NewAnsible(
+		[]cfg.TargetConfig{testTarget(t.TempDir())},
+		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
+			return result, nil
+		}),
+		st, zap.New(core),
+	)
+	if err := apr.Trigger(context.Background(), "prod", "site"); err != nil {
+		t.Fatalf("Trigger() error: %v", err)
+	}
+
+	entries := logs.FilterMessage("playbook task applied").All()
+	if len(entries) != len(result.Tasks) {
+		t.Fatalf("got %d task events, want %d", len(entries), len(result.Tasks))
+	}
+	for i, entry := range entries {
+		fields := entry.ContextMap()
+		if got := fields[logging.ComponentKey]; got != logging.ComponentAnsibleRunner {
+			t.Errorf("task event %d: component = %v, want %q", i, got, logging.ComponentAnsibleRunner)
+		}
+		if got := fields["playbook"]; got != "site" {
+			t.Errorf("task event %d: playbook = %v, want site", i, got)
+		}
+		if got := fields["inventory"]; got != "inventory" {
+			t.Errorf("task event %d: inventory = %v, want inventory", i, got)
+		}
+		hosts, ok := fields["hosts"].([]interface{})
+		if !ok || len(hosts) != 2 || hosts[0] != "web1" || hosts[1] != "web2" {
+			t.Errorf("task event %d: hosts = %v, want [web1 web2]", i, fields["hosts"])
+		}
+		want := result.Tasks[i]
+		if got := fields["task"]; got != want.Task {
+			t.Errorf("task event %d: task = %v, want %q", i, got, want.Task)
+		}
+		if got := fields["host"]; got != want.Host {
+			t.Errorf("task event %d: host = %v, want %q", i, got, want.Host)
+		}
+		if got := fields["status"]; got != want.Status {
+			t.Errorf("task event %d: status = %v, want %q", i, got, want.Status)
+		}
+		if want.Status == "failed" {
+			if entry.Level != zap.ErrorLevel {
+				t.Errorf("failed task event level = %v, want error", entry.Level)
+			}
+			if got := fields["error"]; got != want.Error {
+				t.Errorf("failed task event: error = %v, want %q", got, want.Error)
+			}
+			if _, ok := fields["error_logs"]; !ok {
+				t.Error("failed task event has no error_logs field")
+			}
+		}
+	}
+
+	errEntries := logs.FilterMessage("playbook error log").All()
+	if len(errEntries) != 1 {
+		t.Fatalf("got %d playbook error log entries, want 1", len(errEntries))
+	}
+	if got := errEntries[0].ContextMap()["message"]; got != "Task failed: boom" {
+		t.Errorf("playbook error log message = %v, want %q", got, "Task failed: boom")
 	}
 }
 

@@ -3,6 +3,7 @@ package housekeeping
 import (
 	"context"
 
+	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
 	"go.uber.org/zap"
@@ -12,6 +13,7 @@ import (
 // disabled. targets is a provider rather than a snapshot so a git-backed
 // collection's reloaded policy is picked up on the next pass.
 func NewRetention(st store.Store, conf cfg.RetentionConfig, targets func() []cfg.TargetConfig, logger *zap.Logger) *Task {
+	sugar := logging.Sugar(logger)
 	enabled := conf.Enabled()
 	for _, t := range targets() {
 		if t.Retention.Enabled() {
@@ -34,16 +36,15 @@ func NewRetention(st store.Store, conf cfg.RetentionConfig, targets func() []cfg
 			}
 			res, err := st.PruneRuns(ctx, target.Name, policy)
 			if err != nil {
-				logger.Warn("run retention failed",
-					zap.String("collection", target.Name), zap.Error(err))
+				sugar.Warnw("run retention failed", "collection", target.Name, "error", err)
 				continue
 			}
 			if res.Runs > 0 {
-				logger.Info("purged old runs",
-					zap.String("collection", target.Name),
-					zap.Int64("runs", res.Runs),
-					zap.Int64("host_runs", res.HostRuns),
-					zap.Int64("task_results", res.TaskResults))
+				sugar.Infow("purged old runs",
+					"collection", target.Name,
+					"runs", res.Runs,
+					"host_runs", res.HostRuns,
+					"task_results", res.TaskResults)
 			}
 		}
 	})

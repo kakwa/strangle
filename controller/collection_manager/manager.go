@@ -12,6 +12,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller/collection_manager/git"
 	"go.uber.org/zap"
@@ -33,7 +34,7 @@ type Manager struct {
 	targets map[string]cfg.TargetConfig
 	repos   map[string]*git.Repo
 	refs    map[string]string // effective tracked ref per git target
-	logger  *zap.Logger
+	logger  *zap.SugaredLogger
 }
 
 // New builds a Manager from the resolved targets. Git-backed targets get a
@@ -43,7 +44,7 @@ func New(targets []cfg.TargetConfig, logger *zap.Logger) *Manager {
 		targets: map[string]cfg.TargetConfig{},
 		repos:   map[string]*git.Repo{},
 		refs:    map[string]string{},
-		logger:  logger,
+		logger:  logging.Sugar(logger),
 	}
 	for _, t := range targets {
 		m.targets[t.Name] = t
@@ -120,8 +121,7 @@ func (m *Manager) InitialSync(ctx context.Context) error {
 			return err
 		}
 		if _, _, err := m.Sync(ctx, name, ""); err != nil {
-			m.logger.Error("initial collection sync failed",
-				zap.String("target", name), zap.Error(err))
+			m.logger.Errorw("initial collection sync failed", "target", name, "error", err)
 			if firstErr == nil {
 				firstErr = fmt.Errorf("target %q: %w", name, err)
 			}
@@ -171,8 +171,7 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 	// the target on an empty playbook list.
 	t, err := m.loadTargetLocked(name, m.refs[name])
 	if err != nil {
-		m.logger.Error("reload strangle.yml after sync failed",
-			zap.String("target", name), zap.Error(err))
+		m.logger.Errorw("reload strangle.yml after sync failed", "target", name, "error", err)
 		return rev, changed, err
 	}
 	m.targets[name] = t
@@ -191,8 +190,7 @@ func (m *Manager) Reload() error {
 	for _, name := range m.gitNames() {
 		t, err := m.loadTargetLocked(name, m.refs[name])
 		if err != nil {
-			m.logger.Error("reload strangle.yml failed",
-				zap.String("target", name), zap.Error(err))
+			m.logger.Errorw("reload strangle.yml failed", "target", name, "error", err)
 			if firstErr == nil {
 				firstErr = err
 			}

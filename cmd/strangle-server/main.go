@@ -106,15 +106,21 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = lg.Sync() }()
 
+	// Each subsystem tags its own entries; these component loggers are for
+	// the master/worker process-level entries that sit outside them.
+	apiLG := logging.WithComponent(lg, logging.ComponentAPI)
+	dbLG := logging.WithComponent(lg, logging.ComponentDB)
+	managerLG := logging.WithComponent(lg, logging.ComponentWorkerManager)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
 	// Git-backed targets are cloned into their configured path and pinned
 	// to their tracked ref. A failure is reported, not fatal: the target
 	// can be synced later through the collection hook endpoint.
-	collMgr := collection_manager.New(conf.Targets, lg)
+	collMgr := collection_manager.New(conf.Targets, apiLG.Desugar())
 	if collMgr.HasGit() {
 		if err := collMgr.InitialSync(ctx); err != nil {
-			lg.Error("collection sync failed at startup", zap.Error(err))
+			apiLG.Errorw("collection sync failed at startup", "error", err)
 		}
 	}
 
@@ -145,7 +151,7 @@ func run(cmd *cobra.Command, args []string) error {
 	mgr.Start(ctx)
 	go func() {
 		<-mgr.Down()
-		lg.Error("a worker slot is permanently down; playbook runs will fail until the master is restarted")
+		managerLG.Errorw("a worker slot is permanently down; playbook runs will fail until the master is restarted")
 	}()
 
 	var (
@@ -159,14 +165,14 @@ func run(cmd *cobra.Command, args []string) error {
 			jobQueue.Close()
 		}
 		if d != nil {
-			warnOn(lg, "failed to close store", d.Close())
+			warnOn(dbLG, "failed to close store", d.Close())
 		}
-		warnOn(lg, "failed to stop workers", mgr.Stop())
+		warnOn(managerLG, "failed to stop workers", mgr.Stop())
 		return fmt.Errorf(format, err)
 	}
 
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	d, err = store.Open(dctx, conf.Server.Database.DSN)
+	d, err = store.Open(dctx, conf.Server.Database.DSN, store.WithLogger(lg))
 	cancel()
 	if err != nil {
 		return fail("failed to open database: %w", err)
@@ -218,9 +224,9 @@ func run(cmd *cobra.Command, args []string) error {
 	}()
 
 	retentionDone := housekeeping.Start(ctx,
-		housekeeping.NewRetention(st, conf.Server.Retention, collMgr.Targets, lg))
+		housekeeping.NewRetention(st, conf.Server.Retention, collMgr.Targets, dbLG.Desugar()))
 	cleanupDone := housekeeping.Start(ctx,
-		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, collMgr.Targets, lg))
+		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, collMgr.Targets, dbLG.Desugar()))
 
 	// The queue runs on its own context, not the signal context: a SIGTERM
 	// must not hard-cancel in-flight runs; Stop drains them.
@@ -230,21 +236,21 @@ func run(cmd *cobra.Command, args []string) error {
 		return fail("failed to start job queue: %w", err)
 	}
 
-	lg.Info("starting strangle",
-		zap.String("addr", conf.Server.ListenAddr),
-		zap.String("default_schedule", conf.Server.Schedule),
-		zap.Int("scheduled_jobs", len(jobProvider())),
-		zap.Int("workers", conf.Server.Workers),
-		zap.String("queue", "river"),
-		zap.Strings("targets", apr.TargetNames()),
+	apiLG.Infow("starting strangle",
+		"addr", conf.Server.ListenAddr,
+		"default_schedule", conf.Server.Schedule,
+		"scheduled_jobs", len(jobProvider()),
+		"workers", conf.Server.Workers,
+		"queue", "river",
+		"targets", apr.TargetNames(),
 	)
 	if err := srv.ListenAndServe(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		lg.Error("server failed", zap.Error(err))
+		apiLG.Errorw("server failed", "error", err)
 		shutdown(stop, done, retentionDone, cleanupDone, mgr, st, jobQueue, lg)
 		return err
 	}
 	shutdown(stop, done, retentionDone, cleanupDone, mgr, st, jobQueue, lg)
-	lg.Info("strangle stopped")
+	apiLG.Infow("strangle stopped")
 	return nil
 }
 
@@ -254,7 +260,8 @@ func workerOptions(conf cfg.Config, targets []cfg.TargetConfig, lg *zap.Logger) 
 		return nil, nil
 	}
 	if !sandboxing.KernelSupported() {
-		lg.Warn("Landlock is not supported by this kernel: collection sandboxing will not be enforced")
+		logging.WithComponent(lg, logging.ComponentWorkerManager).
+			Warnw("Landlock is not supported by this kernel: collection sandboxing will not be enforced")
 	}
 	manifests, err := sandboxing.Build(conf.Server.Sandbox, targets, serverConfigPath, collectionConfigPath)
 	if err != nil {
@@ -287,7 +294,8 @@ func scheduleCallbacks(collMgr *collection_manager.Manager, st store.Store, jobQ
 		}
 		record.JobID = jobID
 		if err := st.UpdateRun(ctx, record); err != nil {
-			lg.Warn("failed to store job ID for scheduled run", zap.Uint64("run", record.ID), zap.Error(err))
+			logging.WithComponent(lg, logging.ComponentDB).Warnw(
+				"failed to store job ID for scheduled run", "run", record.ID, "error", err)
 		}
 		return nil
 	}
@@ -335,10 +343,11 @@ func runWorker(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer func() { _ = lg.Sync() }()
+	workerLG := logging.WithComponent(lg, logging.ComponentWorker)
 
 	if sandboxManifestPath != "" {
 		if !sandboxing.KernelSupported() {
-			lg.Warn("Landlock is not supported by this kernel: sandboxing is not enforced")
+			workerLG.Warnw("Landlock is not supported by this kernel: sandboxing is not enforced")
 		}
 		if err := sandboxing.Apply(manifest); err != nil {
 			return fmt.Errorf("apply sandbox: %w", err)
@@ -348,9 +357,9 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// The worker shares the master's checkouts: resolve the playbooks of
 	// git-backed targets from disk so its SSH managers match what the
 	// master will dispatch. Reload does not touch git.
-	collMgr := collection_manager.New(conf.Targets, lg)
+	collMgr := collection_manager.New(conf.Targets, workerLG.Desugar())
 	if err := collMgr.Reload(); err != nil {
-		lg.Error("failed to fully resolve collection for worker", zap.Error(err))
+		workerLG.Errorw("failed to fully resolve collection for worker", "error", err)
 	}
 
 	multi, err := ssh.BuildMulti(collMgr.Targets())
@@ -365,12 +374,12 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	}
 	defer runner.Close()
 
-	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi))
+	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, lg))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	lg.Info("starting worker", zap.Int("pid", os.Getpid()), zap.String("socket", socketPath))
+	workerLG.Infow("starting worker", "pid", os.Getpid(), "socket", socketPath)
 	return jobworker.Serve(ctx, socketPath, srv, lg, 10*time.Second)
 }
 
@@ -384,16 +393,16 @@ func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone <-chan s
 	<-retentionDone
 	<-cleanupDone
 	qctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	warnOn(lg, "job queue did not drain in time", jobQueue.Stop(qctx))
+	warnOn(logging.WithComponent(lg, logging.ComponentRiverQueue), "job queue did not drain in time", jobQueue.Stop(qctx))
 	cancel()
 	jobQueue.Close()
-	warnOn(lg, "failed to stop workers", mgr.Stop())
-	warnOn(lg, "failed to close store", st.Close())
+	warnOn(logging.WithComponent(lg, logging.ComponentWorkerManager), "failed to stop workers", mgr.Stop())
+	warnOn(logging.WithComponent(lg, logging.ComponentDB), "failed to close store", st.Close())
 }
 
 // warnOn logs what as a warning if err is non-nil.
-func warnOn(lg *zap.Logger, what string, err error) {
+func warnOn(lg *zap.SugaredLogger, what string, err error) {
 	if err != nil {
-		lg.Warn(what, zap.Error(err))
+		lg.Warnw(what, "error", err)
 	}
 }

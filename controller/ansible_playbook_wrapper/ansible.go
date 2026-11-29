@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
 	"go.uber.org/zap"
@@ -53,21 +54,23 @@ func checkFrom(ctx context.Context) bool {
 // Ansible applies playbooks for every configured target by dispatching each
 // run to a worker process and records the results in a model.
 type Ansible struct {
-	mu      sync.RWMutex
-	targets map[string]cfg.TargetConfig
-	exec    Executor
-	store   store.Store
-	logger  *zap.Logger
+	mu       sync.RWMutex
+	targets  map[string]cfg.TargetConfig
+	exec     Executor
+	store    store.Store
+	logger   *zap.SugaredLogger
+	dbLogger *zap.SugaredLogger
 }
 
 // NewAnsible returns an Applier for the given targets. Runs are executed by
 // the given executor (a pool of worker processes in production).
 func NewAnsible(targets []cfg.TargetConfig, exec Executor, st store.Store, logger *zap.Logger) *Ansible {
 	a := &Ansible{
-		targets: map[string]cfg.TargetConfig{},
-		exec:    exec,
-		store:   st,
-		logger:  logger,
+		targets:  map[string]cfg.TargetConfig{},
+		exec:     exec,
+		store:    st,
+		logger:   logging.WithComponent(logger, logging.ComponentAnsibleRunner),
+		dbLogger: logging.WithComponent(logger, logging.ComponentDB),
 	}
 	for _, t := range targets {
 		a.targets[t.Name] = t
@@ -166,7 +169,7 @@ func (a *Ansible) RunCycle(ctx context.Context) error {
 			if firstErr == nil {
 				firstErr = err
 			}
-			a.logger.Error("target cycle failed", zap.String("target", t.Name), zap.Error(err))
+			a.logger.Errorw("target cycle failed", "target", t.Name, "error", err)
 		}
 	}
 	return firstErr
@@ -210,16 +213,16 @@ func (a *Ansible) runTarget(ctx context.Context, t cfg.TargetConfig, only ...cfg
 		if pb.Options.SSH.Enabled {
 			sshScope = pb.SSHKey()
 		}
-		a.logger.Info("running playbook",
-			zap.String("target", t.Name),
-			zap.String("playbook", pb.Name),
-			zap.String("file", pb.PlaybookPath()),
+		a.logger.Infow("running playbook",
+			"target", t.Name,
+			"playbook", pb.Name,
+			"file", pb.PlaybookPath(),
 		)
 		if err := a.runPlaybook(ctx, t, pb, sshScope); err != nil {
-			a.logger.Error("playbook failed",
-				zap.String("target", t.Name),
-				zap.String("playbook", pb.Name),
-				zap.Error(err),
+			a.logger.Errorw("playbook failed",
+				"target", t.Name,
+				"playbook", pb.Name,
+				"error", err,
 			)
 			if targetErr == nil {
 				targetErr = err
@@ -253,6 +256,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	}
 
 	summaries, tasks := result.Hosts, result.Tasks
+	a.logTaskEvents(pb, summaries, tasks, result.Errors)
 
 	state := store.RunStateCompleted
 	canceled := false
@@ -322,18 +326,24 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 		Tasks: taskStates,
 		Facts: result.Facts,
 	}); err != nil {
+		a.dbLogger.Errorw("failed to save playbook run",
+			"run", id,
+			"target", pb.TargetName,
+			"playbook", pb.Name,
+			"error", err,
+		)
 		return fmt.Errorf("save run: %w", err)
 	}
 
-	a.logger.Info("playbook recorded",
-		zap.String("target", pb.TargetName),
-		zap.String("playbook", pb.Name),
-		zap.Int("exit_code", result.ExitCode),
-		zap.Bool("success", run.Success),
-		zap.Int("hosts", run.Hosts),
-		zap.Int64("duration_ms", run.DurationMS),
-		zap.Int("playbook_logs", len(result.Logs)),
-		zap.Int("playbook_errors", len(result.Errors)),
+	a.logger.Infow("playbook recorded",
+		"target", pb.TargetName,
+		"playbook", pb.Name,
+		"exit_code", result.ExitCode,
+		"success", run.Success,
+		"hosts", run.Hosts,
+		"duration_ms", run.DurationMS,
+		"playbook_logs", len(result.Logs),
+		"playbook_errors", len(result.Errors),
 	)
 
 	if runErr != nil {
@@ -345,6 +355,59 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	return nil
 }
 
+// logTaskEvents emits one structured event per host/task outcome. The context
+// carried by each event (playbook, inventory, hosts) is the same context stored
+// on the run, and failures additionally carry Ansible's play-level error log.
+func (a *Ansible) logTaskEvents(pb cfg.PlaybookConfig, hosts []HostSummary, tasks []TaskResult, errs []store.PlaybookLog) {
+	hostNames := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		hostNames = append(hostNames, h.Host)
+	}
+	sort.Strings(hostNames)
+
+	baseFields := []any{
+		"target", pb.TargetName,
+		"playbook", pb.Name,
+		"inventory", pb.Inventory,
+		"hosts", hostNames,
+	}
+
+	for _, ts := range tasks {
+		fields := append([]any{}, baseFields...)
+		fields = append(fields,
+			"host", ts.Host,
+			"task", ts.Task,
+			"status", ts.Status,
+		)
+		if ts.Diff != "" {
+			fields = append(fields, "diff", ts.Diff)
+		}
+		failed := ts.Status == "failed" || ts.Status == "unreachable" || ts.Error != ""
+		if ts.Error != "" {
+			fields = append(fields, "error", ts.Error)
+		}
+		if failed && len(errs) > 0 {
+			fields = append(fields, "error_logs", playbookLogArray(errs))
+		}
+		if failed {
+			a.logger.Errorw("playbook task applied", fields...)
+		} else {
+			a.logger.Infow("playbook task applied", fields...)
+		}
+	}
+
+	// Play-level errors can occur without any host/task result (for example
+	// when no hosts remain), so emit them independently as well.
+	for _, entry := range errs {
+		fields := append([]any{}, baseFields...)
+		fields = append(fields,
+			"event", entry.Event,
+			"message", entry.Message,
+		)
+		a.logger.Errorw("playbook error log", fields...)
+	}
+}
+
 // markRunning updates the store record created when the run was enqueued so
 // the API can show it as running. A missing record or store error is only
 // logged: the run itself still proceeds.
@@ -354,13 +417,13 @@ func (a *Ansible) markRunning(ctx context.Context, id uint64, started time.Time)
 	}
 	record, err := a.store.Run(ctx, id)
 	if err != nil {
-		a.logger.Warn("run record not found for in-flight run", zap.Uint64("run", id), zap.Error(err))
+		a.dbLogger.Warnw("run record not found for in-flight run", "run", id, "error", err)
 		return
 	}
 	record.State = store.RunStateRunning
 	record.StartedAt = started
 	if err := a.store.UpdateRun(ctx, record); err != nil {
-		a.logger.Warn("failed to mark run as running", zap.Uint64("run", id), zap.Error(err))
+		a.dbLogger.Warnw("failed to mark run as running", "run", id, "error", err)
 	}
 }
 

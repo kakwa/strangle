@@ -6,7 +6,6 @@ import (
 
 	"github.com/kakwa/strangle/common/auth"
 	"github.com/labstack/echo/v5"
-	"go.uber.org/zap"
 )
 
 type statusResponse struct {
@@ -61,6 +60,9 @@ func (a *API) Login(c *echo.Context) error {
 	}
 	user, err := a.Users.GetUser(c.Request().Context(), req.Username)
 	if err != nil || !auth.VerifyPassword(user.Hash, req.Password) {
+		if a.AuthLogger != nil {
+			a.AuthLogger.Warnw("user login rejected", "username", req.Username)
+		}
 		// Same error for unknown user and wrong password: no account enumeration.
 		return apiStatus(http.StatusUnauthorized, errors.New("invalid username or password"))
 	}
@@ -75,8 +77,8 @@ func (a *API) Login(c *echo.Context) error {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(auth.SessionTTL.Seconds()),
 	})
-	if a.Logger != nil {
-		a.Logger.Info("user logged in", zap.String("username", user.Name))
+	if a.AuthLogger != nil {
+		a.AuthLogger.Infow("user logged in", "username", user.Name)
 	}
 	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: user.Name})
 }

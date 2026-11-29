@@ -8,7 +8,6 @@ import (
 
 	"github.com/kakwa/strangle/common/auth"
 	"github.com/labstack/echo/v5"
-	"go.uber.org/zap"
 )
 
 type tokenCreateRequest struct {
@@ -119,9 +118,9 @@ func (a *API) CreateToken(c *echo.Context) error {
 		}
 		return apiStatus(http.StatusBadRequest, err)
 	}
-	if a.Logger != nil {
-		a.Logger.Info("API token created", zap.String("username", owner), zap.String("token", tok.Name),
-			zap.String("org", org), zap.String("collection", collection))
+	if a.AuthLogger != nil {
+		a.AuthLogger.Infow("API token created",
+			"username", owner, "token", tok.Name, "org", org, "collection", collection)
 	}
 	return c.JSON(http.StatusCreated, tokenCreateResponse{Raw: raw, Token: *tok})
 }

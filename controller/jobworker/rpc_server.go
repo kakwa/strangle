@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kakwa/strangle/common/jobprotocol"
+	"github.com/kakwa/strangle/common/logging"
 	"go.uber.org/zap"
 )
 
@@ -80,7 +81,7 @@ func Serve(ctx context.Context, path string, srv *rpc.Server, logger *zap.Logger
 		}
 	}()
 
-	logger.Info("worker serving", zap.String("socket", path))
+	logging.WithComponent(logger, logging.ComponentWorker).Infow("worker serving", "socket", path)
 
 	for {
 		conn, err := lis.Accept()

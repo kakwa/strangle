@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kakwa/strangle/common/logging"
 	"github.com/robfig/cron/v3"
 	"go.uber.org/zap"
 )
@@ -40,7 +41,7 @@ type Scheduler struct {
 	fallback          string
 	provider          JobProvider
 	run               RunFunc
-	logger            *zap.Logger
+	logger            *zap.SugaredLogger
 	reconcileInterval time.Duration
 
 	mu      sync.Mutex
@@ -61,14 +62,11 @@ func New(fallback string, provider JobProvider, run RunFunc, logger *zap.Logger)
 	if run == nil {
 		run = func(context.Context, string, string) error { return errors.New("no scheduled run function configured") }
 	}
-	if logger == nil {
-		logger = zap.NewNop()
-	}
 	return &Scheduler{
 		fallback:          fallback,
 		provider:          provider,
 		run:               run,
-		logger:            logger,
+		logger:            logging.WithComponent(logger, logging.ComponentRiverQueue),
 		reconcileInterval: 10 * time.Second,
 		entries:           map[string]*entry{},
 	}
@@ -105,8 +103,8 @@ func (s *Scheduler) reconcile(ctx context.Context) {
 	for _, job := range s.provider() {
 		key := jobKey(job)
 		if _, duplicate := desired[key]; duplicate {
-			s.logger.Warn("duplicate scheduled job ignored",
-				zap.String("target", job.Target), zap.String("playbook", job.Playbook))
+			s.logger.Warnw("duplicate scheduled job ignored",
+				"target", job.Target, "playbook", job.Playbook)
 			continue
 		}
 		desired[key] = job
@@ -127,11 +125,11 @@ func (s *Scheduler) reconcile(ctx context.Context) {
 		}
 		sch, err := s.resolve(job.Schedule)
 		if err != nil {
-			s.logger.Warn("invalid job schedule",
-				zap.String("target", job.Target),
-				zap.String("playbook", job.Playbook),
-				zap.String("schedule", job.Schedule),
-				zap.Error(err))
+			s.logger.Warnw("invalid job schedule",
+				"target", job.Target,
+				"playbook", job.Playbook,
+				"schedule", job.Schedule,
+				"error", err)
 			continue
 		}
 		if sch == nil {
@@ -192,24 +190,24 @@ func (s *Scheduler) execute(ctx context.Context, job Job) {
 		return
 	}
 	started := time.Now()
-	s.logger.Info("scheduled run started",
-		zap.String("target", job.Target),
-		zap.String("playbook", job.Playbook),
-		zap.String("schedule", scheduleLabel(job.Schedule)))
+	s.logger.Infow("scheduled run started",
+		"target", job.Target,
+		"playbook", job.Playbook,
+		"schedule", scheduleLabel(job.Schedule))
 	err := s.run(ctx, job.Target, job.Playbook)
 	if err != nil && errors.Is(err, context.Canceled) {
 		return
 	}
 	if err != nil {
-		s.logger.Error("scheduled run failed",
-			zap.String("target", job.Target),
-			zap.String("playbook", job.Playbook),
-			zap.Error(err))
+		s.logger.Errorw("scheduled run failed",
+			"target", job.Target,
+			"playbook", job.Playbook,
+			"error", err)
 	}
-	s.logger.Info("scheduled run finished",
-		zap.String("target", job.Target),
-		zap.String("playbook", job.Playbook),
-		zap.Duration("duration", time.Since(started).Round(time.Millisecond)))
+	s.logger.Infow("scheduled run finished",
+		"target", job.Target,
+		"playbook", job.Playbook,
+		"duration", time.Since(started).Round(time.Millisecond))
 }
 
 func (s *Scheduler) stopAll() {

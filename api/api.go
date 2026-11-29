@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/controller/ssh"
@@ -85,7 +86,8 @@ type Server struct {
 	access      auth.CollectionAccess
 	tlsCertFile string
 	tlsKeyFile  string
-	logger      *zap.Logger
+	logger      *zap.SugaredLogger
+	authLogger  *zap.SugaredLogger
 }
 
 // uiFS is the built web UI, embedded in the binary at compile time
@@ -109,19 +111,17 @@ var uiFS = func() fs.FS {
 // collection hook only. The run argument is kept for source compatibility
 // and ignored.
 func New(addr string, apr *ansible_playbook_wrapper.Ansible, st store.Store, ssh *ssh.Multi, _ RunEnqueuer, syncer Syncer, users auth.UserStore, tokens auth.TokenStore, authToken string, logger *zap.Logger, opts ...Option) *Server {
-	if logger == nil {
-		logger = zap.NewNop()
-	}
 	s := &Server{
-		addr:      addr,
-		applier:   apr,
-		store:     st,
-		ssh:       ssh,
-		syncer:    syncer,
-		users:     users,
-		tokens:    tokens,
-		authToken: authToken,
-		logger:    logger,
+		addr:       addr,
+		applier:    apr,
+		store:      st,
+		ssh:        ssh,
+		syncer:     syncer,
+		users:      users,
+		tokens:     tokens,
+		authToken:  authToken,
+		logger:     logging.WithComponent(logger, logging.ComponentAPI),
+		authLogger: logging.WithComponent(logger, logging.ComponentAuth),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -216,12 +216,12 @@ func (s *Server) initAuth() {
 	n, err := s.users.Count(context.Background())
 	switch {
 	case err != nil:
-		s.logger.Warn("cannot count users; running open", zap.Error(err))
+		s.authLogger.Warnw("cannot count users; running open", "error", err)
 	case n == 0:
-		s.logger.Warn("no users configured; the API is open. Create the first account with: strangle-cli user add <name> --password <pw>")
+		s.authLogger.Warnw("no users configured; the API is open. Create the first account with: strangle-cli user add <name> --password <pw>")
 	default:
 		s.authOn = true
-		s.logger.Info("UI authentication enabled", zap.Int("users", n))
+		s.authLogger.Infow("UI authentication enabled", "users", n)
 	}
 }
 
@@ -386,17 +386,18 @@ func spaHandler(fsys fs.FS) http.Handler {
 // API holds the dependencies shared by all handlers. It is constructed by the
 // server and used by routes.go to register the route table.
 type API struct {
-	Applier   *ansible_playbook_wrapper.Ansible
-	Store     store.Store
-	SSH       *ssh.Multi
-	Syncer    Syncer
-	Users     auth.UserStore
-	Tokens    auth.TokenStore
-	Sessions  *auth.Sessions
-	Access    auth.CollectionAccess
-	AuthOn    bool
-	AuthToken string
-	Logger    *zap.Logger
+	Applier    *ansible_playbook_wrapper.Ansible
+	Store      store.Store
+	SSH        *ssh.Multi
+	Syncer     Syncer
+	Users      auth.UserStore
+	Tokens     auth.TokenStore
+	Sessions   *auth.Sessions
+	Access     auth.CollectionAccess
+	AuthOn     bool
+	AuthToken  string
+	Logger     *zap.SugaredLogger
+	AuthLogger *zap.SugaredLogger
 }
 
 // Auth is the identity resolved for one request by the server's auth

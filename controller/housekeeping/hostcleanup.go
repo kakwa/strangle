@@ -3,6 +3,7 @@ package housekeeping
 import (
 	"context"
 
+	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
 	"go.uber.org/zap"
@@ -12,6 +13,7 @@ import (
 // cleanup is disabled. targets is a provider rather than a snapshot so a
 // git-backed collection's reloaded policy is picked up on the next pass.
 func NewHostCleanup(st store.Store, conf cfg.HostCleanupConfig, targets func() []cfg.TargetConfig, logger *zap.Logger) *Task {
+	sugar := logging.Sugar(logger)
 	enabled := conf.Enabled()
 	for _, t := range targets() {
 		if t.HostCleanup.Enabled() {
@@ -30,13 +32,11 @@ func NewHostCleanup(st store.Store, conf cfg.HostCleanupConfig, targets func() [
 			}
 			removed, err := st.PruneHosts(ctx, target.Name, delay)
 			if err != nil {
-				logger.Warn("host cleanup failed",
-					zap.String("collection", target.Name), zap.Error(err))
+				sugar.Warnw("host cleanup failed", "collection", target.Name, "error", err)
 				continue
 			}
 			if removed > 0 {
-				logger.Info("removed stale hosts",
-					zap.String("collection", target.Name), zap.Int64("hosts", removed))
+				sugar.Infow("removed stale hosts", "collection", target.Name, "hosts", removed)
 			}
 		}
 	})
