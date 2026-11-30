@@ -374,6 +374,15 @@ const STATUS_COLORS = {
 // outside this list still appear in the table, they just have no toggle.
 const TASK_STATUSES = ['ok', 'changed', 'failed', 'unreachable', 'skipped', 'ignored', 'rescued']
 
+// All known statuses except skipped. Unknown statuses are added once the run's
+// tasks arrive so they are visible by default too.
+function defaultTaskStatuses(loadedStatuses = []) {
+  return new Set([
+    ...TASK_STATUSES.filter((status) => status !== 'skipped'),
+    ...loadedStatuses.filter((status) => status && status !== 'skipped'),
+  ])
+}
+
 function StatusBadge({ status }) {
   const color = STATUS_COLORS[status] || 'gray'
   return <Badge color={color} variant="light">{status || 'unknown'}</Badge>
@@ -1200,27 +1209,25 @@ function HostDetail({ host, record, org, collection, playbooks, runHref, onBack 
   )
 }
 
-// RunDetail shows one scoped run: aggregate metadata and the per-task results
-// served by the run's /tasks endpoint. Tasks are filterable by status and
+// RunDetail shows one scoped run: aggregate metadata and every per-task result
+// embedded in the run detail response. Tasks are filterable by status and
 // expand in place to show their captured diff/error. The same screen handles
 // playbook and host links; the host variant uses the host-scoped URLs.
 function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) {
   const [run, setRun] = useState(null)
   const [tasks, setTasks] = useState([])
-  const [taskLinks, setTaskLinks] = useState(null)
   const [error, setError] = useState(null)
-  // Empty set means "all statuses". Each toggle adds/removes one status.
-  const [statusFilter, setStatusFilter] = useState(() => new Set())
+  // Inclusion-style filter: only the statuses in this set are shown. Skipped
+  // tasks are hidden by default; "All" adds them back.
+  const [statusFilter, setStatusFilter] = useState(() => defaultTaskStatuses())
   const [expandedID, setExpandedID] = useState(null)
-  const [loadingMore, setLoadingMore] = useState(false)
   const scope = playbook || ''
 
   useEffect(() => {
     setRun(null)
     setTasks([])
-    setTaskLinks(null)
     setError(null)
-    setStatusFilter(new Set())
+    setStatusFilter(defaultTaskStatuses())
     setExpandedID(null)
     if (loading || !org || !collection || !scope || !runID) return undefined
     let active = true
@@ -1232,24 +1239,23 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
     }
     const refresh = async () => {
       try {
-        const detailURL = runApiPath(org, collection, scope, host, runID)
-        const [detail, page] = await Promise.all([
-          readRunResponse(await fetch(detailURL)),
-          readRunResponse(await fetch(`${detailURL}/tasks?limit=50`)),
-        ])
+        // The detail endpoint carries every task result for the run (already
+        // scoped to the host in host URLs), so there is no paged task list or
+        // "load more" step here.
+        const detail = await readRunResponse(await fetch(runApiPath(org, collection, scope, host, runID)))
         if (!active) return
-        if (detail?.missing || page?.missing) {
+        if (detail?.missing) {
           setError('Run not found')
           return
         }
-        const failure = detail?.failure || page?.failure
-        if (failure) {
-          setError(failure)
+        if (detail?.failure) {
+          setError(detail.failure)
           return
         }
+        const loadedTasks = asArray(detail?.tasks)
         setRun(detail)
-        setTasks(asArray(page))
-        setTaskLinks(page?._links || null)
+        setTasks(loadedTasks)
+        setStatusFilter(defaultTaskStatuses(loadedTasks.map((task) => task.status || 'unknown')))
         setError(null)
       } catch (err) {
         if (active) setError(err.message)
@@ -1258,25 +1264,6 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
     refresh()
     return () => { active = false }
   }, [org, collection, scope, host, runID, loading])
-
-  const loadMore = async () => {
-    if (!taskLinks?.next) return
-    setLoadingMore(true)
-    try {
-      const res = await fetch(taskLinks.next)
-      if (!res.ok) {
-        setError((await requestError(res)).message)
-        return
-      }
-      const page = await readJSON(res)
-      setTasks((current) => [...current, ...asArray(page)])
-      setTaskLinks(page?._links || null)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setLoadingMore(false)
-    }
-  }
 
   if (loading) return <Center py="xl"><Loader /></Center>
   if (error && !run) {
@@ -1287,18 +1274,26 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
   const state = runState(run)
   const okHosts = Number(run.hosts || 0) - Number(run.failed_hosts || 0)
 
-  // Count the statuses present in the loaded page (including any outside
-  // TASK_STATUSES) so "All" always matches the number of rows fetched.
+  // Count every loaded task, including statuses outside TASK_STATUSES, so the
+  // "All" button and the row counter describe the full task list.
   const statusCounts = tasks.reduce((acc, task) => {
     const status = task.status || 'unknown'
     acc[status] = (acc[status] || 0) + 1
     return acc
   }, {})
-  const visibleTasks = statusFilter.size === 0
-    ? tasks
-    : tasks.filter((task) => statusFilter.has(task.status || 'unknown'))
+  const visibleTasks = tasks.filter((task) => statusFilter.has(task.status || 'unknown'))
+  const loadedStatuses = Object.keys(statusCounts)
+  const defaults = defaultTaskStatuses(loadedStatuses)
+  const sameSet = (left, right) => left.size === right.size && [...left].every((s) => right.has(s))
+  const allSelected = sameSet(statusFilter, new Set(loadedStatuses))
 
   const toggleStatus = (status) => setStatusFilter((current) => {
+    // From either broad starting point, the first click isolates one status;
+    // later clicks add/remove it inclusion-style. This keeps "click ok" and
+    // "click ok + skipped" meaningful with skipped hidden by default.
+    if (sameSet(current, defaults) || sameSet(current, new Set(loadedStatuses))) {
+      return new Set([status])
+    }
     const next = new Set(current)
     if (next.has(status)) next.delete(status)
     else next.add(status)
@@ -1348,9 +1343,9 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
         <Group gap="xs" mb="sm">
           <Button
             size="compact-xs"
-            variant={statusFilter.size === 0 ? 'filled' : 'light'}
+            variant={allSelected ? 'filled' : 'light'}
             color="gray"
-            onClick={() => setStatusFilter(new Set())}
+            onClick={() => setStatusFilter(new Set(Object.keys(statusCounts)))}
           >
             All ({tasks.length})
           </Button>
@@ -1358,9 +1353,9 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
             <Button
               key={status}
               size="compact-xs"
-              variant={statusFilter.has(status) ? 'filled' : 'light'}
+              variant={statusCounts[status] && statusFilter.has(status) ? 'filled' : 'light'}
               color={STATUS_COLORS[status] || 'gray'}
-              disabled={!statusCounts[status] && !statusFilter.has(status)}
+              disabled={!statusCounts[status]}
               onClick={() => toggleStatus(status)}
             >
               {status} ({statusCounts[status] || 0})
@@ -1453,11 +1448,6 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
             </Table.Tbody>
           </Table>
         </div>
-        {taskLinks?.has_more && (
-          <Button mt="sm" size="xs" variant="light" loading={loadingMore} onClick={loadMore}>
-            Load more tasks ({tasks.length} loaded)
-          </Button>
-        )}
       </Card>
 
     </Stack>

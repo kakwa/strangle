@@ -265,6 +265,13 @@ for (const [key, runs] of Object.entries(HOST_RUNS)) {
   }
 }
 
+// Run 41 exercises the "no pagination in the UI" path: its detail payload must
+// carry every task, not just the first API page.
+const MANY_RUN_TASKS = Array.from({ length: 204 }, (_, index) => ({
+  id: 4110 + index, run_id: 41, host: 'web-01', task: `Check service ${index + 1}`,
+  status: 'ok', finished_at: iso(3 * HOUR),
+}))
+
 const RUN_TASKS = {
   '42': [
     {
@@ -280,12 +287,17 @@ const RUN_TASKS = {
       id: 4203, run_id: 42, host: 'web-01', task: 'Start nginx', status: 'ok',
       finished_at: iso(30 * MIN),
     },
+    {
+      id: 4204, run_id: 42, host: 'web-01', task: 'Reload nginx', status: 'skipped',
+      finished_at: iso(30 * MIN),
+    },
   ],
   '41': [
     {
       id: 4101, run_id: 41, host: 'web-01', task: 'Configure sudoers', status: 'failed',
       error: 'Task failed: connection closed', finished_at: iso(3 * HOUR),
     },
+    ...MANY_RUN_TASKS,
   ],
   '44': [
     {
@@ -1006,7 +1018,7 @@ function handleApi(req, res, url) {
       return json(res, 200, paged(url, RUN_TASKS[id] || []))
     }
     if (inScope && req.method === 'GET') {
-      return json(res, 200, detail)
+      return json(res, 200, { ...detail, tasks: RUN_TASKS[id] || [] })
     }
     return json(res, id ? 404 : 405, { error: id ? 'unknown run' : 'method not allowed' })
   }
@@ -1060,7 +1072,10 @@ function handleApi(req, res, url) {
         return json(res, 200, paged(url, (RUN_TASKS[id] || []).filter((t) => t.host === host)))
       }
       if (inScope && req.method === 'GET') {
-        return json(res, 200, detail)
+        return json(res, 200, {
+          ...detail,
+          tasks: (RUN_TASKS[id] || []).filter((task) => task.host === host),
+        })
       }
       return json(res, id ? 404 : 405, { error: id ? 'unknown run or host' : 'method not allowed' })
     }
