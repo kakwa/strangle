@@ -634,7 +634,13 @@ function HostsTable({
                 </Group>
               </Table.Td>
               <Table.Td><StatusBadge status={h.last_status} /></Table.Td>
-              <Table.Td>{fmtAgo(h.last_run?.started_at || h.last_run_at)}</Table.Td>
+              <Table.Td>
+                {fmtAgo(
+                  (playbook ? h.last_runs?.[playbook] : null)?.started_at
+                    || h.last_run?.started_at
+                    || h.last_run_at,
+                )}
+              </Table.Td>
               <Table.Td>{h.last_change_at ? fmtAgo(h.last_change_at) : '—'}</Table.Td>
             </Table.Tr>
           ))}
