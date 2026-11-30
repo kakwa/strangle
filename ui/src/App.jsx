@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   IconActivity,
   IconBook,
@@ -362,10 +362,17 @@ const STATUS_COLORS = {
   changed: 'blue',
   failed: 'red',
   unreachable: 'orange',
+  skipped: 'gray',
+  ignored: 'gray',
+  rescued: 'teal',
   approved: 'green',
   rejected: 'red',
   pending: 'orange',
 }
+
+// Task statuses offered as quick filters on the run's task list. Statuses
+// outside this list still appear in the table, they just have no toggle.
+const TASK_STATUSES = ['ok', 'changed', 'failed', 'unreachable', 'skipped', 'ignored', 'rescued']
 
 function StatusBadge({ status }) {
   const color = STATUS_COLORS[status] || 'gray'
@@ -419,6 +426,22 @@ const CODE_PANEL_STYLE = {
 }
 
 const CODE_LINE_HEIGHT = 1.6
+
+// Inline task diff/error block. Preserves Ansible's formatting, scrolls long
+// output independently, and does not stretch the tasks table.
+const TASK_LOG_STYLE = {
+  margin: 0,
+  maxHeight: 220,
+  overflow: 'auto',
+  padding: 'var(--mantine-spacing-xs)',
+  background: 'var(--mantine-color-default)',
+  border: '1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))',
+  borderRadius: 'var(--mantine-radius-xs)',
+  whiteSpace: 'pre-wrap',
+  wordBreak: 'break-word',
+  fontFamily: 'var(--mantine-font-family-monospace)',
+  fontSize: 'var(--mantine-font-size-xs)',
+}
 
 // Prefer the file extension when one is available; otherwise guess from the
 // content so raw fact strings and pasted snippets still get highlighted.
@@ -1177,15 +1200,18 @@ function HostDetail({ host, record, org, collection, playbooks, runHref, onBack 
   )
 }
 
-// RunDetail shows one scoped run: aggregate metadata, playbook-level logs and
-// the per-task results served by the run's /tasks endpoint. The same screen
-// handles playbook and host links; the host variant uses the host-scoped URLs.
+// RunDetail shows one scoped run: aggregate metadata and the per-task results
+// served by the run's /tasks endpoint. Tasks are filterable by status and
+// expand in place to show their captured diff/error. The same screen handles
+// playbook and host links; the host variant uses the host-scoped URLs.
 function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) {
   const [run, setRun] = useState(null)
   const [tasks, setTasks] = useState([])
   const [taskLinks, setTaskLinks] = useState(null)
   const [error, setError] = useState(null)
-  const [selectedID, setSelectedID] = useState(null)
+  // Empty set means "all statuses". Each toggle adds/removes one status.
+  const [statusFilter, setStatusFilter] = useState(() => new Set())
+  const [expandedID, setExpandedID] = useState(null)
   const [loadingMore, setLoadingMore] = useState(false)
   const scope = playbook || ''
 
@@ -1194,7 +1220,8 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
     setTasks([])
     setTaskLinks(null)
     setError(null)
-    setSelectedID(null)
+    setStatusFilter(new Set())
+    setExpandedID(null)
     if (loading || !org || !collection || !scope || !runID) return undefined
     let active = true
 
@@ -1258,8 +1285,26 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
   if (!run) return <Center py="xl"><Loader /></Center>
 
   const state = runState(run)
-  const selected = tasks.find((task) => task.id === selectedID)
   const okHosts = Number(run.hosts || 0) - Number(run.failed_hosts || 0)
+
+  // Count the statuses present in the loaded page (including any outside
+  // TASK_STATUSES) so "All" always matches the number of rows fetched.
+  const statusCounts = tasks.reduce((acc, task) => {
+    const status = task.status || 'unknown'
+    acc[status] = (acc[status] || 0) + 1
+    return acc
+  }, {})
+  const visibleTasks = statusFilter.size === 0
+    ? tasks
+    : tasks.filter((task) => statusFilter.has(task.status || 'unknown'))
+
+  const toggleStatus = (status) => setStatusFilter((current) => {
+    const next = new Set(current)
+    if (next.has(status)) next.delete(status)
+    else next.add(status)
+    return next
+  })
+  const toggleExpanded = (id) => setExpandedID((current) => (current === id ? null : id))
 
   return (
     <Stack gap="md" h="100%" style={{ minHeight: 0 }}>
@@ -1288,111 +1333,133 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
 
       {error && <Alert color="red" title="Could not refresh run">{error}</Alert>}
 
-      <Card withBorder>
-        <Group justify="space-between" mb="sm">
+      <Card
+        withBorder
+        style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+      >
+        <Group justify="space-between" mb="xs">
           <Title order={5}>Tasks</Title>
-          <Text size="xs" c="dimmed">{tasks.length} shown</Text>
+          <Text size="xs" c="dimmed">
+            {visibleTasks.length === tasks.length
+              ? `${tasks.length} shown`
+              : `${visibleTasks.length} of ${tasks.length} shown`}
+          </Text>
         </Group>
-        <Table>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Host</Table.Th>
-              <Table.Th>Task</Table.Th>
-              <Table.Th>Status</Table.Th>
-              <Table.Th>Finished</Table.Th>
-              <Table.Th>Details</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {tasks.map((task) => (
-              <Table.Tr key={task.id}>
-                <Table.Td>{task.host || '—'}</Table.Td>
-                <Table.Td>{task.task || '—'}</Table.Td>
-                <Table.Td><StatusBadge status={task.status} /></Table.Td>
-                <Table.Td>{fmtTime(task.finished_at)}</Table.Td>
-                <Table.Td>
-                  <Button
-                    size="compact-xs"
-                    variant="subtle"
-                    onClick={() => setSelectedID(task.id)}
-                  >
-                    Details
-                  </Button>
-                </Table.Td>
-              </Table.Tr>
-            ))}
-            {tasks.length === 0 && (
+        <Group gap="xs" mb="sm">
+          <Button
+            size="compact-xs"
+            variant={statusFilter.size === 0 ? 'filled' : 'light'}
+            color="gray"
+            onClick={() => setStatusFilter(new Set())}
+          >
+            All ({tasks.length})
+          </Button>
+          {TASK_STATUSES.map((status) => (
+            <Button
+              key={status}
+              size="compact-xs"
+              variant={statusFilter.has(status) ? 'filled' : 'light'}
+              color={STATUS_COLORS[status] || 'gray'}
+              disabled={!statusCounts[status] && !statusFilter.has(status)}
+              onClick={() => toggleStatus(status)}
+            >
+              {status} ({statusCounts[status] || 0})
+            </Button>
+          ))}
+        </Group>
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            maxHeight: '65vh',
+            overflow: 'auto',
+            border: '1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))',
+            borderRadius: 'var(--mantine-radius-sm)',
+          }}
+        >
+          <Table>
+            <Table.Thead style={{ position: 'sticky', top: 0, zIndex: 1, backgroundColor: 'var(--mantine-color-body)' }}>
               <Table.Tr>
-                <Table.Td colSpan={5}>
-                  {state === 'queued'
-                    ? 'Waiting for the run to start; tasks appear when Ansible finishes.'
-                    : 'No per-task results were recorded for this run.'}
-                </Table.Td>
+                <Table.Th>Host</Table.Th>
+                <Table.Th>Task</Table.Th>
+                <Table.Th>Status</Table.Th>
+                <Table.Th>Finished</Table.Th>
+                <Table.Th>Details</Table.Th>
               </Table.Tr>
-            )}
-          </Table.Tbody>
-        </Table>
+            </Table.Thead>
+            <Table.Tbody>
+              {visibleTasks.map((task) => {
+                const expanded = expandedID === task.id
+                return (
+                  <Fragment key={task.id}>
+                    <Table.Tr
+                      onClick={() => toggleExpanded(task.id)}
+                      style={{ cursor: 'pointer' }}
+                    >
+                      <Table.Td>{task.host || '—'}</Table.Td>
+                      <Table.Td>{task.task || '—'}</Table.Td>
+                      <Table.Td><StatusBadge status={task.status} /></Table.Td>
+                      <Table.Td>{fmtTime(task.finished_at)}</Table.Td>
+                      <Table.Td>
+                        <Button
+                          size="compact-xs"
+                          variant="subtle"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            toggleExpanded(task.id)
+                          }}
+                        >
+                          {expanded ? 'Hide' : 'Show'}
+                        </Button>
+                      </Table.Td>
+                    </Table.Tr>
+                    {expanded && (
+                      <Table.Tr>
+                        <Table.Td colSpan={5} p={0}>
+                          <Stack gap="xs" p="sm" style={{ background: 'var(--mantine-color-default)' }}>
+                            {task.diff && (
+                              <div>
+                                <Text size="xs" fw={600} mb={4}>Diff</Text>
+                                <pre style={TASK_LOG_STYLE}>{task.diff}</pre>
+                              </div>
+                            )}
+                            {task.error && (
+                              <div>
+                                <Text size="xs" fw={600} mb={4} c="red">Error</Text>
+                                <pre style={TASK_LOG_STYLE}>{task.error}</pre>
+                              </div>
+                            )}
+                            {!task.diff && !task.error && (
+                              <Text size="sm" c="dimmed">No diff or error was captured for this task.</Text>
+                            )}
+                          </Stack>
+                        </Table.Td>
+                      </Table.Tr>
+                    )}
+                  </Fragment>
+                )
+              })}
+              {visibleTasks.length === 0 && (
+                <Table.Tr>
+                  <Table.Td colSpan={5}>
+                    {tasks.length === 0
+                      ? (state === 'queued'
+                          ? 'Waiting for the run to start; tasks appear when Ansible finishes.'
+                          : 'No per-task results were recorded for this run.')
+                      : 'No tasks match the selected filters.'}
+                  </Table.Td>
+                </Table.Tr>
+              )}
+            </Table.Tbody>
+          </Table>
+        </div>
         {taskLinks?.has_more && (
           <Button mt="sm" size="xs" variant="light" loading={loadingMore} onClick={loadMore}>
-            Load more tasks
+            Load more tasks ({tasks.length} loaded)
           </Button>
         )}
       </Card>
 
-      {selected && (
-        <Card withBorder>
-          <Group justify="space-between" mb="sm">
-            <Group gap="sm" wrap="wrap">
-              <Title order={5}>{selected.task}</Title>
-              <StatusBadge status={selected.status} />
-              <Text size="xs" c="dimmed">{selected.host}</Text>
-            </Group>
-            <Button variant="subtle" size="compact-sm" onClick={() => setSelectedID(null)}>
-              Close
-            </Button>
-          </Group>
-          {selected.diff
-            ? <CodeView code={selected.diff} path="task.diff" />
-            : selected.error
-              ? <CodeView code={selected.error} language="text" />
-              : <Text size="sm" c="dimmed">No diff or error was captured for this task.</Text>}
-        </Card>
-      )}
-
-      {(run.logs?.length > 0 || run.errors?.length > 0) && (
-        <SimpleGrid cols={{ base: 1, sm: 2 }}>
-          <Card withBorder>
-            <Title order={5} mb="sm">Playbook log</Title>
-            {run.logs?.length
-              ? run.logs.map((entry, i) => (
-                <Text key={`${entry.event}-${i}`} size="sm">
-                  <Code>{entry.event || 'log'}</Code> {entry.message}
-                </Text>
-              ))
-              : <Text size="sm" c="dimmed">No playbook-level messages.</Text>}
-          </Card>
-          <Card withBorder>
-            <Title order={5} mb="sm">Playbook errors</Title>
-            {run.errors?.length
-              ? run.errors.map((entry, i) => (
-                <Text key={`${entry.event}-${i}`} size="sm" c="red">
-                  <Code>{entry.event || 'error'}</Code> {entry.message}
-                </Text>
-              ))
-              : <Text size="sm" c="dimmed">No playbook-level errors.</Text>}
-          </Card>
-        </SimpleGrid>
-      )}
-
-      {run.output && (
-        <Card
-          withBorder
-          style={{ minHeight: 240, display: 'flex', flexDirection: 'column' }}
-        >
-          <Title order={5} mb="sm">Ansible output</Title>
-          <CodeView code={run.output} language="text" />
-        </Card>
-      )}
     </Stack>
   )
 }

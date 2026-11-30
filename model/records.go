@@ -41,9 +41,7 @@ type HostRecord struct {
 	LastRuns map[string]HostRunRecord `json:"last_runs,omitempty"`
 }
 
-// TaskCounters is the recap shared by the host_runs table and the stats blob
-// of ansible_runs. Keeping it in one place avoids two drifting copies of the
-// same seven counters.
+// TaskCounters holds the seven recap counters stored on host_runs.
 type TaskCounters struct {
 	Ok          int `gorm:"column:ok" json:"ok"`
 	Changed     int `gorm:"column:changed" json:"changed"`
@@ -144,12 +142,11 @@ type Store interface {
 	// results recorded by its previous attempt.
 	SaveRun(ctx context.Context, in RunInput) error
 	// UpdateRun updates the mutable fields of an existing run (state, job ID,
-	// output, result). It returns ErrNotFound for an unknown ID.
+	// result). It returns ErrNotFound for an unknown ID.
 	UpdateRun(ctx context.Context, in RunRecord) error
-	// ListRuns returns up to limit runs, newest first. Run summaries need not
-	// carry the full captured output.
+	// ListRuns returns up to limit runs, newest first.
 	ListRuns(ctx context.Context, limit int) ([]RunRecord, error)
-	// Run returns one run by ID, including its full captured output.
+	// Run returns one run by ID.
 	Run(ctx context.Context, id uint64) (RunRecord, error)
 	// ListHosts returns all known hosts.
 	ListHosts(ctx context.Context) ([]HostRecord, error)
@@ -160,7 +157,7 @@ type Store interface {
 	// most recently changed first.
 	HostChanges(ctx context.Context, host string, limit int) ([]TaskStateRecord, error)
 	// RunTasks returns every per-task result recorded for one run, in the
-	// order the tasks were parsed from that run's output.
+	// order the tasks completed during that run.
 	RunTasks(ctx context.Context, runID uint64) ([]TaskRunRecord, error)
 	// PruneRuns deletes finished runs of one collection according to the
 	// policy. Queued and running runs are never removed. It also removes the

@@ -42,15 +42,14 @@ type HostCounters struct {
 	store.TaskCounters
 }
 
-// RunReply carries the exit code, display output, structured results and
-// per-host facts. The master never parses Output to build task states.
+// RunReply carries the exit code, structured results and per-host facts. The
+// master builds task states only from the structured results, never from any
+// captured display output.
 type RunReply struct {
 	ExitCode int                        `json:"exit_code"`
-	Output   string                     `json:"output"`
 	Error    string                     `json:"error,omitempty"`
 	Facts    map[string]json.RawMessage `json:"facts,omitempty"`
 	Hosts    []HostCounters             `json:"hosts,omitempty"`
 	Tasks    []TaskOutcome              `json:"tasks,omitempty"`
-	Logs     []store.PlaybookLog        `json:"logs,omitempty"`
 	Errors   []store.PlaybookLog        `json:"errors,omitempty"`
 }

@@ -1,9 +1,8 @@
 """Ansible callback that records structured results for strangle.
 
 The runner owns the embedded interpreter, so task outcomes, the PLAY RECAP
-counters and playbook-level logs/errors are stored as Python objects in a
-module. Go reads those objects directly; the captured display output is kept
-only for human consumption.
+counters and playbook-level errors are stored as Python objects in a module.
+Go reads those objects directly.
 """
 
 from __future__ import annotations
@@ -25,7 +24,6 @@ def _results_store() -> types.ModuleType:
         module = types.ModuleType(_STORE)
         module.results = []
         module.summary = []
-        module.logs = []
         module.errors = []
         sys.modules[_STORE] = module
     return module
@@ -55,33 +53,27 @@ def _display_text(summary: Any) -> str:
 
 
 def _patch_display() -> None:
-    """Keep Ansible's play-level warnings and errors as structured events.
+    """Keep Ansible's play-level errors as structured events.
 
     Ansible emits these through Display, not through callback methods. The
-    ``_warning``/``_error`` halves run in the controller even when a task was
-    executed in a forked worker (worker displays are proxied through them), so
-    patching those methods captures messages that a patch on ``warning`` or
-    ``error`` would lose. Patching the class once covers every Display
-    instance; the store is looked up on each call so messages land in the
-    current run even though the patch outlives a run.
+    ``_error`` half runs in the controller even when a task was executed in a
+    forked worker (worker displays are proxied through it), so patching that
+    method captures messages that a patch on ``error`` would lose. Patching
+    the class once covers every Display instance; the store is looked up on
+    each call so messages land in the current run even though the patch
+    outlives a run.
     """
     from ansible.utils.display import Display
 
     store = _results_store()
     if getattr(store, _DISPLAY_PATCHED, False):
         return
-    original_warning = Display._warning
     original_error = Display._error
-
-    def warning(self, summary, *args: Any, **kwargs: Any) -> None:
-        _record_message('logs', 'warning', _display_text(summary))
-        return original_warning(self, summary, *args, **kwargs)
 
     def error(self, summary, *args: Any, **kwargs: Any) -> None:
         _record_message('errors', 'error', _display_text(summary))
         return original_error(self, summary, *args, **kwargs)
 
-    Display._warning = warning
     Display._error = error
     setattr(store, _DISPLAY_PATCHED, True)
 
@@ -106,15 +98,6 @@ class CallbackModule(CallbackBase):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         _patch_display()
-
-    def v2_playbook_on_start(self, playbook: Any) -> None:
-        _record_message('logs', 'playbook_start', getattr(playbook, '_file_name', ''))
-
-    def v2_playbook_on_play_start(self, play: Any) -> None:
-        _record_message('logs', 'play_start', play.get_name())
-
-    def v2_playbook_on_no_hosts_matched(self) -> None:
-        _record_message('logs', 'no_hosts_matched', 'skipping: no hosts matched')
 
     def v2_playbook_on_no_hosts_remaining(self) -> None:
         _record_message('errors', 'no_hosts_remaining', 'no hosts remaining')

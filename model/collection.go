@@ -147,7 +147,7 @@ func deleteCollection(tx *gorm.DB, id uint64) error {
 		ids = append(ids, h.ID)
 	}
 	if len(ids) > 0 {
-		for _, tbl := range []any{&HostRun{}, &TaskState{}, &TaskRunResult{}, &AnsibleRun{}} {
+		for _, tbl := range []any{&HostRun{}, &TaskState{}, &TaskRunResult{}} {
 			if err := tx.Where("host_id IN ?", ids).Delete(tbl).Error; err != nil {
 				return err
 			}

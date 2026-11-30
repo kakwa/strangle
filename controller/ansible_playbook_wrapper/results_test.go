@@ -61,16 +61,12 @@ m.summary = [
     {'host': 'web2', 'ok': 0, 'changed': 0, 'unreachable': 0,
      'failed': 1, 'skipped': 0, 'rescued': 0, 'ignored': 0},
 ]
-m.logs = [
-    {'event': 'play_start', 'message': 'Bootstrap hosts'},
-    {'event': 'warning', 'message': 'deprecated module'},
-]
 m.errors = [
     {'event': 'error', 'message': 'Task failed: boom'},
 ]
 `)
 
-	hosts, tasks, logs, errs := readResults()
+	hosts, tasks, errs := readResults()
 	wantHosts := []HostSummary{
 		{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1, Changed: 1}},
 		{Host: "web2", TaskCounters: store.TaskCounters{Failed: 1}},
@@ -85,13 +81,6 @@ m.errors = [
 	}
 	if !reflect.DeepEqual(tasks, wantTasks) {
 		t.Errorf("tasks = %+v, want %+v", tasks, wantTasks)
-	}
-	wantLogs := []store.PlaybookLog{
-		{Event: "play_start", Message: "Bootstrap hosts"},
-		{Event: "warning", Message: "deprecated module"},
-	}
-	if !reflect.DeepEqual(logs, wantLogs) {
-		t.Errorf("logs = %+v, want %+v", logs, wantLogs)
 	}
 	wantErrs := []store.PlaybookLog{{Event: "error", Message: "Task failed: boom"}}
 	if !reflect.DeepEqual(errs, wantErrs) {
@@ -112,12 +101,11 @@ import sys
 m = sys.modules['strangle_results_store']
 m.results = []
 m.summary = []
-m.logs = []
 m.errors = []
 `)
-	hosts, tasks, logs, errs := readResults()
-	if len(hosts) != 0 || len(tasks) != 0 || len(logs) != 0 || len(errs) != 0 {
-		t.Errorf("results = (%v, %v, %v, %v), want no hosts, tasks, logs or errors", hosts, tasks, logs, errs)
+	hosts, tasks, errs := readResults()
+	if len(hosts) != 0 || len(tasks) != 0 || len(errs) != 0 {
+		t.Errorf("results = (%v, %v, %v), want no hosts, tasks or errors", hosts, tasks, errs)
 	}
 }
 

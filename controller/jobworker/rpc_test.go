@@ -63,7 +63,6 @@ func TestClientServerRoundTrip(t *testing.T) {
 		got = args
 		return RunReply{
 			ExitCode: 7,
-			Output:   "playbook output",
 			Facts:    map[string]json.RawMessage{"host": json.RawMessage(`{"ok":true}`)},
 			Hosts:    []HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Changed: 1}}},
 			Tasks:    []TaskOutcome{{Task: "Write marker", Host: "web1", Status: "changed", Diff: "+new"}},
@@ -87,8 +86,8 @@ func TestClientServerRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(got, wantArgs) {
 		t.Errorf("args = %+v, want %+v", got, wantArgs)
 	}
-	if result.ExitCode != 7 || result.Output != "playbook output" {
-		t.Errorf("result = (%d, %q), want (7, %q)", result.ExitCode, result.Output, "playbook output")
+	if result.ExitCode != 7 {
+		t.Errorf("result.ExitCode = %d, want 7", result.ExitCode)
 	}
 	if string(result.Facts["host"]) != `{"ok":true}` {
 		t.Errorf("facts = %v, want host facts", result.Facts)
@@ -103,15 +102,15 @@ func TestClientServerRoundTrip(t *testing.T) {
 
 func TestRunPlaybookErrorPropagation(t *testing.T) {
 	cli := startServer(t, testHandler{run: func(RunArgs) RunReply {
-		return RunReply{ExitCode: 3, Output: "partial output", Error: "setup failed"}
+		return RunReply{ExitCode: 3, Error: "setup failed"}
 	}})
 
 	result, err := cli.RunPlaybook(context.Background(), "", "", ".")
 	if err == nil || err.Error() != "setup failed" {
 		t.Fatalf("RunPlaybook error = %v, want %q", err, "setup failed")
 	}
-	if result.ExitCode != 3 || result.Output != "partial output" {
-		t.Errorf("result = (%d, %q), want (3, %q)", result.ExitCode, result.Output, "partial output")
+	if result.ExitCode != 3 {
+		t.Errorf("result.ExitCode = %d, want 3", result.ExitCode)
 	}
 }
 
@@ -121,7 +120,7 @@ func TestRunPlaybookCancellation(t *testing.T) {
 	cli := startServer(t, testHandler{run: func(RunArgs) RunReply {
 		close(started)
 		<-release
-		return RunReply{Output: "finished after cancel"}
+		return RunReply{}
 	}})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -174,16 +173,13 @@ func TestConcurrentCalls(t *testing.T) {
 			close(bothStarted)
 		}
 		<-bothStarted
-		return RunReply{Output: "ok"}
+		return RunReply{}
 	}})
 
 	errs := make(chan error, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
-			result, err := cli.RunPlaybook(context.Background(), "", "", ".")
-			if err == nil && result.Output != "ok" {
-				err = &unexpectedOutput{result.Output}
-			}
+			_, err := cli.RunPlaybook(context.Background(), "", "", ".")
 			errs <- err
 		}()
 	}
@@ -193,7 +189,3 @@ func TestConcurrentCalls(t *testing.T) {
 		}
 	}
 }
-
-type unexpectedOutput struct{ out string }
-
-func (e *unexpectedOutput) Error() string { return "unexpected output " + e.out }

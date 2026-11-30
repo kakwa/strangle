@@ -17,10 +17,10 @@ import (
 )
 
 // Executor runs one playbook and reports its outcome: the ansible-playbook
-// exit code, its display output, the structured results recorded by the
-// callbacks (per-host recap, per-task results and facts) and an error for
-// failures outside the interpreter (setup, transport or a closed worker).
-// The master's worker pool implements it; tests can provide their own.
+// exit code, the structured results recorded by the callbacks (per-host recap,
+// per-task results and facts) and an error for failures outside the
+// interpreter (setup, transport or a closed worker). The master's worker pool
+// implements it; tests can provide their own.
 type Executor interface {
 	RunPlaybook(ctx context.Context, collection, scope, workingDir string, args ...string) (Result, error)
 }
@@ -265,14 +265,6 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	result, runErr := a.exec.RunPlaybook(ctx, target.Name, sshScope, pb.WorkingDir, pb.ArgsWithLimit(check, limit)...)
 	finished := time.Now().UTC()
 
-	output := result.Output
-	if runErr != nil {
-		if output != "" {
-			output += "\n"
-		}
-		output += fmt.Sprintf("[strangle] runner error: %v", runErr)
-	}
-
 	summaries, tasks := result.Hosts, result.Tasks
 	a.logTaskEvents(pb, id, tasks, result.Errors)
 
@@ -281,7 +273,6 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	if ctx.Err() != nil {
 		state = store.RunStateCancelled
 		canceled = true
-		output += "\n[strangle] run canceled"
 	}
 
 	changedHosts, failedHosts := 0, 0
@@ -327,13 +318,10 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 		Hosts:        len(summaries),
 		ChangedHosts: changedHosts,
 		FailedHosts:  failedHosts,
-		Output:       output,
 		State:        state,
 		Canceled:     canceled,
 		Check:        check,
 		Inventory:    pb.Inventory,
-		Logs:         result.Logs,
-		Errors:       result.Errors,
 	}
 
 	// The run has completed: persist its results even if the context was
@@ -360,7 +348,6 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 		"success", run.Success,
 		"hosts", run.Hosts,
 		"duration_ms", run.DurationMS,
-		"playbook_logs", len(result.Logs),
 		"playbook_errors", len(result.Errors),
 	)
 

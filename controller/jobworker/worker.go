@@ -35,9 +35,9 @@ func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi, logger
 	}
 }
 
-// RunPlaybook executes one playbook and returns its exit code, display
-// output, structured results and per-host facts. net/rpc runs each call in
-// its own goroutine; the mutex keeps runs on this worker from overlapping.
+// RunPlaybook executes one playbook and returns its exit code, structured
+// results and per-host facts. net/rpc runs each call in its own goroutine;
+// the mutex keeps runs on this worker from overlapping.
 func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -65,10 +65,8 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	result, err := s.runner.RunDir(req.WorkingDir, req.Args...)
 	reply := RunReply{
 		ExitCode: result.ExitCode,
-		Output:   result.Output,
 		Error:    errorString(err),
 		Facts:    result.Facts,
-		Logs:     result.Logs,
 		Errors:   result.Errors,
 	}
 	for _, h := range result.Hosts {

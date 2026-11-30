@@ -552,42 +552,10 @@ func saveRun(
 		StartedAt: started, FinishedAt: finished,
 		DurationMS: finished.Sub(started).Milliseconds(), ExitCode: exitCode,
 		Success: !fail, Hosts: len(hosts), ChangedHosts: changedHosts,
-		FailedHosts: failedHosts, Output: buildOutput(hostRuns),
-		State: store.RunStateCompleted,
+		FailedHosts: failedHosts,
+		State:       store.RunStateCompleted,
 	}
 	return d.SaveRun(ctx, store.RunInput{Run: run, Hosts: hostRuns, Tasks: tasks, Facts: facts})
-}
-
-func buildOutput(hosts []store.HostRunRecord) string {
-	var b strings.Builder
-	b.WriteString("PLAY [all] **********************************************************\n\n")
-	b.WriteString("TASK [Gathering Facts] ***********************************************\n")
-	for i, h := range hosts {
-		if i >= 20 {
-			break
-		}
-		fmt.Fprintf(&b, "ok: [%s]\n", h.Host)
-	}
-	b.WriteString("\nTASK [Apply configuration] *******************************************\n")
-	for i, h := range hosts {
-		if i >= 20 {
-			break
-		}
-		switch h.Status {
-		case "failed":
-			fmt.Fprintf(&b, "fatal: [%s]: FAILED! => {\"msg\": \"task failed\"}\n", h.Host)
-		case "changed":
-			fmt.Fprintf(&b, "changed: [%s]\n", h.Host)
-		default:
-			fmt.Fprintf(&b, "ok: [%s]\n", h.Host)
-		}
-	}
-	b.WriteString("\nPLAY RECAP ***********************************************************\n")
-	for _, h := range hosts {
-		fmt.Fprintf(&b, "%s : ok=%d changed=%d unreachable=0 failed=%d skipped=%d rescued=0 ignored=0\n",
-			h.Host, h.Ok, h.Changed, h.Failed, h.Skipped)
-	}
-	return b.String()
 }
 
 // writeConfig emits the YAML files the server needs to see the seeded data.

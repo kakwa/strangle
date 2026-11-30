@@ -1,6 +1,6 @@
 // This file holds the structured results of a playbook run and maps the
 // Python objects recorded by the callbacks into Go values. No output text is
-// parsed: the human-readable output is kept for display only.
+// parsed or retained.
 package ansible_playbook_wrapper
 
 import (
@@ -33,27 +33,25 @@ type HostSummary struct {
 	store.TaskCounters
 }
 
-// Result is the outcome of a playbook run. Output is the verbatim Ansible
-// display for the UI; Hosts, Tasks, Logs, Errors and Facts come from Python
-// objects.
+// Result is the outcome of a playbook run. ExitCode comes from the process;
+// Hosts, Tasks, Errors and Facts come from Python objects recorded by the
+// callbacks.
 type Result struct {
 	ExitCode int                        `json:"exit_code"`
-	Output   string                     `json:"output"`
 	Facts    map[string]json.RawMessage `json:"facts,omitempty"`
 	Hosts    []HostSummary              `json:"hosts,omitempty"`
 	Tasks    []TaskResult               `json:"tasks,omitempty"`
-	Logs     []store.PlaybookLog        `json:"logs,omitempty"`
 	Errors   []store.PlaybookLog        `json:"errors,omitempty"`
 }
 
 // readResults converts the task results, per-host recap and playbook-level
-// messages recorded by the strangle_results callback into Go structs. Missing
+// errors recorded by the strangle_results callback into Go structs. Missing
 // or malformed fields are skipped: a callback problem must not fail an
 // otherwise successful run.
-func readResults() (hosts []HostSummary, tasks []TaskResult, logs, errs []store.PlaybookLog) {
+func readResults() (hosts []HostSummary, tasks []TaskResult, errs []store.PlaybookLog) {
 	module := importStore(resultsStoreModule)
 	if module == nil {
-		return nil, nil, nil, nil
+		return nil, nil, nil
 	}
 	defer module.DecRef()
 
@@ -102,9 +100,8 @@ func readResults() (hosts []HostSummary, tasks []TaskResult, logs, errs []store.
 		recorded.DecRef()
 	}
 
-	logs = readPlaybookLogs(module, "logs")
 	errs = readPlaybookLogs(module, "errors")
-	return hosts, tasks, logs, errs
+	return hosts, tasks, errs
 }
 
 // readPlaybookLogs converts one of the callback's play-level message lists to

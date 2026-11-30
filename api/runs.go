@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kakwa/strangle/model"
 	"github.com/labstack/echo/v5"
@@ -151,6 +152,76 @@ func (a *API) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, er
 	return run, nil
 }
 
+// runDetailResponse is the full payload of one run: the run metadata plus the
+// per-task results recorded while it ran. Tasks is never nil; runs without
+// results (queued, or nothing recorded) carry an empty list.
+type runDetailResponse struct {
+	ID           uint64                `json:"id"`
+	Target       string                `json:"target"`
+	Playbook     string                `json:"playbook"`
+	StartedAt    time.Time             `json:"started_at"`
+	FinishedAt   time.Time             `json:"finished_at"`
+	DurationMS   int64                 `json:"duration_ms"`
+	ExitCode     int                   `json:"exit_code"`
+	Success      bool                  `json:"success"`
+	Hosts        int                   `json:"hosts"`
+	ChangedHosts int                   `json:"changed_hosts"`
+	FailedHosts  int                   `json:"failed_hosts"`
+	State        string                `json:"state,omitempty"`
+	Canceled     bool                  `json:"canceled,omitempty"`
+	Check        bool                  `json:"check,omitempty"`
+	Comment      string                `json:"comment,omitempty"`
+	Limit        string                `json:"limit,omitempty"`
+	Inventory    string                `json:"inventory,omitempty"`
+	Tasks        []store.TaskRunRecord `json:"tasks"`
+}
+
+// tasksForHost keeps only the tasks recorded for host. An empty host keeps all
+// tasks; that is what the playbook-scoped URLs use. The run's tasks are stored
+// for every host it touched, so host-scoped URLs must filter them here.
+func tasksForHost(tasks []store.TaskRunRecord, host string) []store.TaskRunRecord {
+	if host == "" {
+		return tasks
+	}
+	filtered := make([]store.TaskRunRecord, 0, len(tasks))
+	for _, t := range tasks {
+		if t.Host == host {
+			filtered = append(filtered, t)
+		}
+	}
+	return filtered
+}
+
+// newRunDetail builds the detail payload from a run record and the per-task
+// results of that run. When host is set, only that host's tasks are kept.
+func newRunDetail(run store.RunRecord, tasks []store.TaskRunRecord, host string) runDetailResponse {
+	tasks = tasksForHost(tasks, host)
+	if tasks == nil {
+		tasks = []store.TaskRunRecord{}
+	}
+	return runDetailResponse{
+		ID: run.ID, Target: run.Target, Playbook: run.Playbook,
+		StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
+		DurationMS: run.DurationMS, ExitCode: run.ExitCode, Success: run.Success,
+		Hosts: run.Hosts, ChangedHosts: run.ChangedHosts, FailedHosts: run.FailedHosts,
+		State: run.State, Canceled: run.Canceled, Check: run.Check,
+		Comment: run.Comment, Limit: run.Limit, Inventory: run.Inventory,
+		Tasks: tasks,
+	}
+}
+
+// runTasksOf loads the per-task results of one already-validated run.
+func (a *API) runTasksOf(c *echo.Context, run store.RunRecord) ([]store.TaskRunRecord, error) {
+	tasks, err := a.Store.RunTasks(c.Request().Context(), run.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, apiStatus(http.StatusNotFound, err)
+		}
+		return nil, apiStatus(http.StatusInternalServerError, err)
+	}
+	return tasks, nil
+}
+
 // TriggerPlaybookRun godoc
 //
 // @ID      post_playbooks_playbook_runs
@@ -225,7 +296,7 @@ func (a *API) PlaybookRuns(c *echo.Context) error {
 // PlaybookRun godoc
 //
 // @ID      get_playbooks_playbook_runs_run
-// @Summary One run of one playbook, including logs and errors
+// @Summary One run of one playbook with its per-task results
 // @Tags    runs
 // @Produce json
 // @Security sessionCookie
@@ -234,7 +305,7 @@ func (a *API) PlaybookRuns(c *echo.Context) error {
 // @Param   collection path string true "Collection (target) name"
 // @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   run path uint64 true "Run ID"
-// @Success 200 {object} store.RunRecord "Run"
+// @Success 200 {object} runDetailResponse "Run with task results"
 // @Failure 400 {object} apiError "invalid run ID"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
@@ -246,7 +317,11 @@ func (a *API) PlaybookRun(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	return c.JSON(http.StatusOK, run)
+	tasks, err := a.runTasksOf(c, run)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, newRunDetail(run, tasks, ""))
 }
 
 // TriggerHostRun godoc
@@ -277,7 +352,7 @@ func (a *API) TriggerHostRun(c *echo.Context) error {
 // HostRun godoc
 //
 // @ID      get_playbooks_playbook_hosts_host_runs_run
-// @Summary One run of one host for one playbook
+// @Summary One run of one host for one playbook with its per-task results
 // @Tags    hosts
 // @Produce json
 // @Security sessionCookie
@@ -287,7 +362,7 @@ func (a *API) TriggerHostRun(c *echo.Context) error {
 // @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   host path string true "Inventory host name"
 // @Param   run path uint64 true "Run ID"
-// @Success 200 {object} store.RunRecord "Run"
+// @Success 200 {object} runDetailResponse "Run with the host's task results"
 // @Failure 400 {object} apiError "invalid run ID"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
@@ -295,11 +370,16 @@ func (a *API) TriggerHostRun(c *echo.Context) error {
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs/{run} [get]
 func (a *API) HostRun(c *echo.Context) error {
-	run, err := a.scopedRunDetail(c, c.Param("host"))
+	host := c.Param("host")
+	run, err := a.scopedRunDetail(c, host)
 	if err != nil {
 		return err
 	}
-	return c.JSON(http.StatusOK, run)
+	tasks, err := a.runTasksOf(c, run)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, newRunDetail(run, tasks, host))
 }
 
 // runTasks lists the per-task results of one run after verifying the scope of
@@ -315,6 +395,7 @@ func (a *API) runTasks(c *echo.Context, host string) error {
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
+	tasks = tasksForHost(tasks, host)
 	if tasks == nil {
 		tasks = []store.TaskRunRecord{}
 	}

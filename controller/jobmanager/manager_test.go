@@ -100,9 +100,8 @@ type fakeHandler struct{}
 
 func (fakeHandler) RunPlaybook(RunArgs) RunReply {
 	return RunReply{
-		Output: "fake output",
-		Hosts:  []HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}}},
-		Tasks:  []TaskOutcome{{Task: "Say hello", Host: "web1", Status: "ok"}},
+		Hosts: []HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1}}},
+		Tasks: []TaskOutcome{{Task: "Say hello", Host: "web1", Status: "ok"}},
 	}
 }
 
@@ -259,8 +258,8 @@ func TestManagerRunPlaybook(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RunPlaybook() error: %v", err)
 		}
-		if result.ExitCode != 0 || result.Output != "fake output" {
-			t.Errorf("RunPlaybook() = (%d, %q), want (0, \"fake output\")", result.ExitCode, result.Output)
+		if result.ExitCode != 0 {
+			t.Errorf("RunPlaybook() exit code = %d, want 0", result.ExitCode)
 		}
 		if len(result.Hosts) != 1 || result.Hosts[0].Host != "web1" || result.Hosts[0].Ok != 1 {
 			t.Errorf("RunPlaybook() hosts = %+v, want web1 with ok=1", result.Hosts)

@@ -45,7 +45,7 @@ func TestCheckModeRun(t *testing.T) {
 		[]cfg.TargetConfig{testTarget(t.TempDir())},
 		executorFunc(func(_ context.Context, _, _, _ string, args ...string) (ansible_playbook_wrapper.Result, error) {
 			gotArgs = args
-			return ansible_playbook_wrapper.Result{Output: "PLAY [all] ***"}, nil
+			return ansible_playbook_wrapper.Result{}, nil
 		}),
 		st, zap.NewNop(),
 	)
@@ -100,7 +100,6 @@ func TestHostLimitFromQueuedRunIsPassedToAnsible(t *testing.T) {
 
 func TestTaskResultsAreKeptForEveryRun(t *testing.T) {
 	result := ansible_playbook_wrapper.Result{
-		Output: "TASK [Install nginx] *******\nchanged: [web1]",
 		Hosts: []ansible_playbook_wrapper.HostSummary{{
 			Host:         "web1",
 			TaskCounters: store.TaskCounters{Changed: 1},
@@ -140,42 +139,6 @@ func TestTaskResultsAreKeptForEveryRun(t *testing.T) {
 			tasks[0].RunID != run.ID {
 			t.Errorf("RunTasks(%d)[0] = %+v", run.ID, tasks[0])
 		}
-	}
-}
-
-func TestPlaybookLogsAndErrorsAreSaved(t *testing.T) {
-	ctx := context.Background()
-	st := testutil.OpenDB(t, "applier-playbook-log")
-	id := uint64(23)
-	if err := st.SaveRun(ctx, store.RunInput{Run: store.RunRecord{
-		ID: id, State: store.RunStateQueued,
-	}}); err != nil {
-		t.Fatalf("seed run: %v", err)
-	}
-	logs := []store.PlaybookLog{
-		{Event: "play_start", Message: "Bootstrap hosts"},
-		{Event: "warning", Message: "deprecated module"},
-	}
-	errs := []store.PlaybookLog{{Event: "error", Message: "Task failed: boom"}}
-	apr := ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{testTarget(t.TempDir())},
-		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
-			return ansible_playbook_wrapper.Result{Logs: logs, Errors: errs}, nil
-		}),
-		st, zap.NewNop(),
-	)
-	if err := apr.Trigger(ansible_playbook_wrapper.WithRunID(ctx, id), "prod", "site"); err != nil {
-		t.Fatalf("Trigger() error: %v", err)
-	}
-	run, err := st.Run(ctx, id)
-	if err != nil {
-		t.Fatalf("Run(%d) error: %v", id, err)
-	}
-	if !slices.Equal(run.Logs, logs) {
-		t.Errorf("run.Logs = %+v, want %+v", run.Logs, logs)
-	}
-	if !slices.Equal(run.Errors, errs) {
-		t.Errorf("run.Errors = %+v, want %+v", run.Errors, errs)
 	}
 }
 

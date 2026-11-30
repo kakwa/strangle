@@ -3,8 +3,9 @@ package store
 import "time"
 
 // RunRecord is one playbook execution. It is both the row of the aggregate
-// runs table and the record the Store exposes; per-host results live in
-// ansible_runs, the aggregate is kept for the run listing APIs.
+// runs table and the record the Store exposes; the aggregate is kept for the
+// run listing APIs. Per-host results live in host_runs and the ordered per-run
+// task outcomes in task_run_results.
 type RunRecord struct {
 	ID           uint64    `gorm:"primaryKey" json:"id"`
 	Target       string    `gorm:"size:255;index" json:"target"`
@@ -17,7 +18,6 @@ type RunRecord struct {
 	Hosts        int       `json:"hosts"`
 	ChangedHosts int       `json:"changed_hosts"`
 	FailedHosts  int       `json:"failed_hosts"`
-	Output       string    `gorm:"type:text" json:"output,omitempty"`
 	State        string    `gorm:"size:32;index" json:"state,omitempty"`
 	// Canceled records when cancellation was requested for the run.
 	Canceled bool `json:"canceled,omitempty"`
@@ -33,11 +33,6 @@ type RunRecord struct {
 	// Inventory is the inventory file/path used by this run. Together with
 	// Target and Playbook it identifies a host's context.
 	Inventory string `gorm:"size:1024" json:"inventory,omitempty"`
-	// Logs and Errors hold playbook-level messages that are not tied to a
-	// host/task result (play banners, warnings, host-less errors). Per-host
-	// task outcomes live in task_run_results instead.
-	Logs   []PlaybookLog `gorm:"type:jsonb;serializer:json" json:"logs,omitempty"`
-	Errors []PlaybookLog `gorm:"type:jsonb;serializer:json" json:"errors,omitempty"`
 }
 
 func (RunRecord) TableName() string { return "runs" }

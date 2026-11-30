@@ -120,9 +120,7 @@ func (c *Client) RunPlaybook(ctx context.Context, collection, scope, workingDir 
 
 	result := ansible.Result{
 		ExitCode: reply.ExitCode,
-		Output:   reply.Output,
 		Facts:    reply.Facts,
-		Logs:     reply.Logs,
 		Errors:   reply.Errors,
 	}
 	for _, h := range reply.Hosts {

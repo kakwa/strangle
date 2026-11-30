@@ -49,7 +49,6 @@ if _strangle_results_store is None:
     _strangle_stores_sys.modules['strangle_results_store'] = _strangle_results_store
 _strangle_results_store.results = []
 _strangle_results_store.summary = []
-_strangle_results_store.logs = []
 _strangle_results_store.errors = []
 
 _strangle_orig_signal = _strangle_signal.signal
@@ -87,7 +86,6 @@ def _strangle_reset_ansible():
     _strangle_facts_store.facts = {}
     _strangle_results_store.results = []
     _strangle_results_store.summary = []
-    _strangle_results_store.logs = []
     _strangle_results_store.errors = []
 
     # Ansible caches parsed CLI args and vault secrets in process-wide
@@ -258,7 +256,7 @@ func (r *Runner) serve(ready chan<- error) {
 }
 
 // Run invokes ansible-playbook with args in the embedded interpreter and
-// returns its exit code and captured output.
+// returns its exit code and the structured results recorded by the callbacks.
 func (r *Runner) Run(args ...string) (Result, error) {
 	return r.RunDir("", args...)
 }
@@ -390,19 +388,10 @@ func run(dir string, args []string) (result Result, err error) {
 		ret.DecRef()
 	}
 
-	buf.CallMethodArgs("flush")
-	inner := buf.GetAttrString("buffer")
-	value := inner.CallMethodArgs("getvalue")
-	if value != nil {
-		result.Output = strings.TrimSpace(cpy.PyUnicode_AsUTF8(value))
-		value.DecRef()
-	}
-	decRef(inner)
-
 	// All structured data comes from the callback modules: reading it while
 	// the interpreter is still on this thread keeps the objects alive for
 	// the conversion and avoids any dependency on the display output.
-	result.Hosts, result.Tasks, result.Logs, result.Errors = readResults()
+	result.Hosts, result.Tasks, result.Errors = readResults()
 	result.Facts = readFacts()
 
 	return result, err

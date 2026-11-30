@@ -41,11 +41,7 @@ func TestStoreSaveRunAndQueries(t *testing.T) {
 	t2 := t1.Add(time.Hour)
 
 	in := store.RunInput{
-		Run: func() store.RunRecord {
-			r := testRun("home", "site.yml", t1)
-			r.Output = "PLAY [all] ***\nfull output\n"
-			return r
-		}(),
+		Run: testRun("home", "site.yml", t1),
 		Hosts: []store.HostRunRecord{
 			{Target: "home", Host: "h1", Status: "changed", Ok: 10, Changed: 2},
 			{Target: "home", Host: "h2", Status: "ok", Ok: 10},
@@ -67,8 +63,8 @@ func TestStoreSaveRunAndQueries(t *testing.T) {
 		t.Error("run ID not assigned")
 	}
 	full, err := s.Run(ctx, runs[0].ID)
-	if err != nil || full.Output != "PLAY [all] ***\nfull output\n" {
-		t.Errorf("Run() = %+v, %v; want the captured output", full, err)
+	if err != nil || full.ID != runs[0].ID {
+		t.Errorf("Run() = %+v, %v; want the stored run", full, err)
 	}
 	if _, err := s.Run(ctx, 999); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("Run(unknown) error = %v, want store.ErrNotFound", err)

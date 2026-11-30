@@ -15,16 +15,23 @@ import (
 	"go.uber.org/zap"
 )
 
-func TestCollectionRunsExposePlaybookLogsAndErrors(t *testing.T) {
+func TestCollectionRunDetailExposesTaskResults(t *testing.T) {
 	st := testutil.OpenDB(t, "api-runs")
 	defer st.Close()
 	ctx := context.Background()
-	logs := []store.PlaybookLog{{Event: "play_start", Message: "Bootstrap hosts"}}
-	errs := []store.PlaybookLog{{Event: "error", Message: "Task failed: boom"}}
-	if err := st.SaveRun(ctx, store.RunInput{Run: store.RunRecord{
-		Target: "home", Playbook: "site", Success: false,
-		Logs: logs, Errors: errs,
-	}}); err != nil {
+	if err := st.SaveRun(ctx, store.RunInput{
+		Run: store.RunRecord{
+			Target: "home", Playbook: "site", Success: false, Hosts: 2, FailedHosts: 1,
+		},
+		Hosts: []store.HostRunRecord{
+			{Host: "web1", Status: "changed", Changed: 1},
+			{Host: "db1", Status: "failed", Failed: 1},
+		},
+		Tasks: []store.TaskStateRecord{
+			{Host: "web1", Task: "Install nginx", Status: "changed", LastDiff: "+nginx"},
+			{Host: "db1", Task: "Install nginx", Status: "failed", LastError: "boom"},
+		},
+	}); err != nil {
 		t.Fatalf("SaveRun(): %v", err)
 	}
 	s := newOrgServer(st)
@@ -34,24 +41,42 @@ func TestCollectionRunsExposePlaybookLogsAndErrors(t *testing.T) {
 		t.Fatalf("GET runs: status = %d, body %s", list.Code, list.Body.String())
 	}
 	runs, _ := decodeList[struct {
-		ID     uint64              `json:"id"`
-		Logs   []store.PlaybookLog `json:"logs"`
-		Errors []store.PlaybookLog `json:"errors"`
+		ID          uint64 `json:"id"`
+		FailedHosts int    `json:"failed_hosts"`
 	}](t, list.Body.Bytes())
-	if len(runs) != 1 || len(runs[0].Logs) != 1 || runs[0].Logs[0].Message != "Bootstrap hosts" {
-		t.Fatalf("runs = %+v, want one run with its playbook log", runs)
+	if len(runs) != 1 || runs[0].FailedHosts != 1 {
+		t.Fatalf("runs = %+v, want one run with its host counts", runs)
 	}
 
 	detail := doGet(t, s, "/api/v1/orgs/default/collections/home/runs/"+strconv.FormatUint(runs[0].ID, 10))
 	if detail.Code != http.StatusOK {
 		t.Fatalf("GET run: status = %d, body %s", detail.Code, detail.Body.String())
 	}
-	var run store.RunRecord
+	var run struct {
+		ID      uint64 `json:"id"`
+		Success bool   `json:"success"`
+		Tasks   []struct {
+			Host   string `json:"host"`
+			Task   string `json:"task"`
+			Status string `json:"status"`
+			Diff   string `json:"diff"`
+			Error  string `json:"error"`
+		} `json:"tasks"`
+	}
 	if err := json.Unmarshal(detail.Body.Bytes(), &run); err != nil {
 		t.Fatalf("decode run: %v", err)
 	}
-	if len(run.Errors) != 1 || run.Errors[0].Message != "Task failed: boom" {
-		t.Errorf("run.Errors = %+v, want the playbook error", run.Errors)
+	if run.ID != runs[0].ID || run.Success {
+		t.Fatalf("run = %+v, want the failed home/site run", run)
+	}
+	if len(run.Tasks) != 2 {
+		t.Fatalf("run.Tasks = %+v, want the two per-task results", run.Tasks)
+	}
+	if run.Tasks[0].Host != "web1" || run.Tasks[0].Status != "changed" || run.Tasks[0].Diff == "" {
+		t.Errorf("run.Tasks[0] = %+v, want web1 changed with a diff", run.Tasks[0])
+	}
+	if run.Tasks[1].Host != "db1" || run.Tasks[1].Status != "failed" || run.Tasks[1].Error == "" {
+		t.Errorf("run.Tasks[1] = %+v, want db1 failed with an error", run.Tasks[1])
 	}
 
 	// A run of another collection is not reachable through this one.
@@ -160,12 +185,19 @@ func TestTriggerPlaybookRunQueuesCommentedRun(t *testing.T) {
 	if detail.Code != http.StatusOK {
 		t.Fatalf("GET playbook run: status = %d, body %s", detail.Code, detail.Body.String())
 	}
-	var detailRun store.RunRecord
+	var detailRun struct {
+		Comment string                `json:"comment"`
+		Limit   string                `json:"limit"`
+		Tasks   []store.TaskRunRecord `json:"tasks"`
+	}
 	if err := json.Unmarshal(detail.Body.Bytes(), &detailRun); err != nil {
 		t.Fatalf("decode run detail: %v", err)
 	}
 	if detailRun.Comment != "deploy hotfix" || detailRun.Limit != "web1" {
 		t.Errorf("detail = %+v, want the trigger metadata", detailRun)
+	}
+	if detailRun.Tasks == nil || len(detailRun.Tasks) != 0 {
+		t.Errorf("detail.Tasks = %v, want an empty task list for a queued run", detailRun.Tasks)
 	}
 	if rec := doGet(t, s, siteRunsPath+"/999999"); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown playbook run status = %d, want 404", rec.Code)
@@ -205,12 +237,19 @@ func TestTriggerHostRunUsesURLHostAsLimit(t *testing.T) {
 	if queued.Code != http.StatusOK {
 		t.Fatalf("GET queued host run: status = %d, body %s", queued.Code, queued.Body.String())
 	}
-	var queuedRun store.RunRecord
+	var queuedRun struct {
+		State string `json:"state"`
+		Limit string `json:"limit"`
+		Tasks []any  `json:"tasks"`
+	}
 	if err := json.Unmarshal(queued.Body.Bytes(), &queuedRun); err != nil {
 		t.Fatalf("decode queued host run: %v", err)
 	}
 	if queuedRun.State != store.RunStateQueued || queuedRun.Limit != "web1" {
 		t.Errorf("queued run = %+v, want queued state and web1 limit", queuedRun)
+	}
+	if queuedRun.Tasks == nil || len(queuedRun.Tasks) != 0 {
+		t.Errorf("queued run tasks = %v, want an empty task list", queuedRun.Tasks)
 	}
 	hostList := doGet(t, s, path+"?limit=10")
 	if hostList.Code != http.StatusOK {
@@ -247,12 +286,22 @@ func TestTriggerHostRunUsesURLHostAsLimit(t *testing.T) {
 	if detail.Code != http.StatusOK {
 		t.Fatalf("GET host run: status = %d, body %s", detail.Code, detail.Body.String())
 	}
-	var detailRun store.RunRecord
+	var detailRun struct {
+		ID    uint64 `json:"id"`
+		Limit string `json:"limit"`
+		Tasks []struct {
+			Host   string `json:"host"`
+			Status string `json:"status"`
+		} `json:"tasks"`
+	}
 	if err := json.Unmarshal(detail.Body.Bytes(), &detailRun); err != nil {
 		t.Fatalf("decode host run detail: %v", err)
 	}
 	if detailRun.ID != out.RunID || detailRun.Limit != "web1" {
 		t.Errorf("host run detail = %+v, want the web1 run", detailRun)
+	}
+	if len(detailRun.Tasks) != 0 {
+		t.Errorf("host run tasks = %+v, want none for a recap-only run", detailRun.Tasks)
 	}
 	if rec := doGet(t, s,
 		"/api/v1/orgs/default/collections/home/playbooks/site/hosts/web2/runs/"+id); rec.Code != http.StatusNotFound {
@@ -268,46 +317,58 @@ func TestRunTasksAreListedWithEnvelope(t *testing.T) {
 	if err := st.CreateRun(ctx, &record); err != nil {
 		t.Fatal(err)
 	}
+	// The run touches two hosts. A host-scoped tasks URL must return only that
+	// host's results; the playbook-scoped URL still returns all of them.
 	if err := st.SaveRun(ctx, store.RunInput{
 		Run: record,
-		Hosts: []store.HostRunRecord{{
-			Host: "web1", Status: "changed", TaskCounters: store.TaskCounters{Changed: 1},
-		}},
-		Tasks: []store.TaskStateRecord{{
-			Target: "home", Host: "web1", Task: "Install nginx", Status: "changed",
-			LastDiff: "--- before\n+++ after", LastRunAt: record.StartedAt,
-		}},
+		Hosts: []store.HostRunRecord{
+			{Host: "web1", Status: "changed", TaskCounters: store.TaskCounters{Changed: 1}},
+			{Host: "web2", Status: "ok", TaskCounters: store.TaskCounters{Ok: 1}},
+		},
+		Tasks: []store.TaskStateRecord{
+			{Target: "home", Host: "web1", Task: "Install nginx", Status: "changed",
+				LastDiff: "--- before\n+++ after", LastRunAt: record.StartedAt},
+			{Target: "home", Host: "web2", Task: "Install nginx", Status: "ok",
+				LastRunAt: record.StartedAt},
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	s := newRunTestServer(t, st, &recordingEnqueuer{})
 	id := strconv.FormatUint(record.ID, 10)
 
-	for _, path := range []string{
-		siteRunsPath + "/" + id + "/tasks?limit=1",
-		"/api/v1/orgs/default/collections/home/playbooks/site/hosts/web1/runs/" + id + "/tasks?limit=1",
-	} {
+	type taskRow struct {
+		ID     uint64 `json:"id"`
+		Host   string `json:"host"`
+		Task   string `json:"task"`
+		Status string `json:"status"`
+		Diff   string `json:"diff"`
+	}
+	getTasks := func(path string) ([]taskRow, testLinks) {
+		t.Helper()
 		rec := doGet(t, s, path)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s: status = %d, body %s", path, rec.Code, rec.Body.String())
 		}
-		tasks, links := decodeList[struct {
-			ID     uint64 `json:"id"`
-			Host   string `json:"host"`
-			Task   string `json:"task"`
-			Status string `json:"status"`
-			Diff   string `json:"diff"`
-		}](t, rec.Body.Bytes())
-		if len(tasks) != 1 || tasks[0].Host != "web1" || tasks[0].Task != "Install nginx" ||
-			tasks[0].Status != "changed" || tasks[0].Diff == "" {
-			t.Fatalf("tasks = %+v, want the web1 nginx task with a diff", tasks)
-		}
-		if links.Limit != 1 || links.Self == "" {
-			t.Errorf("pagination links = %+v, want an envelope", links)
-		}
+		return decodeList[taskRow](t, rec.Body.Bytes())
 	}
 
-	wrongHost := "/api/v1/orgs/default/collections/home/playbooks/site/hosts/web2/runs/" + id + "/tasks"
+	hostPath := "/api/v1/orgs/default/collections/home/playbooks/site/hosts/web1/runs/" + id + "/tasks"
+	tasks, links := getTasks(hostPath + "?limit=1")
+	if len(tasks) != 1 || tasks[0].Host != "web1" || tasks[0].Task != "Install nginx" ||
+		tasks[0].Status != "changed" || tasks[0].Diff == "" {
+		t.Fatalf("host tasks = %+v, want only the web1 nginx task with a diff", tasks)
+	}
+	if links.Limit != 1 || links.Self == "" {
+		t.Errorf("pagination links = %+v, want an envelope", links)
+	}
+
+	allTasks, _ := getTasks(siteRunsPath + "/" + id + "/tasks")
+	if len(allTasks) != 2 {
+		t.Fatalf("playbook tasks = %+v, want both hosts' results", allTasks)
+	}
+
+	wrongHost := "/api/v1/orgs/default/collections/home/playbooks/site/hosts/web3/runs/" + id + "/tasks"
 	if rec := doGet(t, s, wrongHost); rec.Code != http.StatusNotFound {
 		t.Errorf("tasks through wrong host status = %d, want 404", rec.Code)
 	}

@@ -43,10 +43,7 @@ func TestRunner(t *testing.T) {
 			t.Fatalf("Run() error: %v", err)
 		}
 		if result.ExitCode != 0 {
-			t.Errorf("ExitCode = %d, want 0; output:\n%s", result.ExitCode, result.Output)
-		}
-		if !strings.Contains(result.Output, "PLAY RECAP") {
-			t.Errorf("Output does not contain the play recap:\n%s", result.Output)
+			t.Errorf("ExitCode = %d, want 0", result.ExitCode)
 		}
 		if len(result.Hosts) != 1 || result.Hosts[0].Host != "localhost" || result.Hosts[0].Ok != 1 {
 			t.Errorf("Hosts = %+v, want localhost with ok=1", result.Hosts)
@@ -75,11 +72,11 @@ func TestRunner(t *testing.T) {
 			t.Fatalf("Run() error: %v", err)
 		}
 		if result.ExitCode != 0 {
-			t.Fatalf("ExitCode = %d, want 0; output:\n%s", result.ExitCode, result.Output)
+			t.Fatalf("ExitCode = %d, want 0", result.ExitCode)
 		}
 		facts, ok := result.Facts["localhost"]
 		if !ok || !strings.Contains(string(facts), "ansible_hostname") {
-			t.Fatalf("Facts = %v, want ansible_facts for localhost; output:\n%s", result.Facts, result.Output)
+			t.Fatalf("Facts = %v, want ansible_facts for localhost", result.Facts)
 		}
 	})
 
@@ -99,7 +96,7 @@ func TestRunner(t *testing.T) {
 			t.Fatalf("Run() error: %v", err)
 		}
 		if len(result.Facts) != 0 {
-			t.Fatalf("Facts = %v, want no facts; output:\n%s", result.Facts, result.Output)
+			t.Fatalf("Facts = %v, want no facts", result.Facts)
 		}
 	})
 
@@ -110,10 +107,7 @@ func TestRunner(t *testing.T) {
 			t.Fatalf("Run() error: %v", err)
 		}
 		if result.ExitCode != 2 {
-			t.Errorf("ExitCode = %d, want 2; output:\n%s", result.ExitCode, result.Output)
-		}
-		if !strings.Contains(result.Output, "expected failure") {
-			t.Errorf("Output does not contain the failure message:\n%s", result.Output)
+			t.Errorf("ExitCode = %d, want 2", result.ExitCode)
 		}
 		if len(result.Hosts) != 1 || result.Hosts[0].Failed != 1 {
 			t.Errorf("Hosts = %+v, want localhost with failed=1", result.Hosts)
@@ -124,21 +118,12 @@ func TestRunner(t *testing.T) {
 		}
 	})
 
-	t.Run("playbook logs and errors", func(t *testing.T) {
+	t.Run("playbook errors", func(t *testing.T) {
 		args := append([]string{"--diff"}, append(local, failPlaybook)...)
 		result, err := runner.Run(args...)
 		skipIfAnsibleMissing(t, err)
 		if err != nil {
 			t.Fatalf("Run() error: %v", err)
-		}
-		var playStart bool
-		for _, entry := range result.Logs {
-			if entry.Event == "play_start" {
-				playStart = true
-			}
-		}
-		if !playStart {
-			t.Errorf("Logs = %+v, want a play-level log entry", result.Logs)
 		}
 		var displayError bool
 		for _, entry := range result.Errors {
@@ -151,10 +136,10 @@ func TestRunner(t *testing.T) {
 		}
 	})
 
-	// These subtests verify that output is not degraded when playbooks run
-	// repeatedly in the same process: --diff output must appear every time
-	// (the CLI args are rebuilt per run) and repeated error messages must
-	// not be swallowed by Ansible's process-wide display deduplication.
+	// These subtests verify that results are not degraded when playbooks run
+	// repeatedly in the same process: the recorded diff must appear every
+	// time (the CLI args are rebuilt per run) and repeated error messages
+	// must not be swallowed by Ansible's process-wide display deduplication.
 	t.Run("diff", func(t *testing.T) {
 		dest := filepath.Join(dir, "diff.txt")
 		playbook := writePlaybook(t, dir, "diff.yml", `
@@ -172,12 +157,10 @@ func TestRunner(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run() error: %v", err)
 		}
-		if !strings.Contains(result.Output, "--- before") || !strings.Contains(result.Output, "+++ after:") {
-			t.Errorf("Output does not contain the diff block:\n%s", result.Output)
-		}
 		if len(result.Tasks) != 1 || result.Tasks[0].Status != "changed" ||
+			!strings.Contains(result.Tasks[0].Diff, "--- before") ||
 			!strings.Contains(result.Tasks[0].Diff, "marker") {
-			t.Errorf("Tasks = %+v, want one changed task with a diff containing marker", result.Tasks)
+			t.Errorf("Tasks = %+v, want one changed task with a rendered diff containing marker", result.Tasks)
 		}
 	})
 
@@ -197,11 +180,17 @@ func TestRunner(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Run() error: %v", err)
 			}
-			if !strings.Contains(result.Output, "[ERROR]:") {
-				t.Fatalf("Run %d output does not contain the error block:\n%s", i+1, result.Output)
+			var displayError bool
+			for _, entry := range result.Errors {
+				if strings.Contains(entry.Message, "repeat-me failure") {
+					displayError = true
+				}
 			}
-			if !strings.Contains(result.Output, "repeat-me failure") {
-				t.Fatalf("Run %d output does not contain the failure message:\n%s", i+1, result.Output)
+			if !displayError {
+				t.Fatalf("Run %d Errors = %+v, want the play-level failure message", i+1, result.Errors)
+			}
+			if len(result.Tasks) != 1 || !strings.Contains(result.Tasks[0].Error, "repeat-me failure") {
+				t.Fatalf("Run %d Tasks = %+v, want the task error message", i+1, result.Tasks)
 			}
 		}
 	})
@@ -221,7 +210,7 @@ func TestRunner(t *testing.T) {
 			t.Fatalf("Run() error: %v", err)
 		}
 		if result.ExitCode != 0 {
-			t.Fatalf("ExitCode = %d, want 0; output:\n%s", result.ExitCode, result.Output)
+			t.Fatalf("ExitCode = %d, want 0", result.ExitCode)
 		}
 
 		syscall.Kill(os.Getpid(), syscall.SIGTERM)

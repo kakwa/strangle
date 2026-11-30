@@ -79,10 +79,8 @@ func TestInFlightRunStateAndRunnerError(t *testing.T) {
 				t.Fatalf("read in-flight run: %v", err)
 			}
 			stateDuringRun = record.State
-			return ansible_playbook_wrapper.Result{
-				ExitCode: 3,
-				Output:   "TASK [boom] *****\nfatal: boom",
-			}, errors.New("worker socket closed")
+			return ansible_playbook_wrapper.Result{ExitCode: 3},
+				errors.New("worker socket closed")
 		}),
 		st, zap.NewNop(),
 	)
@@ -104,10 +102,6 @@ func TestInFlightRunStateAndRunnerError(t *testing.T) {
 	}
 	if run.State != store.RunStateCompleted || run.Success || run.ExitCode != 3 {
 		t.Errorf("recorded run = %+v, want a completed failed run", run)
-	}
-	if !strings.Contains(run.Output, "fatal: boom") ||
-		!strings.Contains(run.Output, "runner error: worker socket closed") {
-		t.Errorf("output = %q, want both the playbook and runner errors", run.Output)
 	}
 }
 
@@ -139,9 +133,6 @@ func TestCancellationIsRecorded(t *testing.T) {
 	}
 	if !run.Canceled || run.State != store.RunStateCancelled || run.Success {
 		t.Errorf("recorded run = %+v, want a cancelled, unsuccessful run", run)
-	}
-	if !strings.Contains(run.Output, "run canceled") {
-		t.Errorf("output = %q, want the cancellation marker", run.Output)
 	}
 }
 

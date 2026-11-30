@@ -10,6 +10,9 @@ import (
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // TestOrgCollectionSchema checks that collection.yml is mirrored into the
@@ -78,9 +81,10 @@ func TestOrgCollectionSchema(t *testing.T) {
 	}
 }
 
-// TestHostAndAnsibleRunSchema checks the context key of hosts, the jsonb
-// facts column and the per-host run rows with jsonb tasks and stats.
-func TestHostAndAnsibleRunSchema(t *testing.T) {
+// TestHostAndRunSchema checks the context key of hosts, the jsonb facts
+// column, the per-host run rows with their recap counters and the append-only
+// per-run task results.
+func TestHostAndRunSchema(t *testing.T) {
 	ctx := context.Background()
 	dsn := testutil.TestDSN(t, "schema-runs")
 	d, err := store.Open(ctx, dsn)
@@ -113,7 +117,7 @@ func TestHostAndAnsibleRunSchema(t *testing.T) {
 	save("site.yml", now)
 	save("other.yml", now.Add(time.Hour))
 
-	var contexts, linked, runs int
+	var contexts, linked, hostRuns int
 	if err := conn.QueryRow(`SELECT COUNT(*) FROM hosts WHERE name = 'web1'`).Scan(&contexts); err != nil || contexts != 2 {
 		t.Errorf("host contexts = %d, %v; want 2", contexts, err)
 	}
@@ -123,57 +127,40 @@ func TestHostAndAnsibleRunSchema(t *testing.T) {
 		WHERE h.name = 'web1' AND c.name = 'home' AND o.name = 'default'`).Scan(&linked); err != nil || linked != 2 {
 		t.Errorf("linked hosts = %d, %v; want 2", linked, err)
 	}
-	if err := conn.QueryRow(`SELECT COUNT(*) FROM ansible_runs ar
-		JOIN hosts h ON h.id = ar.host_id
-		JOIN runs r ON r.id = ar.run_id
-		WHERE h.name = 'web1' AND r."check" = true`).Scan(&runs); err != nil || runs != 2 {
-		t.Errorf("ansible runs = %d, %v; want 2", runs, err)
-	}
-	// UUIDv7 encodes the creation time in the first 48 bits, so ordering by
-	// id also orders the runs chronologically.
-	var ids []string
-	rows, err := conn.Query(`SELECT ar.id::text FROM ansible_runs ar
-		JOIN hosts h ON h.id = ar.host_id WHERE h.name = 'web1' ORDER BY ar.id`)
-	if err != nil {
-		t.Fatalf("list ansible run ids: %v", err)
-	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			t.Fatalf("scan ansible run id: %v", err)
-		}
-		ids = append(ids, id)
-	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate ansible run ids: %v", err)
-	}
-	if len(ids) != 2 {
-		t.Fatalf("ansible run ids = %v; want 2", ids)
-	}
-	var versions []int
-	for _, id := range ids {
-		versions = append(versions, int(id[14]-'0'))
-	}
-	if versions[0] != 7 || versions[1] != 7 {
-		t.Errorf("ansible run uuid versions = %v; want v7", versions)
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM host_runs hr
+		JOIN hosts h ON h.id = hr.host_id
+		JOIN runs r ON r.id = hr.run_id
+		WHERE h.name = 'web1' AND r."check" = true`).Scan(&hostRuns); err != nil || hostRuns != 2 {
+		t.Errorf("host runs = %d, %v; want 2", hostRuns, err)
 	}
 
-	var tasks, stats, facts string
-	if err := conn.QueryRow(`SELECT tasks::text, stats::text, h.facts::text FROM ansible_runs ar
-		JOIN hosts h ON h.id = ar.host_id
-		WHERE h.playbook = 'site.yml' LIMIT 1`).Scan(&tasks, &stats, &facts); err != nil {
-		t.Fatalf("query ansible run: %v", err)
+	// The recap counters are plain columns of host_runs.
+	var status, facts string
+	var changed int
+	if err := conn.QueryRow(`SELECT hr.status, hr.changed, h.facts::text FROM host_runs hr
+		JOIN hosts h ON h.id = hr.host_id
+		WHERE h.playbook = 'site.yml'`).Scan(&status, &changed, &facts); err != nil {
+		t.Fatalf("query host run: %v", err)
 	}
-	assertContains(t, tasks, `"task":"install nginx"`)
-	assertContains(t, stats, `"changed":1`)
-	// Mode is a run-level field, not repeated in every host's stats blob.
+	if status != "changed" || changed != 1 {
+		t.Errorf("host run = (%q, changed=%d), want (changed, 1)", status, changed)
+	}
+	testutil.AssertJSONEqual(t, json.RawMessage(facts), json.RawMessage(`{"os":"linux"}`))
+
+	// task_run_results is append-only: the same task name reappears in every
+	// run of the host's context.
+	var taskRows int
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM task_run_results tr
+		JOIN hosts h ON h.id = tr.host_id
+		WHERE h.name = 'web1' AND tr.task = 'install nginx'`).Scan(&taskRows); err != nil || taskRows != 2 {
+		t.Errorf("task run results = %d, %v; want 2", taskRows, err)
+	}
+
+	// check is a run-level column on runs, not repeated per host row.
 	var checked int
 	if err := conn.QueryRow(`SELECT COUNT(*) FROM runs WHERE "check" = true`).Scan(&checked); err != nil || checked != 2 {
 		t.Errorf("check runs = %d, %v; want 2", checked, err)
 	}
-	testutil.AssertJSONEqual(t, json.RawMessage(facts), json.RawMessage(`{"os":"linux"}`))
 }
 
 func assertContains(t *testing.T, got, want string) {
@@ -182,5 +169,119 @@ func assertContains(t *testing.T, got, want string) {
 	compact := strings.NewReplacer(": ", ":", ", ", ",").Replace(got)
 	if !strings.Contains(compact, want) {
 		t.Errorf("json %q does not contain %q", got, want)
+	}
+}
+
+// legacyRunRecord mirrors the runs table written by strangle before the run's
+// raw captured output and playbook-level logs/errors were dropped from the
+// schema. It exists only to build a pre-upgrade database fixture.
+type legacyRunRecord struct {
+	ID           uint64 `gorm:"primaryKey"`
+	Target       string `gorm:"size:255"`
+	Playbook     string `gorm:"size:512"`
+	StartedAt    time.Time
+	FinishedAt   time.Time
+	DurationMS   int64
+	ExitCode     int
+	Success      bool
+	Hosts        int
+	ChangedHosts int
+	FailedHosts  int
+	Output       string `gorm:"type:text"`
+	State        string `gorm:"size:32"`
+	Canceled     bool
+	Check        bool
+	Comment      string `gorm:"size:1024"`
+	Limit        string `gorm:"column:host_limit;size:512"`
+	JobID        string `gorm:"size:64"`
+	Inventory    string `gorm:"size:1024"`
+	Logs         string `gorm:"type:text"`
+	Errors       string `gorm:"type:text"`
+}
+
+func (legacyRunRecord) TableName() string { return "runs" }
+
+// TestDropLegacyRunColumns checks that opening a PostgreSQL database created by
+// an older version of strangle — where runs still carried the raw output,
+// playbook-level logs and errors, and the per-host ansible_runs table existed —
+// drops all of that while preserving the stored run rows.
+func TestDropLegacyRunColumns(t *testing.T) {
+	ctx := context.Background()
+	dsn := testutil.TestDSN(t, "schema-legacy")
+
+	raw, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+		Logger:         logger.Default.LogMode(logger.Silent),
+		TranslateError: true,
+	})
+	if err != nil {
+		t.Fatalf("raw postgres open: %v", err)
+	}
+	if err := raw.AutoMigrate(&legacyRunRecord{}); err != nil {
+		t.Fatalf("AutoMigrate legacy runs: %v", err)
+	}
+	if err := raw.Exec(`CREATE TABLE ansible_runs (
+		id UUID PRIMARY KEY,
+		run_id BIGINT NOT NULL,
+		host_id BIGINT NOT NULL,
+		tasks JSONB,
+		stats JSONB)`).Error; err != nil {
+		t.Fatalf("create ansible_runs: %v", err)
+	}
+	now := time.Now().UTC()
+	legacyRun := legacyRunRecord{
+		ID: 1, Target: "home", Playbook: "site.yml",
+		StartedAt: now.Add(-time.Minute), FinishedAt: now,
+		ExitCode: 0, Success: true, Hosts: 1,
+		Output: "PLAY [all] ***\nok: [web1]",
+		Logs:   `[{ "event": "play_start", "message": "Bootstrap hosts" }]`,
+	}
+	if err := raw.Create(&legacyRun).Error; err != nil {
+		t.Fatalf("insert legacy run: %v", err)
+	}
+	if err := raw.Exec(`INSERT INTO ansible_runs (id, run_id, host_id)
+		VALUES ('11111111-1111-1111-1111-111111111111', 1, 1)`).Error; err != nil {
+		t.Fatalf("insert legacy ansible_run: %v", err)
+	}
+	sqlDB, err := raw.DB()
+	if err != nil {
+		t.Fatalf("acquire sql.DB: %v", err)
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatalf("close raw db: %v", err)
+	}
+
+	d, err := store.Open(ctx, dsn)
+	if err != nil {
+		t.Fatalf("store.Open(legacy): %v", err)
+	}
+	defer d.Close()
+	conn := testutil.SQLDB(t, dsn)
+
+	for _, col := range []string{"output", "logs", "errors"} {
+		var n int
+		if err := conn.QueryRow(`SELECT COUNT(*) FROM information_schema.columns
+			WHERE table_name = 'runs' AND column_name = $1`, col).Scan(&n); err != nil {
+			t.Fatalf("inspect runs.%s: %v", col, err)
+		}
+		if n != 0 {
+			t.Errorf("runs.%s still present after upgrade", col)
+		}
+	}
+
+	var tables int
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM information_schema.tables
+		WHERE table_name = 'ansible_runs'`).Scan(&tables); err != nil {
+		t.Fatalf("inspect ansible_runs: %v", err)
+	}
+	if tables != 0 {
+		t.Errorf("ansible_runs table still present after upgrade")
+	}
+
+	run, err := d.Run(ctx, 1)
+	if err != nil {
+		t.Fatalf("Run(1): %v", err)
+	}
+	if run.Target != "home" || run.Playbook != "site.yml" || !run.Success {
+		t.Errorf("legacy run not preserved: %+v", run)
 	}
 }

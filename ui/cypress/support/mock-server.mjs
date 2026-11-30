@@ -197,27 +197,19 @@ function withLastRuns(org, collection, hosts) {
   })
 }
 
-// Collection-level runs carry the playbook-level logs/errors that are not tied
-// to a host/task result. They are the records shown on the Playbooks screen.
+// Collection-level runs are the records shown on the Playbooks screen. Their
+// per-task results (including diffs and errors) live in RUN_TASKS below.
 const COLLECTION_RUNS = {
   'default/alpha': [
     {
       id: 42, playbook: 'web', started_at: iso(30 * MIN), finished_at: iso(30 * MIN - 3800),
       duration_ms: 3800, exit_code: 0, success: true, state: 'completed',
       hosts: 2, failed_hosts: 0,
-      logs: [
-        { event: 'playbook_start', message: 'playbooks/web.yml' },
-        { event: 'play_start', message: 'Configure web servers' },
-        { event: 'warning', message: 'deprecated module: apt' },
-      ],
-      errors: [],
     },
     {
       id: 41, playbook: 'common', started_at: iso(3 * HOUR), finished_at: iso(3 * HOUR - 2100),
       duration_ms: 2100, exit_code: 2, success: false, state: 'completed',
       hosts: 5, failed_hosts: 1,
-      logs: [{ event: 'play_start', message: 'Common setup' }],
-      errors: [{ event: 'error', message: 'Task failed: connection closed' }],
     },
   ],
   'lab/beta': [
@@ -225,8 +217,6 @@ const COLLECTION_RUNS = {
       id: 44, playbook: 'databases', started_at: iso(10 * MIN), finished_at: iso(10 * MIN - 5000),
       duration_ms: 5000, exit_code: 2, success: false, state: 'completed',
       hosts: 1, failed_hosts: 1,
-      logs: [{ event: 'play_start', message: 'Configure databases' }],
-      errors: [{ event: 'error', message: 'Task failed: database unreachable' }],
     },
   ],
 }
@@ -246,7 +236,6 @@ for (const [key, runs] of Object.entries(COLLECTION_RUNS)) {
       check: false,
       comment: '',
       limit: '',
-      output: `PLAY [${run.playbook}] *****\nTASK [Configure] *****\n`,
     })
   }
 }
@@ -272,9 +261,6 @@ for (const [key, runs] of Object.entries(HOST_RUNS)) {
       failed_hosts: run.failed,
       host,
       limit: host,
-      logs: [],
-      errors: [],
-      output: `PLAY [${playbook}] *****\n`,
     })
   }
 }
@@ -317,6 +303,10 @@ const RUN_TASKS = {
     {
       id: 301, run_id: 3, host: 'web-01', task: 'Install nginx', status: 'changed',
       diff: '--- before\n+++ after\n@@ -1 +1 @@\n-absent\n+present',
+      finished_at: iso(30 * MIN),
+    },
+    {
+      id: 302, run_id: 3, host: 'web-02', task: 'Install nginx', status: 'ok',
       finished_at: iso(30 * MIN),
     },
   ],
@@ -578,9 +568,6 @@ function triggerRun(req, res, org, collection, playbook, host) {
       check,
       comment,
       limit,
-      logs: [{ event: 'queued', message: `${playbook}${host ? ` on ${host}` : ''}` }],
-      errors: [],
-      output: '',
     }
     const scopedKey = `${org}/${collection}/${playbook}`
     ;(PLAYBOOK_RUNS[scopedKey] ||= []).unshift(run)
@@ -1024,8 +1011,7 @@ function handleApi(req, res, url) {
     return json(res, id ? 404 : 405, { error: id ? 'unknown run' : 'method not allowed' })
   }
 
-  // Collection-level runs (with playbook-level logs/errors) and the deeper
-  // playbook/host-scoped runs and host keys.
+  // Collection-level runs and the deeper playbook/host-scoped runs and keys.
   const collectionRun = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/runs(?:\/([^/]+))?$/)
   if (collectionRun) {
     const org = decodeURIComponent(collectionRun[1])
@@ -1040,7 +1026,7 @@ function handleApi(req, res, url) {
     if (req.method === 'GET' && collectionRun[3]) {
       const run = runs.find((r) => String(r.id) === collectionRun[3])
       if (!run) return json(res, 404, { error: 'unknown run' })
-      return json(res, 200, { ...run, output: 'PLAY [Configure] *****\n' })
+      return json(res, 200, run)
     }
     return json(res, 405, { error: 'method not allowed' })
   }
@@ -1071,7 +1057,7 @@ function handleApi(req, res, url) {
       const inScope = detail && detail.target === hColl && detail.playbook === playbook
         && hostHasRun(hOrg, hColl, playbook, host, id)
       if (inScope && req.method === 'GET' && tasks) {
-        return json(res, 200, paged(url, RUN_TASKS[id] || []))
+        return json(res, 200, paged(url, (RUN_TASKS[id] || []).filter((t) => t.host === host)))
       }
       if (inScope && req.method === 'GET') {
         return json(res, 200, detail)

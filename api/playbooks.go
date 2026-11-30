@@ -174,35 +174,31 @@ func (a *API) PlaybookFile(c *echo.Context) error {
 	})
 }
 
-// runInfo is the run summary used by the collection run list. The full output
-// is intentionally left out: the detail endpoint serves it on demand.
+// runInfo is the run summary used by the run list endpoints.
 type runInfo struct {
-	ID          uint64              `json:"id"`
-	Playbook    string              `json:"playbook"`
-	StartedAt   time.Time           `json:"started_at"`
-	FinishedAt  time.Time           `json:"finished_at"`
-	DurationMS  int64               `json:"duration_ms"`
-	ExitCode    int                 `json:"exit_code"`
-	Success     bool                `json:"success"`
-	State       string              `json:"state,omitempty"`
-	Hosts       int                 `json:"hosts"`
-	FailedHosts int                 `json:"failed_hosts"`
-	Check       bool                `json:"check,omitempty"`
-	Comment     string              `json:"comment,omitempty"`
-	Limit       string              `json:"limit,omitempty"`
-	Logs        []store.PlaybookLog `json:"logs,omitempty"`
-	Errors      []store.PlaybookLog `json:"errors,omitempty"`
+	ID          uint64    `json:"id"`
+	Playbook    string    `json:"playbook"`
+	StartedAt   time.Time `json:"started_at"`
+	FinishedAt  time.Time `json:"finished_at"`
+	DurationMS  int64     `json:"duration_ms"`
+	ExitCode    int       `json:"exit_code"`
+	Success     bool      `json:"success"`
+	State       string    `json:"state,omitempty"`
+	Hosts       int       `json:"hosts"`
+	FailedHosts int       `json:"failed_hosts"`
+	Check       bool      `json:"check,omitempty"`
+	Comment     string    `json:"comment,omitempty"`
+	Limit       string    `json:"limit,omitempty"`
 }
 
-// newRunInfo copies a run record into the list summary, leaving out the full
-// captured output (which the detail endpoints serve on demand).
+// newRunInfo copies a run record into the list summary.
 func newRunInfo(run store.RunRecord) runInfo {
 	return runInfo{
 		ID: run.ID, Playbook: run.Playbook, StartedAt: run.StartedAt,
 		FinishedAt: run.FinishedAt, DurationMS: run.DurationMS,
 		ExitCode: run.ExitCode, Success: run.Success, State: run.State,
 		Hosts: run.Hosts, FailedHosts: run.FailedHosts, Check: run.Check,
-		Comment: run.Comment, Limit: run.Limit, Logs: run.Logs, Errors: run.Errors,
+		Comment: run.Comment, Limit: run.Limit,
 	}
 }
 
@@ -252,7 +248,7 @@ func (a *API) CollectionRuns(c *echo.Context) error {
 // CollectionRun godoc
 //
 // @ID      get_orgs_org_collections_collection_runs_run
-// @Summary One playbook run of this collection, including logs and errors
+// @Summary One playbook run of this collection with its per-task results
 // @Tags    runs
 // @Produce json
 // @Security sessionCookie
@@ -260,7 +256,7 @@ func (a *API) CollectionRuns(c *echo.Context) error {
 // @Param   org path string true "Organization name"
 // @Param   collection path string true "Collection (target) name"
 // @Param   run path uint64 true "Run ID"
-// @Success 200 {object} store.RunRecord
+// @Success 200 {object} runDetailResponse
 // @Failure 400 {object} apiError "invalid run ID"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
@@ -286,5 +282,9 @@ func (a *API) CollectionRun(c *echo.Context) error {
 	if run.Target != coll {
 		return apiStatus(http.StatusNotFound, store.ErrNotFound)
 	}
-	return c.JSON(http.StatusOK, run)
+	tasks, err := a.runTasksOf(c, run)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, newRunDetail(run, tasks, ""))
 }

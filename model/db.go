@@ -76,9 +76,9 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	}
 
 	// Associations are migrated too: orgs/groups/users (and their join
-	// tables), collections, context-scoped hosts and per-host ansible runs.
+	// tables), collections and context-scoped hosts.
 	if err := gdb.WithContext(ctx).AutoMigrate(
-		&Org{}, &Group{}, &UserRecord{}, &Collection{}, &Host{}, &AnsibleRun{},
+		&Org{}, &Group{}, &UserRecord{}, &Collection{}, &Host{},
 		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &CollectionMemberRecord{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)
@@ -97,6 +97,15 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 		}
 	}
 
+	// AutoMigrate also never drops columns or tables. The run's raw captured
+	// output and playbook-level logs are no longer stored (per-host task
+	// results live in task_run_results), and the per-host ansible_runs table
+	// was superseded by host_runs plus task_run_results. Drop all of it on
+	// every backend; each statement is a no-op on a fresh database.
+	if err := dropLegacyRunColumns(ctx, gdb, d.name); err != nil {
+		return nil, fmt.Errorf("drop legacy run columns: %w", err)
+	}
+
 	// Every installation has the default org, even before the collection
 	// file is loaded. Collections without an explicit org belong to it.
 	if err := gdb.WithContext(ctx).Where("name = ?", cfg.DefaultOrg).
@@ -105,6 +114,44 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	}
 	lg.Infow("database opened", "backend", d.name)
 	return &DB{gdb: gdb, logger: lg}, nil
+}
+
+// dropLegacyRunColumns removes the runs.output, runs.logs and runs.errors
+// columns and the ansible_runs table left over from earlier versions. GORM's
+// AutoMigrate only adds, so these must be dropped by hand. The statements are
+// idempotent: on a fresh install the table never existed (dropped with IF
+// EXISTS) and the columns are guarded by a per-dialect existence check so a
+// first run on a fresh SQLite database does not error on the missing column.
+func dropLegacyRunColumns(ctx context.Context, gdb *gorm.DB, backend string) error {
+	if err := gdb.WithContext(ctx).Exec("DROP TABLE IF EXISTS ansible_runs").Error; err != nil {
+		return fmt.Errorf("drop ansible_runs: %w", err)
+	}
+	if backend == "postgres" {
+		for _, col := range []string{"output", "logs", "errors"} {
+			if err := gdb.WithContext(ctx).Exec(
+				"ALTER TABLE runs DROP COLUMN IF EXISTS " + col).Error; err != nil {
+				return fmt.Errorf("drop runs.%s: %w", col, err)
+			}
+		}
+		return nil
+	}
+	// SQLite has no DROP COLUMN IF EXISTS before 3.35, so check information
+	// first and only drop columns that still exist.
+	for _, col := range []string{"output", "logs", "errors"} {
+		var n int
+		if err := gdb.WithContext(ctx).
+			Raw("SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = ?", col).
+			Scan(&n).Error; err != nil {
+			return fmt.Errorf("inspect runs.%s: %w", col, err)
+		}
+		if n == 0 {
+			continue
+		}
+		if err := gdb.WithContext(ctx).Exec("ALTER TABLE runs DROP COLUMN " + col).Error; err != nil {
+			return fmt.Errorf("drop runs.%s: %w", col, err)
+		}
+	}
+	return nil
 }
 
 // runIDCounter allocates run IDs before the database assigns them. Runs are
@@ -133,22 +180,14 @@ func (d *DB) CreateRun(ctx context.Context, in *RunRecord) error {
 
 // runUpdates lists every mutable run column. The map form updates zero
 // values too, which is what finalizing a run needs.
-//
-// JSON columns need their values serialized here: GORM applies a field's
-// serializer when it reads a struct (Create, Updates(struct)), but a map value
-// is passed to the driver as-is. A []PlaybookLog would then be expanded by pgx
-// into a composite/record, which PostgreSQL rejects for a jsonb column
-// (SQLSTATE 42804). jsonBytes produces one JSON document, matching what the
-// field serializer writes on insert.
 func runUpdates(r RunRecord) map[string]any {
 	return map[string]any{
 		"target": r.Target, "playbook": r.Playbook, "started_at": r.StartedAt,
 		"finished_at": r.FinishedAt, "duration_ms": r.DurationMS, "exit_code": r.ExitCode,
 		"success": r.Success, "hosts": r.Hosts, "changed_hosts": r.ChangedHosts,
-		"failed_hosts": r.FailedHosts, "output": r.Output, "state": r.State,
+		"failed_hosts": r.FailedHosts, "state": r.State,
 		"canceled": r.Canceled, "check": r.Check, "comment": r.Comment,
 		"host_limit": r.Limit, "job_id": r.JobID, "inventory": r.Inventory,
-		"logs": jsonBytes(r.Logs), "errors": jsonBytes(r.Errors),
 	}
 }
 
@@ -179,9 +218,9 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 		// A job is retried when the playbook fails, and its results are saved
 		// before the failure is returned. Finalizing the same run ID again
 		// must replace the earlier attempt's per-run rows: host_runs and
-		// ansible_runs are keyed by run ID, so a plain insert collides. Task
-		// states are the latest-view table and are updated in place below.
-		for _, model := range []any{&HostRun{}, &AnsibleRun{}, &TaskRunResult{}} {
+		// task_run_results are keyed by run ID, so a plain insert collides.
+		// Task states are the latest-view table and are updated in place below.
+		for _, model := range []any{&HostRun{}, &TaskRunResult{}} {
 			if err := tx.Where("run_id = ?", run.ID).Delete(model).Error; err != nil {
 				return fmt.Errorf("clear previous run results: %w", err)
 			}
@@ -304,15 +343,10 @@ func ensureRunHosts(tx *gorm.DB, collectionID uint64, run RunRecord, names []str
 	return ids, nil
 }
 
-// saveHostRecaps writes the per-host recap and per-task snapshot rows, and
-// refreshes each host's latest appearance and facts.
+// saveHostRecaps writes the per-host recap row and refreshes each host's
+// latest appearance and facts. Per-task history is written separately by
+// saveTaskResults.
 func saveHostRecaps(tx *gorm.DB, in RunInput, runID uint64, hostIDs map[string]uint64) error {
-	tasksByHost := map[string][]AnsibleTask{}
-	for _, t := range in.Tasks {
-		tasksByHost[t.Host] = append(tasksByHost[t.Host], AnsibleTask{
-			Task: t.Task, Status: t.Status, Diff: t.LastDiff, Error: t.LastError,
-		})
-	}
 	for _, h := range in.Hosts {
 		status := "ok"
 		switch {
@@ -338,15 +372,6 @@ func saveHostRecaps(tx *gorm.DB, in RunInput, runID uint64, hostIDs map[string]u
 		hr := toHostRunModel(runID, hostID, h)
 		if err := tx.Create(&hr).Error; err != nil {
 			return fmt.Errorf("insert host run: %w", err)
-		}
-		ar := AnsibleRun{
-			RunID:  runID,
-			HostID: hostID,
-			Tasks:  jsonBytes(tasksByHost[h.Host]),
-			Stats:  jsonBytes(AnsibleStats{TaskCounters: h.TaskCounters}),
-		}
-		if err := tx.Create(&ar).Error; err != nil {
-			return fmt.Errorf("insert ansible run: %w", err)
 		}
 	}
 	return nil
@@ -829,7 +854,6 @@ func (d *DB) PruneHosts(ctx context.Context, target string, delay time.Duration)
 		{"host runs", &HostRun{}},
 		{"task results", &TaskRunResult{}},
 		{"task states", &TaskState{}},
-		{"ansible runs", &AnsibleRun{}},
 	} {
 		if err := tx.Where("host_id IN ?", ids).Delete(table.model).Error; err != nil {
 			tx.Rollback()
