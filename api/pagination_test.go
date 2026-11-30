@@ -12,6 +12,25 @@ func paginationRequest(target string) *http.Request {
 	return r
 }
 
+func TestMatchFilter(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  bool
+	}{
+		{query: "", want: true},
+		{query: "?match=", want: true},
+		{query: "?match=web", want: true},
+		{query: "?match=WEB-01", want: true},
+		{query: "?match=%20web%20", want: true},
+		{query: "?match=db", want: false},
+	} {
+		r := paginationRequest("/api/v1/articles" + tc.query)
+		if got := matchFilter(r, "Web-01"); got != tc.want {
+			t.Errorf("matchFilter(%q) = %v, want %v", tc.query, got, tc.want)
+		}
+	}
+}
+
 func TestPaginateFirstNextPrev(t *testing.T) {
 	items := []uint64{100, 99, 98, 97}
 	key := numericKey

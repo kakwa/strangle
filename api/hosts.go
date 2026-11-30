@@ -24,6 +24,36 @@ type hostStatusResponse struct {
 	Host   string `json:"host"`
 }
 
+// syntheticHostRun represents a host-scoped run that has no per-host recap
+// yet. The run's host limit is the only evidence linking it to the host.
+func syntheticHostRun(run store.RunRecord, host string) store.HostRunRecord {
+	status := run.State
+	if status == "" || status == store.RunStateCompleted {
+		status = map[bool]string{true: "ok", false: "failed"}[run.Success]
+	}
+	return store.HostRunRecord{
+		RunID: run.ID, Target: run.Target, Playbook: run.Playbook,
+		Host: host, StartedAt: run.StartedAt,
+		DurationMS: run.DurationMS, ExitCode: run.ExitCode,
+		Success: run.Success, Status: status,
+	}
+}
+
+// mergeLatestRun keeps the newest recap for both the whole host and its
+// playbook. Host lists use it to fold in host-scoped runs from the runs table.
+func mergeLatestRun(record *store.HostRecord, run store.HostRunRecord) {
+	if record.LastRuns == nil {
+		record.LastRuns = make(map[string]store.HostRunRecord)
+	}
+	if current, ok := record.LastRuns[run.Playbook]; !ok || run.RunID > current.RunID {
+		record.LastRuns[run.Playbook] = run
+	}
+	if record.LastRun == nil || run.RunID > record.LastRun.RunID {
+		latest := run
+		record.LastRun = &latest
+	}
+}
+
 // ListHosts godoc
 //
 // @ID      get_orgs_org_collections_collection_hosts
@@ -36,6 +66,7 @@ type hostStatusResponse struct {
 // @Param   collection path string true "Collection (target) name"
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
+// @Param   match query string false "Case-insensitive substring match on host name"
 // @Success 200 {object} hostListResponse "Hosts"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
@@ -59,9 +90,35 @@ func (a *API) ListHosts(c *echo.Context) error {
 	}
 	filtered := make([]store.HostRecord, 0, len(hosts))
 	for _, h := range hosts {
-		if h.Target == coll && targetVisible(allowed, h.Target) {
+		if h.Target == coll && targetVisible(allowed, h.Target) && matchFilter(r, h.Name) {
 			filtered = append(filtered, h)
 		}
+	}
+	// Host-scoped runs can be visible before their per-host recap is saved.
+	// Fold those into the same last_run payload so clients do not have to
+	// probe every host separately.
+	allRuns, err := a.Store.ListRuns(r.Context(), 0)
+	if err != nil {
+		return apiStatus(http.StatusInternalServerError, err)
+	}
+	byName := make(map[string]int, len(filtered))
+	for i := range filtered {
+		byName[filtered[i].Name] = i
+	}
+	for _, run := range allRuns {
+		if run.Limit == "" || run.Target != coll || !targetVisible(allowed, run.Target) {
+			continue
+		}
+		pos, ok := byName[run.Limit]
+		if !ok {
+			continue
+		}
+		synthetic := syntheticHostRun(run, run.Limit)
+		if current, exists := filtered[pos].LastRuns[synthetic.Playbook]; exists &&
+			current.RunID >= synthetic.RunID {
+			continue
+		}
+		mergeLatestRun(&filtered[pos], synthetic)
 	}
 	page, err := paginate(r, filtered, defaultListLimit,
 		func(h store.HostRecord) cursorKey { return stringKey(h.Name) })
@@ -132,16 +189,7 @@ func (a *API) HostRuns(c *echo.Context) error {
 			run.Limit != c.Param("host") || !targetVisible(allowed, run.Target) {
 			continue
 		}
-		status := run.State
-		if status == "" || status == store.RunStateCompleted {
-			status = map[bool]string{true: "ok", false: "failed"}[run.Success]
-		}
-		filtered = append(filtered, store.HostRunRecord{
-			RunID: run.ID, Target: run.Target, Playbook: run.Playbook,
-			Host: c.Param("host"), StartedAt: run.StartedAt,
-			DurationMS: run.DurationMS, ExitCode: run.ExitCode,
-			Success: run.Success, Status: status,
-		})
+		filtered = append(filtered, syntheticHostRun(run, c.Param("host")))
 	}
 	sort.Slice(filtered, func(i, j int) bool { return filtered[i].RunID > filtered[j].RunID })
 	page, err := paginate(r, filtered, 10,

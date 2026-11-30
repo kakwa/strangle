@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   IconActivity,
   IconBook,
@@ -35,7 +35,7 @@ import {
   UnstyledButton,
 } from '@mantine/core'
 import { useMantineColorScheme } from '@mantine/core'
-import { useDisclosure } from '@mantine/hooks'
+import { useDebouncedValue, useDisclosure } from '@mantine/hooks'
 import { CodeBlock, solarizedDark, solarizedLight } from 'react-code-blocks'
 import {
   Link,
@@ -54,8 +54,8 @@ import { createToken, fetchMe, fetchTokens, logout, removeToken } from './auth'
 // Elements is a large bundle; load it only when the API reference is opened.
 const ApiScreen = lazy(() => import('./ApiScreen.jsx'))
 
-const POLL_INTERVAL_MS = 10_000
 const V1 = '/api/v1'
+const PAGE_SIZE = 50
 
 // The only API layout is the versioned, org/collection-scoped one. There are
 // no flat aliases and no global hosts/runs/stats/playbooks endpoints.
@@ -207,6 +207,111 @@ function normalizePlaybooks(value) {
       failed_hosts: Number.isFinite(failedHosts) ? failedHosts : 0,
     }
   })
+}
+
+// usePagedList walks a collection list endpoint with the cursors advertised by
+// the API. `match` is sent to the server so filtering happens before paging;
+// local state keeps every page loaded so far until the scope or filter changes.
+function usePagedList(resource, org, collection, match) {
+  const [items, setItems] = useState([])
+  const [links, setLinks] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [error, setError] = useState(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const inFlight = useRef(false)
+
+  useEffect(() => {
+    setItems([])
+    setLinks(null)
+    setError(null)
+    if (!org || !collection) {
+      setLoading(false)
+      return undefined
+    }
+    let active = true
+    setLoading(true)
+    const qs = new URLSearchParams({ limit: String(PAGE_SIZE) })
+    const needle = match.trim()
+    if (needle) qs.set('match', needle)
+    ;(async () => {
+      try {
+        const res = await fetch(`${collectionPath(org, collection, resource)}?${qs}`)
+        if (!res.ok) throw await requestError(res)
+        const page = await readJSON(res)
+        if (!active) return
+        setItems(resource === 'hosts' ? normalizeHosts(page) : normalizePlaybooks(page))
+        setLinks(asObject(page?._links))
+        setError(null)
+      } catch (err) {
+        if (active) setError(err.message)
+      } finally {
+        if (active) setLoading(false)
+      }
+    })()
+    return () => { active = false }
+  }, [resource, org, collection, match, reloadKey])
+
+  const loadMore = useCallback(async () => {
+    // The ref guards against repeated scroll events racing the state update;
+    // links.next is the API's opaque cursor URL.
+    if (!links?.next || inFlight.current) return
+    inFlight.current = true
+    setLoadingMore(true)
+    try {
+      const res = await fetch(links.next)
+      if (!res.ok) throw await requestError(res)
+      const page = await readJSON(res)
+      const incoming = resource === 'hosts' ? normalizeHosts(page) : normalizePlaybooks(page)
+      setItems((current) => {
+        const seen = new Set(current.map((item) => item.name))
+        const merged = [...current]
+        for (const item of incoming) {
+          if (seen.has(item.name)) continue
+          seen.add(item.name)
+          merged.push(item)
+        }
+        return merged
+      })
+      setLinks(asObject(page?._links))
+      setError(null)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      inFlight.current = false
+      setLoadingMore(false)
+    }
+  }, [links?.next, resource])
+
+  const refresh = useCallback(() => setReloadKey((n) => n + 1), [])
+
+  return {
+    items, loading, loadingMore, error, loadMore, refresh,
+    hasMore: Boolean(links?.has_more && links?.next),
+  }
+}
+
+// A sentinel below the table loads the next page once it scrolls into view.
+// A scroll listener on the capture phase also sees scrolling inside
+// AppShell.Main, which is the element that actually scrolls on these pages.
+// `watch` changes with the item count so a still-visible sentinel keeps loading
+// until it leaves the viewport or the list is exhausted.
+function InfiniteScrollSentinel({ enabled, hasMore, loading, watch, onLoadMore }) {
+  const ref = useRef(null)
+
+  useEffect(() => {
+    const check = () => {
+      if (!enabled || !hasMore || loading || !ref.current) return
+      const rect = ref.current.getBoundingClientRect()
+      if (rect.top <= window.innerHeight && rect.bottom >= 0) onLoadMore()
+    }
+    // Capture catches scroll events from the AppShell.Main scroll container.
+    window.addEventListener('scroll', check, true)
+    check()
+    return () => window.removeEventListener('scroll', check, true)
+  }, [enabled, hasMore, loading, watch, onLoadMore])
+
+  return <div ref={ref} aria-hidden="true" style={{ height: 1 }} />
 }
 
 function playbookNames(detail) {
@@ -453,18 +558,20 @@ function Dashboard({ data }) {
   )
 }
 
-function HostsTable({ hosts, org, collection, playbooks, playbook, onPlaybookChange, onHost, loading }) {
-  const [query, setQuery] = useState('')
-  const [playbookHosts, setPlaybookHosts] = useState([])
-  const [probing, setProbing] = useState(false)
+function HostsTable({
+  hosts, playbooks, playbook, onPlaybookChange, onHost,
+  match, onMatchChange, loadMore, hasMore, loading, loadingMore, listError,
+}) {
+  const [search, setSearch] = useState(match)
+
+  useEffect(() => { setSearch(match) }, [match])
   const options = playbooks.map((pb) => pb.name).filter(Boolean)
   const optionsKey = options.join('\u0000')
-  const hostNamesKey = hosts.map((h) => h.name).join('\u0000')
-  const needle = query.trim().toLowerCase()
-  const visible = hosts.filter(
-    (h) => playbookHosts.includes(h.name)
-      && (!needle || h.name.toLowerCase().includes(needle)),
-  )
+  // last_runs ships with each host, so selecting a playbook no longer needs
+  // one run-history request per row.
+  const visible = hosts.filter((h) => !playbook || Boolean(
+    h.last_runs?.[playbook] || h.last_run?.playbook === playbook,
+  ))
 
   useEffect(() => {
     if (options.length === 0) return
@@ -473,36 +580,8 @@ function HostsTable({ hosts, org, collection, playbooks, playbook, onPlaybookCha
     }
   }, [optionsKey, playbook, onPlaybookChange])
 
-  useEffect(() => {
-    setPlaybookHosts([])
-    if (!org || !collection || !playbook) {
-      setProbing(false)
-      return undefined
-    }
-    let active = true
-    setProbing(true)
-    ;(async () => {
-      const withRuns = await Promise.all(hosts.map(async (h) => {
-        try {
-          const res = await fetch(
-            playbookHostPath(org, collection, playbook, h.name, 'runs?limit=1'),
-          )
-          if (!res.ok) return false
-          return asArray(await readJSON(res)).length > 0
-        } catch {
-          return false
-        }
-      }))
-      if (active) {
-        setPlaybookHosts(hosts.filter((_, index) => withRuns[index]).map((h) => h.name))
-        setProbing(false)
-      }
-    })()
-    return () => { active = false }
-  }, [org, collection, playbook, hostNamesKey])
-
   return (
-    <Card withBorder>
+    <Card withBorder style={{ overflow: 'visible' }}>
       <Group justify="space-between" mb="md" wrap="wrap">
         <Group gap="sm" align="flex-end">
           <NativeSelect
@@ -514,17 +593,21 @@ function HostsTable({ hosts, org, collection, playbooks, playbook, onPlaybookCha
             disabled={options.length === 0}
             style={{ minWidth: 220 }}
           />
-          {probing && <Loader size="sm" aria-label="Loading hosts for playbook" />}
         </Group>
         <Input
           aria-label="Search hosts by name"
           placeholder="Search hosts by name"
           leftSection={<IconSearch size={14} />}
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
+          value={search}
+          onChange={(event) => {
+            const value = event.currentTarget.value
+            setSearch(value)
+            onMatchChange(value)
+          }}
           style={{ width: 220 }}
         />
       </Group>
+      {listError && <Alert color="red" mb="sm" title="Could not load hosts">{listError}</Alert>}
       <Table>
         <Table.Thead>
           <Table.Tr>
@@ -551,7 +634,7 @@ function HostsTable({ hosts, org, collection, playbooks, playbook, onPlaybookCha
                 </Group>
               </Table.Td>
               <Table.Td><StatusBadge status={h.last_status} /></Table.Td>
-              <Table.Td>{fmtAgo(h.last_run_at)}</Table.Td>
+              <Table.Td>{fmtAgo(h.last_run?.started_at || h.last_run_at)}</Table.Td>
               <Table.Td>{h.last_change_at ? fmtAgo(h.last_change_at) : '—'}</Table.Td>
             </Table.Tr>
           ))}
@@ -560,24 +643,35 @@ function HostsTable({ hosts, org, collection, playbooks, playbook, onPlaybookCha
               <Table.Td colSpan={6}>
                 {loading
                 ? 'Loading hosts…'
-                : probing
-                  ? `Loading hosts for ${playbook || 'this playbook'}…`
-                  : options.length === 0
-                    ? 'No playbooks configured for this collection'
-                    : playbookHosts.length === 0
-                      ? `No hosts have runs in ${playbook} yet`
-                      : 'No hosts in this collection'}
+                : options.length === 0
+                  ? 'No playbooks configured for this collection'
+                  : search.trim()
+                    ? `No hosts matching “${search.trim()}”`
+                    : `No hosts have runs in ${playbook || 'this playbook'} yet`}
               </Table.Td>
             </Table.Tr>
           )}
         </Table.Tbody>
       </Table>
+      {loadingMore && (
+        <Group justify="center" py="sm">
+          <Loader size="sm" aria-label="Loading more hosts" />
+        </Group>
+      )}
+      <InfiniteScrollSentinel
+        enabled={!loading}
+        hasMore={hasMore}
+        loading={loading || loadingMore}
+        watch={hosts.length}
+        onLoadMore={loadMore}
+      />
     </Card>
   )
 }
 
 function PlaybooksView({
   org, collection, playbooks, loading, hostHrefForPlaybook, runHref, onNavigate,
+  match, onMatchChange, loadMore, hasMore, loadingMore, listError, onRefresh,
 }) {
   const [selection, setSelection] = useState(null)
   const [file, setFile] = useState(null)
@@ -587,6 +681,9 @@ function PlaybooksView({
   const [busy, setBusy] = useState('')
   const [actionError, setActionError] = useState(null)
   const [notice, setNotice] = useState(null)
+  const [search, setSearch] = useState(match)
+
+  useEffect(() => { setSearch(match) }, [match])
 
   const openFile = (playbook, kind, label) =>
     setSelection({ playbook, kind, label })
@@ -607,6 +704,7 @@ function PlaybooksView({
     try {
       const result = await triggerRun(playbookPath(org, collection, playbook, 'runs'), comment.trim())
       setNotice(`Run #${result.run_id} queued for ${playbook}`)
+      onRefresh()
     } catch (err) {
       setActionError(err.message)
     } finally {
@@ -658,18 +756,38 @@ function PlaybooksView({
   )
 
   return (
-    <Card withBorder style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+    <Card
+      withBorder
+      style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'visible' }}
+    >
       <Group justify="space-between" mb="sm" wrap="wrap">
         <Title order={4}>Playbooks</Title>
-        <Input
-          aria-label="Run comment"
-          placeholder="Comment for the next run (optional)"
-          leftSection={<IconPlayerPlay size={14} />}
-          value={comment}
-          onChange={(event) => setComment(event.currentTarget.value)}
-          style={{ width: 280 }}
-        />
+        <Group gap="sm" wrap="wrap">
+          <Input
+            aria-label="Search playbooks by name"
+            placeholder="Search playbooks by name"
+            leftSection={<IconSearch size={14} />}
+            value={search}
+            onChange={(event) => {
+              const value = event.currentTarget.value
+              setSearch(value)
+              onMatchChange(value)
+            }}
+            style={{ width: 220 }}
+          />
+          <Input
+            aria-label="Run comment"
+            placeholder="Comment for the next run (optional)"
+            leftSection={<IconPlayerPlay size={14} />}
+            value={comment}
+            onChange={(event) => setComment(event.currentTarget.value)}
+            style={{ width: 280 }}
+          />
+        </Group>
       </Group>
+      {listError && (
+        <Alert color="red" mb="sm" title="Could not load playbooks">{listError}</Alert>
+      )}
       {actionError && (
         <Alert color="red" mb="sm" title="Could not trigger run">{actionError}</Alert>
       )}
@@ -760,12 +878,28 @@ function PlaybooksView({
           {playbooks.length === 0 && (
             <Table.Tr>
               <Table.Td colSpan={6}>
-                {loading ? 'Loading playbooks…' : 'No playbooks configured for this collection'}
+                {loading
+                  ? 'Loading playbooks…'
+                  : search.trim()
+                    ? `No playbooks matching “${search.trim()}”`
+                    : 'No playbooks configured for this collection'}
               </Table.Td>
             </Table.Tr>
           )}
         </Table.Tbody>
       </Table>
+      {loadingMore && (
+        <Group justify="center" py="sm">
+          <Loader size="sm" aria-label="Loading more playbooks" />
+        </Group>
+      )}
+      <InfiniteScrollSentinel
+        enabled={!loading}
+        hasMore={hasMore}
+        loading={loading || loadingMore}
+        watch={playbooks.length}
+        onLoadMore={loadMore}
+      />
 
       {selection && (
         <Card
@@ -853,17 +987,9 @@ function HostDetail({ host, record, org, collection, playbooks, runHref, onBack 
     setError(null)
     if (!org || !collection || !playbook) return undefined
     let active = true
-    const hasRuns = async (name) => {
-      try {
-        const res = await fetch(
-          playbookHostPath(org, collection, name, host, 'runs?limit=1'),
-        )
-        if (!res.ok) return false
-        return asArray(await readJSON(res)).length > 0
-      } catch {
-        return false
-      }
-    }
+    const hasRuns = (name) => Boolean(
+      record?.last_runs?.[name] || record?.last_run?.playbook === name,
+    )
     const refresh = async () => {
       try {
         const res = await fetch(
@@ -896,11 +1022,7 @@ function HostDetail({ host, record, org, collection, playbooks, runHref, onBack 
       }
     }
     refresh()
-    const id = setInterval(refresh, POLL_INTERVAL_MS)
-    return () => {
-      active = false
-      clearInterval(id)
-    }
+    return () => { active = false }
   }, [org, collection, playbook, host, manualPlaybook, autoChecked, optionsKey, refreshKey])
 
   const facts = parseFacts(record?.facts)
@@ -1101,11 +1223,7 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
       }
     }
     refresh()
-    const id = setInterval(refresh, POLL_INTERVAL_MS)
-    return () => {
-      active = false
-      clearInterval(id)
-    }
+    return () => { active = false }
   }, [org, collection, scope, host, runID, loading])
 
   const loadMore = async () => {
@@ -1286,11 +1404,19 @@ function SSHView({ org, collection, hosts, playbooks }) {
 
   const playbookOptions = playbooks.map((pb) => pb.name).filter(Boolean)
   const hostOptions = [...new Set(hosts.flatMap((h) => [h.ip, h.name]).filter(Boolean))]
+  const playbookOptionsKey = playbookOptions.join('\u0000')
+  const hostOptionsKey = hostOptions.join('\u0000')
 
+  // Lists load asynchronously, so a selection made for a previous scope may
+  // briefly be stale. Move it to the first option of the current collection.
   useEffect(() => {
-    if (!playbook && playbookOptions.length > 0) setPlaybook(playbookOptions[0])
-    if (!host && hostOptions.length > 0) setHost(hostOptions[0])
-  }, [playbookOptions, host, hostOptions, playbook])
+    if (playbookOptions.length === 0) return
+    if (!playbookOptions.includes(playbook)) setPlaybook(playbookOptions[0])
+  }, [playbookOptionsKey, playbook])
+  useEffect(() => {
+    if (hostOptions.length === 0) return
+    if (!hostOptions.includes(host)) setHost(hostOptions[0])
+  }, [hostOptionsKey, host])
 
   useEffect(() => {
     setKeys([])
@@ -1311,11 +1437,7 @@ function SSHView({ org, collection, hosts, playbooks }) {
       }
     }
     refresh()
-    const id = setInterval(refresh, POLL_INTERVAL_MS)
-    return () => {
-      active = false
-      clearInterval(id)
-    }
+    return () => { active = false }
   }, [org, collection, playbook, host])
 
   const decide = async (status, key) => {
@@ -1767,7 +1889,6 @@ function AppInner({ onLogout }) {
   const [orgs, setOrgs] = useState(null)
   const [collectionData, setCollectionData] = useState({})
   const [error, setError] = useState(null)
-  const [tick, setTick] = useState(0)
   const [mobileOpened, { toggle: toggleMobile, close: closeMobile }] =
     useDisclosure(false)
   const [navCollapsed, { toggle: toggleNav }] = useDisclosure(false)
@@ -1781,8 +1902,20 @@ function AppInner({ onLogout }) {
   const scopeKey = `${selectedOrg}/${selectedCollection}`
   const current = collectionData[scopeKey]
   const scopeLoaded = Boolean(current)
-  const hosts = current?.hosts || []
-  const playbooks = current?.playbooks || []
+  const match = params.get('match') || ''
+  const [debouncedMatch] = useDebouncedValue(match, 250)
+  // The search input is the URL's `match` parameter. Keep it scoped to the
+  // list page so selectors on other screens still see the whole collection.
+  const hostsPage = usePagedList(
+    'hosts', selectedOrg, selectedCollection,
+    location.pathname === '/hosts' ? debouncedMatch : '',
+  )
+  const playbooksPage = usePagedList(
+    'playbooks', selectedOrg, selectedCollection,
+    location.pathname === '/playbooks' ? debouncedMatch : '',
+  )
+  const hosts = hostsPage.items
+  const playbooks = playbooksPage.items
 
   // /api/v1/orgs is the single discovery read; it already carries each org's
   // collections. No stats endpoint and no extra per-org collection listing is
@@ -1804,12 +1937,7 @@ function AppInner({ onLogout }) {
 
   useEffect(() => {
     refreshOrgs()
-  }, [refreshOrgs, tick])
-
-  useEffect(() => {
-    const id = setInterval(() => setTick((n) => n + 1), POLL_INTERVAL_MS)
-    return () => clearInterval(id)
-  }, [])
+  }, [refreshOrgs])
 
   // Fill the URL with a valid scope once orgs are known, and repair stale
   // deep links (an org/collection that no longer exists).
@@ -1868,7 +1996,7 @@ function AppInner({ onLogout }) {
       }
     })()
     return () => { active = false }
-  }, [orgs, tick])
+  }, [orgs])
 
   const setScope = (org, collection) => {
     const next = new URLSearchParams(params)
@@ -1878,6 +2006,7 @@ function AppInner({ onLogout }) {
     else next.delete('collection')
     next.delete('playbook')
     next.delete('host')
+    next.delete('match')
     setParams(next)
   }
 
@@ -1887,6 +2016,15 @@ function AppInner({ onLogout }) {
     else next.delete('playbook')
     setParams(next, { replace })
   }
+
+  const setMatch = useCallback((value) => {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (value) next.set('match', value)
+      else next.delete('match')
+      return next
+    }, { replace: true })
+  }, [setParams])
 
   // Navigation keeps the current scope so switching sections does not lose
   // the selected collection.
@@ -1914,12 +2052,17 @@ function AppInner({ onLogout }) {
   }
   const goSection = (label) => {
     closeMobile()
-    if (label === 'Hosts') navigate(withScope('/hosts'))
-    else if (label === 'Playbooks') navigate(withScope('/playbooks'))
-    else if (label === 'Tokens') navigate(withScope('/tokens'))
-    else if (label === 'SSH') navigate(withScope('/ssh'))
-    else if (label === 'API') navigate(withScope('/api-spec'))
-    else navigate(withScope('/'))
+    // A name filter belongs to one list page; do not carry it to another one.
+    const next = new URLSearchParams(location.search)
+    next.delete('match')
+    const query = next.toString()
+    const target = (path) => `${path}${query ? `?${query}` : ''}`
+    if (label === 'Hosts') navigate(target('/hosts'))
+    else if (label === 'Playbooks') navigate(target('/playbooks'))
+    else if (label === 'Tokens') navigate(target('/tokens'))
+    else if (label === 'SSH') navigate(target('/ssh'))
+    else if (label === 'API') navigate(target('/api-spec'))
+    else navigate(target('/'))
   }
 
   if (orgs === null && !error) {
@@ -1997,13 +2140,17 @@ function AppInner({ onLogout }) {
               element={
                 <HostsTable
                   hosts={hosts}
-                  org={selectedOrg}
-                  collection={selectedCollection}
                   playbooks={playbooks}
                   playbook={params.get('playbook') || ''}
                   onPlaybookChange={setPlaybook}
                   onHost={openHost}
-                  loading={!scopeLoaded}
+                  match={match}
+                  onMatchChange={setMatch}
+                  loadMore={hostsPage.loadMore}
+                  hasMore={hostsPage.hasMore}
+                  listError={hostsPage.error}
+                  loading={hostsPage.loading || !scopeLoaded}
+                  loadingMore={hostsPage.loadingMore}
                 />
               }
             />
@@ -2016,7 +2163,7 @@ function AppInner({ onLogout }) {
                   collection={selectedCollection}
                   playbooks={playbooks}
                   runHref={runHref}
-                  loading={!scopeLoaded}
+                  loading={hostsPage.loading || !scopeLoaded}
                   onBack={() => navigate(withScope('/hosts'))}
                 />
               }
@@ -2032,6 +2179,14 @@ function AppInner({ onLogout }) {
                   hostHrefForPlaybook={hostHrefForPlaybook}
                   runHref={runHref}
                   onNavigate={closeMobile}
+                  match={match}
+                  onMatchChange={setMatch}
+                  loadMore={playbooksPage.loadMore}
+                  hasMore={playbooksPage.hasMore}
+                  listError={playbooksPage.error}
+                  loading={playbooksPage.loading || !scopeLoaded}
+                  loadingMore={playbooksPage.loadingMore}
+                  onRefresh={playbooksPage.refresh}
                 />
               }
             />
@@ -2042,7 +2197,7 @@ function AppInner({ onLogout }) {
                   org={selectedOrg}
                   collection={selectedCollection}
                   playbooks={playbooks}
-                  loading={!scopeLoaded}
+                  loading={playbooksPage.loading || !scopeLoaded}
                   onBack={() => navigate(params.get('host')
                     ? withScope(`/hosts/${encodeURIComponent(params.get('host'))}`)
                     : withScope('/playbooks'))}

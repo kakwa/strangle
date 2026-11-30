@@ -110,6 +110,61 @@ describe('Playbooks', () => {
     cy.get('.react-syntax-highlighter-line-number').should('have.length.at.least', 3)
   })
 
+  it('loads more playbooks while scrolling and filters them on the server', () => {
+    const all = Array.from({ length: 60 }, (_, i) => {
+      const name = `pb-${String(i).padStart(2, '0')}`
+      return { name, playbook: `playbooks/${name}.yml`, inventory: 'inventory/hosts' }
+    })
+    cy.intercept('GET', '/api/v1/orgs/default/collections/alpha/playbooks*', (req) => {
+      req.alias = req.query.cursor
+        ? 'cursorPlaybookPages'
+        : req.query.match ? 'matchedPlaybookPages' : 'playbookPages'
+      // Force several pages even though the UI asks for 50 rows at a time.
+      const limit = Math.min(Number(req.query.limit) || 50, 20)
+      const match = String(req.query.match || '').toLowerCase()
+      const list = match ? all.filter((pb) => pb.name.toLowerCase().includes(match)) : all
+      const offset = Number(req.query.cursor) || 0
+      const data = list.slice(offset, offset + limit)
+      const nextOffset = offset + data.length < list.length ? offset + data.length : null
+      const next = new URL(req.url)
+      if (nextOffset === null) next.searchParams.delete('cursor')
+      else next.searchParams.set('cursor', String(nextOffset))
+      req.reply({
+        statusCode: 200,
+        body: {
+          data,
+          _links: {
+            limit,
+            has_more: nextOffset !== null,
+            self: req.url,
+            first: '',
+            next: nextOffset === null ? '' : next.toString(),
+            prev: '',
+            next_qs: {},
+            prev_qs: {},
+          },
+        },
+      })
+    }).as('playbookPages')
+
+    cy.visit('/playbooks?org=default&collection=alpha')
+    cy.wait('@playbookPages')
+    cy.contains('td', 'pb-00')
+    cy.contains('td', 'pb-19')
+    cy.contains('td', 'pb-20').should('not.exist')
+
+    cy.get('.mantine-AppShell-main').scrollTo('bottom')
+    cy.wait('@cursorPlaybookPages')
+    cy.contains('td', 'pb-20')
+    cy.contains('td', 'pb-39')
+
+    cy.get('input[aria-label="Search playbooks by name"]').type('PB-5')
+    cy.location('search').should('contain', 'match=PB-5')
+    cy.wait('@matchedPlaybookPages').its('request.query.match').should('eq', 'PB-5')
+    cy.contains('td', 'pb-50')
+    cy.contains('td', 'pb-00').should('not.exist')
+  })
+
   it('switches to another collection and shows its playbooks', () => {
     selectOrg('lab')
     selectCollection('beta')

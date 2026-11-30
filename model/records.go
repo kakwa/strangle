@@ -34,6 +34,11 @@ type HostRecord struct {
 	// Facts is the latest ansible_facts blob collected for this host. It is
 	// replaced only by a later run that actually returned facts.
 	Facts json.RawMessage `json:"facts,omitempty"`
+	// LastRun is the newest recap line for this host, across all playbooks.
+	// LastRuns keeps the newest line per playbook so a client can select a
+	// playbook without one run lookup per host.
+	LastRun  *HostRunRecord           `json:"last_run,omitempty"`
+	LastRuns map[string]HostRunRecord `json:"last_runs,omitempty"`
 }
 
 // TaskCounters is the recap shared by the host_runs table and the stats blob

@@ -428,37 +428,137 @@ func (d *DB) Run(ctx context.Context, id uint64) (RunRecord, error) {
 func (d *DB) ListHosts(ctx context.Context) ([]HostRecord, error) {
 	// The collection name is the target exposed by the APIs; it is not stored
 	// on hosts anymore, so the host view joins collections to get it.
-	type hostRow struct {
+	type hostWithRunRow struct {
 		Host
-		Target string `gorm:"column:target"`
+		Target         string     `gorm:"column:target"`
+		RunID          *uint64    `gorm:"column:last_run_id"`
+		RunPlaybook    *string    `gorm:"column:last_run_playbook"`
+		RunStartedAt   *time.Time `gorm:"column:last_run_started_at"`
+		RunDurationMS  *int64     `gorm:"column:last_run_duration_ms"`
+		RunExitCode    *int       `gorm:"column:last_run_exit_code"`
+		RunSuccess     *bool      `gorm:"column:last_run_success"`
+		RunStatus      *string    `gorm:"column:last_run_status"`
+		RunOk          *int       `gorm:"column:last_run_ok"`
+		RunChanged     *int       `gorm:"column:last_run_changed"`
+		RunFailed      *int       `gorm:"column:last_run_failed"`
+		RunUnreachable *int       `gorm:"column:last_run_unreachable"`
+		RunSkipped     *int       `gorm:"column:last_run_skipped"`
+		RunRescued     *int       `gorm:"column:last_run_rescued"`
+		RunIgnored     *int       `gorm:"column:last_run_ignored"`
 	}
-	var hosts []hostRow
+	var rows []hostWithRunRow
 	// The same hostname can have one row per playbook/inventory context; the
 	// host view only shows its latest appearance per collection. ROW_NUMBER is
 	// used instead of PostgreSQL's SELECT DISTINCT ON so the query is portable
 	// to SQLite. (last_run_at IS NULL) DESC mirrors PostgreSQL's default
-	// NULLS-FIRST ordering for a DESC column.
+	// NULLS-FIRST ordering for a DESC column. The second CTE picks the newest
+	// recap per playbook in one query, so listing hosts never needs a follow-up
+	// request per host to learn about its runs.
 	if err := d.gdb.WithContext(ctx).
-		Raw(`SELECT h.*
-			FROM (
-				SELECT h.*, c.name AS target,
-					ROW_NUMBER() OVER (
-						PARTITION BY c.name, h.name
-						ORDER BY (h.last_run_at IS NULL) DESC, h.last_run_at DESC, h.id DESC
-					) AS rn
-				FROM hosts h
-				JOIN collections c ON c.id = h.collection_id
-			) h
-			WHERE h.rn = 1
-			ORDER BY h.target, h.name`).
-		Scan(&hosts).Error; err != nil {
+		Raw(`WITH latest_hosts AS (
+				SELECT * FROM (
+					SELECT h.*, c.name AS target,
+						ROW_NUMBER() OVER (
+							PARTITION BY c.name, h.name
+							ORDER BY (h.last_run_at IS NULL) DESC, h.last_run_at DESC, h.id DESC
+						) AS rn
+					FROM hosts h
+					JOIN collections c ON c.id = h.collection_id
+				) h
+				WHERE h.rn = 1
+			), latest_runs AS (
+				SELECT * FROM (
+					SELECT c.name AS target, h.name AS hostname, r.playbook,
+						hr.run_id, hr.status, hr.ok, hr.changed, hr.failed,
+						hr.unreachable, hr.skipped, hr.rescued, hr.ignored,
+						r.started_at, r.duration_ms, r.exit_code, r.success,
+						ROW_NUMBER() OVER (
+							PARTITION BY c.name, h.name, r.playbook
+							ORDER BY r.id DESC
+						) AS rn
+					FROM host_runs hr
+					JOIN hosts h ON h.id = hr.host_id
+					JOIN collections c ON c.id = h.collection_id
+					JOIN runs r ON r.id = hr.run_id
+				) rr
+				WHERE rr.rn = 1
+			)
+			SELECT lh.*,
+				lr.playbook AS last_run_playbook,
+				lr.run_id AS last_run_id,
+				lr.started_at AS last_run_started_at,
+				lr.duration_ms AS last_run_duration_ms,
+				lr.exit_code AS last_run_exit_code,
+				lr.success AS last_run_success,
+				lr.status AS last_run_status,
+				lr.ok AS last_run_ok,
+				lr.changed AS last_run_changed,
+				lr.failed AS last_run_failed,
+				lr.unreachable AS last_run_unreachable,
+				lr.skipped AS last_run_skipped,
+				lr.rescued AS last_run_rescued,
+				lr.ignored AS last_run_ignored
+			FROM latest_hosts lh
+			LEFT JOIN latest_runs lr
+				ON lr.target = lh.target AND lr.hostname = lh.name
+			ORDER BY lh.target, lh.name, lr.playbook`).
+		Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	out := make([]HostRecord, 0, len(hosts))
-	for _, h := range hosts {
-		out = append(out, fromHostModel(h.Host, h.Target))
+	out := make([]HostRecord, 0, len(rows))
+	index := make(map[string]int, len(rows))
+	for _, row := range rows {
+		key := row.Target + "\x00" + row.Name
+		pos, ok := index[key]
+		if !ok {
+			out = append(out, fromHostModel(row.Host, row.Target))
+			pos = len(out) - 1
+			index[key] = pos
+		}
+		if row.RunID == nil {
+			continue
+		}
+		run := HostRunRecord{
+			RunID:      *row.RunID,
+			Target:     row.Target,
+			Host:       row.Name,
+			Playbook:   deref(row.RunPlaybook),
+			StartedAt:  deref(row.RunStartedAt),
+			DurationMS: deref(row.RunDurationMS),
+			ExitCode:   deref(row.RunExitCode),
+			Success:    deref(row.RunSuccess),
+			Status:     deref(row.RunStatus),
+			TaskCounters: TaskCounters{
+				Ok:          deref(row.RunOk),
+				Changed:     deref(row.RunChanged),
+				Failed:      deref(row.RunFailed),
+				Unreachable: deref(row.RunUnreachable),
+				Skipped:     deref(row.RunSkipped),
+				Rescued:     deref(row.RunRescued),
+				Ignored:     deref(row.RunIgnored),
+			},
+		}
+		record := &out[pos]
+		if record.LastRuns == nil {
+			record.LastRuns = make(map[string]HostRunRecord)
+		}
+		record.LastRuns[run.Playbook] = run
+		if record.LastRun == nil || run.RunID > record.LastRun.RunID {
+			latest := run
+			record.LastRun = &latest
+		}
 	}
 	return out, nil
+}
+
+// deref turns a nullable scan column into its zero value when the SQL join
+// produced no matching run.
+func deref[T any](p *T) T {
+	if p == nil {
+		var zero T
+		return zero
+	}
+	return *p
 }
 
 func (d *DB) HostRuns(ctx context.Context, host string, limit int) ([]HostRunRecord, error) {

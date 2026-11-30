@@ -89,6 +89,12 @@ func TestStoreSaveRunAndQueries(t *testing.T) {
 	if byName["h1"].LastChangeAt == nil || !byName["h1"].LastChangeAt.Equal(t1) {
 		t.Errorf("h1.LastChangeAt = %v, want %v", byName["h1"].LastChangeAt, t1)
 	}
+	if run := byName["h1"].LastRun; run == nil || run.RunID != runs[0].ID || run.Playbook != "site.yml" {
+		t.Errorf("h1.LastRun = %+v, want the site.yml recap", run)
+	}
+	if last := byName["h1"].LastRuns["site.yml"]; last.RunID != runs[0].ID {
+		t.Errorf("h1.LastRuns[site.yml] = %+v, want run %d", last, runs[0].ID)
+	}
 	if _, ok := byName["h3"]; ok {
 		t.Error("h3 was never in the recap, want no host row")
 	}
@@ -241,6 +247,50 @@ func TestStoreFactsAreRefreshedOnlyWhenPresent(t *testing.T) {
 		t.Fatalf("SaveRun() with updated facts: %v", err)
 	}
 	testutil.AssertJSONEqual(t, host().Facts, updated)
+}
+
+func TestStoreListHostsLastRunsByPlaybook(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	defer s.Close()
+
+	t1 := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Hour)
+	for _, in := range []store.RunInput{
+		{
+			Run:   testRun("home", "site.yml", t1),
+			Hosts: []store.HostRunRecord{{Host: "web1", Status: "ok", Ok: 1}},
+		},
+		{
+			Run:   testRun("home", "common.yml", t2),
+			Hosts: []store.HostRunRecord{{Host: "web1", Status: "changed", Changed: 2}},
+		},
+	} {
+		if err := s.SaveRun(ctx, in); err != nil {
+			t.Fatalf("SaveRun(%s): %v", in.Run.Playbook, err)
+		}
+	}
+
+	hosts, err := s.ListHosts(ctx)
+	if err != nil || len(hosts) != 1 {
+		t.Fatalf("ListHosts() = %v, %v", hosts, err)
+	}
+	record := hosts[0]
+	if len(record.LastRuns) != 2 {
+		t.Fatalf("LastRuns = %+v, want one entry per playbook", record.LastRuns)
+	}
+	if record.LastRuns["site.yml"].Status != "ok" {
+		t.Errorf("site.yml last run = %+v, want ok", record.LastRuns["site.yml"])
+	}
+	if record.LastRuns["common.yml"].Status != "changed" {
+		t.Errorf("common.yml last run = %+v, want changed", record.LastRuns["common.yml"])
+	}
+	if record.LastRun == nil || record.LastRun.Playbook != "common.yml" {
+		t.Errorf("LastRun = %+v, want the newer common.yml recap", record.LastRun)
+	}
+	if record.LastRun.Changed != 2 || record.LastRun.DurationMS != int64(len("common.yml")*1000) {
+		t.Errorf("LastRun counters = %+v, want the common.yml recap counters", record.LastRun)
+	}
 }
 
 func TestStoreEmptyCollectionsAreNotNull(t *testing.T) {

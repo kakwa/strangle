@@ -169,6 +169,34 @@ const HOST_RUNS = {
   ],
 }
 
+// The hosts endpoint carries the newest recap per playbook so clients can
+// filter hosts without one run request per row. Derive it from the same run
+// fixtures used by the playbook/host run endpoints.
+function withLastRuns(org, collection, hosts) {
+  return hosts.map((host) => {
+    const runs = []
+    const prefix = `${org}/${collection}/`
+    for (const [key, history] of Object.entries(HOST_RUNS)) {
+      if (!key.startsWith(prefix)) continue
+      const [, , playbook, name] = key.split('/')
+      if (name !== host.name) continue
+      for (const run of history) {
+        runs.push({ ...run, target: collection, playbook })
+      }
+    }
+    runs.sort((a, b) => b.run_id - a.run_id)
+    const lastRuns = {}
+    for (const run of runs) {
+      if (!lastRuns[run.playbook]) lastRuns[run.playbook] = run
+    }
+    return {
+      ...host,
+      ...(runs.length ? { last_run: runs[0] } : {}),
+      ...(Object.keys(lastRuns).length ? { last_runs: lastRuns } : {}),
+    }
+  })
+}
+
 // Collection-level runs carry the playbook-level logs/errors that are not tied
 // to a host/task result. They are the records shown on the Playbooks screen.
 const COLLECTION_RUNS = {
@@ -420,6 +448,12 @@ function json(res, status, body) {
 function paged(reqUrl, items, defaultLimit = 50) {
   const rawLimit = Number(reqUrl.searchParams.get('limit'))
   const limit = Math.min(rawLimit > 0 ? rawLimit : defaultLimit, 200)
+  // Same semantics as the Go API: match is a case-insensitive substring on the
+  // resource name, applied before paging and preserved in the page links.
+  const match = reqUrl.searchParams.get('match')?.trim().toLowerCase() || ''
+  const filtered = match
+    ? items.filter((item) => String(item?.name ?? '').toLowerCase().includes(match))
+    : items
   let cursor = null
   try {
     const decoded = Buffer.from(reqUrl.searchParams.get('cursor') || '', 'base64url').toString()
@@ -429,7 +463,7 @@ function paged(reqUrl, items, defaultLimit = 50) {
   }
   let offset = cursor && Number.isFinite(Number(cursor.id)) ? Number(cursor.id) : 0
   if (cursor?.dir === 'prev') offset = Math.max(0, offset - limit)
-  const data = items.slice(offset, offset + limit)
+  const data = filtered.slice(offset, offset + limit)
 
   const makeCursor = (at, dir) =>
     Buffer.from(JSON.stringify({ id: at, ...(dir ? { dir } : {}) })).toString('base64url')
@@ -443,7 +477,7 @@ function paged(reqUrl, items, defaultLimit = 50) {
   const qs = (q) => Object.fromEntries(q.entries())
   const origin = `${reqUrl.protocol}//${reqUrl.host}`
   const link = (q) => `${origin}${reqUrl.pathname}?${q.toString()}`
-  const nextAt = offset + data.length < items.length ? offset + data.length : null
+  const nextAt = offset + data.length < filtered.length ? offset + data.length : null
   const prevAt = offset > 0 ? offset : null
   const nextQ = query(nextAt, null)
   const prevQ = query(prevAt, prevAt === null ? null : 'prev')
@@ -1066,7 +1100,7 @@ function handleApi(req, res, url) {
     }
 
     if (req.method === 'GET' && resource === 'hosts') {
-      return json(res, 200, paged(url, HOSTS[collection] || []))
+      return json(res, 200, paged(url, withLastRuns(org, collection, HOSTS[collection] || [])))
     }
     if (req.method === 'GET' && resource === 'playbooks') {
       return json(res, 200, paged(url, PLAYBOOKS[collection] || []))

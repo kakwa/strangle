@@ -115,6 +115,23 @@ type hostKeyListResponse struct {
 	Links listLinks     `json:"_links"`
 }
 
+// matchFilter reports whether any of the supplied values matches the
+// case-insensitive substring filter carried by the `match` query parameter.
+// An absent or blank filter matches everything. Applying the filter before
+// pagination keeps cursors stable and lets clients search the full list.
+func matchFilter(r *http.Request, values ...string) bool {
+	needle := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("match")))
+	if needle == "" {
+		return true
+	}
+	for _, value := range values {
+		if strings.Contains(strings.ToLower(value), needle) {
+			return true
+		}
+	}
+	return false
+}
+
 func pageLimit(r *http.Request, def int) (int, error) {
 	v := r.URL.Query().Get("limit")
 	if v == "" {

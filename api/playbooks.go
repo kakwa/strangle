@@ -40,6 +40,7 @@ type playbookInfo struct {
 // @Param   collection path string true "Collection (target) name"
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
+// @Param   match query string false "Case-insensitive substring match on playbook name"
 // @Success 200 {object} playbookListResponse "Playbooks"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
@@ -67,16 +68,20 @@ func (a *API) CollectionPlaybooks(c *echo.Context) error {
 			latest[run.Playbook] = run
 		}
 	}
-	infos := playbookInfos(t.Playbooks)
-	for i := range infos {
-		if run, ok := latest[infos[i].Name]; ok {
-			infos[i].LastStatus = map[bool]string{true: "ok", false: "failed"}[run.Success]
-			infos[i].LastRunID = run.ID
-			at := run.FinishedAt
-			infos[i].LastRunAt = &at
-			infos[i].Hosts = run.Hosts
-			infos[i].FailedHosts = run.FailedHosts
+	infos := make([]playbookInfo, 0, len(t.Playbooks))
+	for _, pb := range playbookInfos(t.Playbooks) {
+		if !matchFilter(r, pb.Name) {
+			continue
 		}
+		if run, ok := latest[pb.Name]; ok {
+			pb.LastStatus = map[bool]string{true: "ok", false: "failed"}[run.Success]
+			pb.LastRunID = run.ID
+			at := run.FinishedAt
+			pb.LastRunAt = &at
+			pb.Hosts = run.Hosts
+			pb.FailedHosts = run.FailedHosts
+		}
+		infos = append(infos, pb)
 	}
 	page, err := paginate(r, infos, defaultListLimit,
 		func(pb playbookInfo) cursorKey { return stringKey(pb.Name) })

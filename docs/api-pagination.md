@@ -35,6 +35,16 @@ in the links.
 capped at 200. A missing parameter uses the default; a non-positive or
 non-numeric value is rejected with HTTP 400.
 
+The host and playbook listings accept an optional `match` parameter: a
+case-insensitive substring matched against the resource name. Filtering happens
+before pagination, so cursors cover only matching records and `match` is
+preserved in `first`/`next`/`prev` links. For example,
+`GET .../hosts?match=web-` returns every host whose name contains `web-`.
+
+Host entries also carry `last_run` (the newest recap across all playbooks) and
+`last_runs`, keyed by playbook name. A client can therefore filter hosts by
+playbook from the list response without one run-history request per host.
+
 Affected endpoints:
 
 - `GET /api/v1/orgs`
