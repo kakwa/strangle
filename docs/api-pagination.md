@@ -47,20 +47,19 @@ playbook from the list response without one run-history request per host.
 
 Affected endpoints:
 
-- `GET /api/v1/orgs`
-- `GET /api/v1/orgs/{org}/collections`
-- `GET /api/v1/orgs/{org}/collections/{collection}/hosts`
-- `GET /api/v1/orgs/{org}/collections/{collection}/playbooks`
-- `GET /api/v1/orgs/{org}/collections/{collection}/runs`
-- `GET /api/v1/orgs/{org}/collections/{collection}/tokens`
-- `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs`
-- `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs/{run}/tasks`
-- `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs`
-- `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks`
-- `GET /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/hostkeys`
+- `GET /api/v1/projects`
+- `GET /api/v1/projects/{project}/hosts`
+- `GET /api/v1/projects/{project}/playbooks`
+- `GET /api/v1/projects/{project}/runs`
+- `GET /api/v1/projects/{project}/tokens`
+- `GET /api/v1/projects/{project}/hostkeys`
+- `GET /api/v1/projects/{project}/playbooks/{playbook}/runs`
+- `GET /api/v1/projects/{project}/playbooks/{playbook}/runs/{run}/tasks`
+- `GET /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs`
+- `GET /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks`
 
-Detail endpoints (`GET .../orgs/{org}`, `.../collections/{collection}`,
-`.../runs/{run}`, `.../playbooks/{playbook}/runs/{run}` and
+Detail endpoints (`GET .../projects/{project}`, `.../runs/{run}`,
+`.../playbooks/{playbook}/runs/{run}` and
 `.../hosts/{host}/runs/{run}`) keep returning a single object.
 
 ## Manual triggers

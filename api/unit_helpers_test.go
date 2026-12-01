@@ -33,7 +33,7 @@ func TestBearerTokenOK(t *testing.T) {
 		{"non-bearer auth scheme", map[string]string{"Authorization": "Basic aWQ9"}, false},
 	}
 	for _, tc := range cases {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/orgs/default/collections/home/hook", strings.NewReader("{}"))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/home/hook", strings.NewReader("{}"))
 		for k, v := range tc.headers {
 			req.Header.Set(k, v)
 		}

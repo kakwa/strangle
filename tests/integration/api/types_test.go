@@ -8,14 +8,8 @@ import (
 
 // Local mirrors of the server's JSON response shapes. The integration tests
 // decode into these instead of depending on unexported server types.
-type orgInfo struct {
-	Name        string           `json:"name"`
-	Collections []collectionInfo `json:"collections"`
-}
-
-type collectionInfo struct {
+type projectInfo struct {
 	Name      string         `json:"name"`
-	Org       string         `json:"org"`
 	Playbooks []playbookInfo `json:"playbooks,omitempty"`
 }
 

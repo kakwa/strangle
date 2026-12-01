@@ -16,10 +16,10 @@ func openStore(t *testing.T) *store.DB {
 	return testutil.OpenDB(t, "store")
 }
 
-func testRun(target, playbook string, finished time.Time) store.RunRecord {
+func testRun(project, playbook string, finished time.Time) store.RunRecord {
 	started := finished.Add(-time.Duration(len(playbook)) * time.Second)
 	return store.RunRecord{
-		Target:       target,
+		Project:      project,
 		Playbook:     playbook,
 		StartedAt:    started,
 		FinishedAt:   finished,
@@ -43,12 +43,12 @@ func TestStoreSaveRunAndQueries(t *testing.T) {
 	in := store.RunInput{
 		Run: testRun("home", "site.yml", t1),
 		Hosts: []store.HostRunRecord{
-			{Target: "home", Host: "h1", Status: "changed", Ok: 10, Changed: 2},
-			{Target: "home", Host: "h2", Status: "ok", Ok: 10},
+			{Project: "home", Host: "h1", Status: "changed", Ok: 10, Changed: 2},
+			{Project: "home", Host: "h2", Status: "ok", Ok: 10},
 		},
 		Tasks: []store.TaskStateRecord{
-			{Target: "home", Host: "h1", Task: "Install nginx", Status: "changed", LastDiff: "-a\n+b"},
-			{Target: "home", Host: "h1", Task: "Start nginx", Status: "ok"},
+			{Project: "home", Host: "h1", Task: "Install nginx", Status: "changed", LastDiff: "-a\n+b"},
+			{Project: "home", Host: "h1", Task: "Start nginx", Status: "ok"},
 		},
 	}
 	if err := s.SaveRun(ctx, in); err != nil {
@@ -137,8 +137,8 @@ func TestStoreSaveRunAndQueries(t *testing.T) {
 	// A host sharing a prefix must not leak its task states.
 	in2 := store.RunInput{
 		Run:   testRun("home", "site.yml", t2),
-		Hosts: []store.HostRunRecord{{Target: "home", Host: "h10", Status: "ok", Ok: 1}},
-		Tasks: []store.TaskStateRecord{{Target: "home", Host: "h10", Task: "Install nginx", Status: "changed", LastDiff: "x"}},
+		Hosts: []store.HostRunRecord{{Project: "home", Host: "h10", Status: "ok", Ok: 1}},
+		Tasks: []store.TaskStateRecord{{Project: "home", Host: "h10", Task: "Install nginx", Status: "changed", LastDiff: "x"}},
 	}
 	if err := s.SaveRun(ctx, in2); err != nil {
 		t.Fatalf("SaveRun() error: %v", err)
@@ -161,12 +161,12 @@ func TestStoreSaveRunAndQueries(t *testing.T) {
 		}
 	}
 
-	// The same host name in another target is a distinct host: host runs and
-	// task states stay scoped per target.
+	// The same host name in another project is a distinct host: host runs and
+	// task states stay scoped per project.
 	in3 := store.RunInput{
 		Run:   testRun("other", "site.yml", t2.Add(time.Second)),
-		Hosts: []store.HostRunRecord{{Target: "other", Host: "h1", Status: "ok", Ok: 3}},
-		Tasks: []store.TaskStateRecord{{Target: "other", Host: "h1", Task: "Reboot", Status: "changed", LastDiff: "y"}},
+		Hosts: []store.HostRunRecord{{Project: "other", Host: "h1", Status: "ok", Ok: 3}},
+		Tasks: []store.TaskStateRecord{{Project: "other", Host: "h1", Task: "Reboot", Status: "changed", LastDiff: "y"}},
 	}
 	if err := s.SaveRun(ctx, in3); err != nil {
 		t.Fatalf("SaveRun() #3 error: %v", err)
@@ -176,14 +176,14 @@ func TestStoreSaveRunAndQueries(t *testing.T) {
 	}
 	hostRuns, err = s.HostRuns(ctx, "h1", 10)
 	if err != nil || len(hostRuns) != 2 {
-		t.Fatalf("HostRuns(h1) = %v, %v; want one per target", hostRuns, err)
+		t.Fatalf("HostRuns(h1) = %v, %v; want one per project", hostRuns, err)
 	}
 	targetsSeen := map[string]bool{}
 	for _, hr := range hostRuns {
-		targetsSeen[hr.Target] = true
+		targetsSeen[hr.Project] = true
 	}
 	if !targetsSeen["home"] || !targetsSeen["other"] {
-		t.Errorf("HostRuns(h1) targets = %v, want home and other", targetsSeen)
+		t.Errorf("HostRuns(h1) projects = %v, want home and other", targetsSeen)
 	}
 	changes, err = s.HostChanges(ctx, "h1", 10)
 	if err != nil || len(changes) != 3 {
@@ -191,17 +191,17 @@ func TestStoreSaveRunAndQueries(t *testing.T) {
 	}
 
 	// The saved runs are still queryable through ListRuns after the pruning
-	// and target-scoping checks above.
+	// and project-scoping checks above.
 	runs, err = s.ListRuns(ctx, 10)
 	if err != nil || len(runs) != 3 {
 		t.Fatalf("ListRuns() = %v, %v; want 3 saved runs", runs, err)
 	}
 	byTarget := map[string]int{}
 	for _, r := range runs {
-		byTarget[r.Target]++
+		byTarget[r.Project]++
 	}
 	if byTarget["home"] != 2 || byTarget["other"] != 1 {
-		t.Errorf("runs by target = %v", byTarget)
+		t.Errorf("runs by project = %v", byTarget)
 	}
 }
 
@@ -289,7 +289,7 @@ func TestStoreListHostsLastRunsByPlaybook(t *testing.T) {
 	}
 }
 
-func TestStoreEmptyCollectionsAreNotNull(t *testing.T) {
+func TestStoreEmptyProjectsAreNotNull(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	defer s.Close()

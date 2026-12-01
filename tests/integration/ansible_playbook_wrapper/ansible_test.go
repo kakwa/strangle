@@ -17,23 +17,22 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 )
 
-type executorFunc func(ctx context.Context, collection, scope, workingDir string, args ...string) (ansible_playbook_wrapper.Result, error)
+type executorFunc func(ctx context.Context, project, scope, workingDir string, args ...string) (ansible_playbook_wrapper.Result, error)
 
-func (f executorFunc) RunPlaybook(ctx context.Context, collection, scope, workingDir string, args ...string) (ansible_playbook_wrapper.Result, error) {
-	return f(ctx, collection, scope, workingDir, args...)
+func (f executorFunc) RunPlaybook(ctx context.Context, project, scope, workingDir string, args ...string) (ansible_playbook_wrapper.Result, error) {
+	return f(ctx, project, scope, workingDir, args...)
 }
 
-func testTarget(dir string) cfg.TargetConfig {
-	return cfg.TargetConfig{
+func testTarget(dir string) cfg.ProjectConfig {
+	return cfg.ProjectConfig{
 		Name:       "prod",
-		Org:        "lab",
 		WorkingDir: dir,
 		Playbooks: []cfg.PlaybookConfig{{
-			Name:       "site",
-			TargetName: "prod",
-			Playbook:   "site.yml",
-			Inventory:  "inventory",
-			WorkingDir: dir,
+			Name:        "site",
+			ProjectName: "prod",
+			Playbook:    "site.yml",
+			Inventory:   "inventory",
+			WorkingDir:  dir,
 		}},
 	}
 }
@@ -42,7 +41,7 @@ func TestCheckModeRun(t *testing.T) {
 	st := testutil.OpenDB(t, "applier")
 	var gotArgs []string
 	apr := ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{testTarget(t.TempDir())},
+		[]cfg.ProjectConfig{testTarget(t.TempDir())},
 		executorFunc(func(_ context.Context, _, _, _ string, args ...string) (ansible_playbook_wrapper.Result, error) {
 			gotArgs = args
 			return ansible_playbook_wrapper.Result{}, nil
@@ -68,14 +67,14 @@ func TestHostLimitFromQueuedRunIsPassedToAnsible(t *testing.T) {
 	st := testutil.OpenDB(t, "applier-host-limit")
 	ctx := context.Background()
 	record := store.RunRecord{
-		Target: "prod", Playbook: "site", Comment: "one host", Limit: "web1",
+		Project: "prod", Playbook: "site", Comment: "one host", Limit: "web1",
 	}
 	if err := st.CreateRun(ctx, &record); err != nil {
 		t.Fatalf("CreateRun(): %v", err)
 	}
 	var gotArgs []string
 	apr := ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{testTarget(t.TempDir())},
+		[]cfg.ProjectConfig{testTarget(t.TempDir())},
 		executorFunc(func(_ context.Context, _, _, _ string, args ...string) (ansible_playbook_wrapper.Result, error) {
 			gotArgs = args
 			return ansible_playbook_wrapper.Result{}, nil
@@ -113,7 +112,7 @@ func TestTaskResultsAreKeptForEveryRun(t *testing.T) {
 	}
 	st := testutil.OpenDB(t, "applier")
 	apr := ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{testTarget(t.TempDir())},
+		[]cfg.ProjectConfig{testTarget(t.TempDir())},
 		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
 			return result, nil
 		}),
@@ -163,7 +162,7 @@ func TestTaskApplicationEventsAreLogged(t *testing.T) {
 		Errors: []store.PlaybookLog{{Event: "error", Message: "Task failed: boom"}},
 	}
 	apr := ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{testTarget(dir)},
+		[]cfg.ProjectConfig{testTarget(dir)},
 		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
 			return result, nil
 		}),
@@ -298,7 +297,7 @@ func TestFactsAreSavedAndRefreshed(t *testing.T) {
 	st := testutil.OpenDB(t, "applier")
 	facts := result.Facts
 	apr := ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{testTarget(t.TempDir())},
+		[]cfg.ProjectConfig{testTarget(t.TempDir())},
 		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
 			return result, nil
 		}),
@@ -320,7 +319,7 @@ func TestFactsAreSavedAndRefreshed(t *testing.T) {
 
 	// A later run without facts must not erase the last known blob.
 	apr = ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{testTarget(t.TempDir())},
+		[]cfg.ProjectConfig{testTarget(t.TempDir())},
 		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
 			return ansible_playbook_wrapper.Result{}, nil
 		}),

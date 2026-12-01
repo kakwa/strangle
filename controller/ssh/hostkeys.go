@@ -31,15 +31,15 @@ var (
 // therefore the full store.Store interface) implements it; the narrow type
 // keeps the SSH package independent of unrelated store methods.
 type HostKeyDB interface {
-	CollectionID(ctx context.Context, org, name string) (uint64, error)
-	ListHostKeys(ctx context.Context, collectionID uint64) ([]store.HostKeyRecord, error)
+	ProjectID(ctx context.Context, name string) (uint64, error)
+	ListHostKeys(ctx context.Context, projectID uint64) ([]store.HostKeyRecord, error)
 	SaveHostKey(ctx context.Context, key store.HostKeyRecord) error
-	ApproveHostKey(ctx context.Context, collectionID uint64, host, fingerprint string) error
-	RejectHostKey(ctx context.Context, collectionID uint64, host string) error
+	ApproveHostKey(ctx context.Context, projectID uint64, host, fingerprint string) error
+	RejectHostKey(ctx context.Context, projectID uint64, host string) error
 }
 
 // HostKey describes a key seen for a host. Host keys are stored per
-// collection: every playbook of the collection shares the same trust
+// project: every playbook of the project shares the same trust
 // decisions.
 type HostKey struct {
 	Host        string    `json:"host"`
@@ -50,33 +50,31 @@ type HostKey struct {
 }
 
 // HostKeyStore persists host key trust decisions in the database and builds
-// SSH callbacks. Keys are scoped to one collection: every playbook of that
-// collection shares the same trust decisions.
+// SSH callbacks. Keys are scoped to one project: every playbook of that
+// project shares the same trust decisions.
 type HostKeyStore struct {
-	policy     cfg.HostKeyPolicy
-	conf       cfg.SSHConfig
-	st         HostKeyDB
-	org        string
-	collection string
-	caKeys     []ssh.PublicKey
-	callback   ssh.HostKeyCallback
+	policy   cfg.HostKeyPolicy
+	conf     cfg.SSHConfig
+	st       HostKeyDB
+	project  string
+	caKeys   []ssh.PublicKey
+	callback ssh.HostKeyCallback
 }
 
-// NewHostKeyStore creates a store from configuration. st, org and collection
-// are required for the api and auto policies, which persist their decisions;
+// NewHostKeyStore creates a store from configuration. st and project are
+// required for the api and auto policies, which persist their decisions;
 // file-based policies do not use them.
-func NewHostKeyStore(conf cfg.SSHConfig, st HostKeyDB, org, collection string) (*HostKeyStore, error) {
+func NewHostKeyStore(conf cfg.SSHConfig, st HostKeyDB, project string) (*HostKeyStore, error) {
 	policy := conf.HostKeyPolicy
 	if policy == "" {
 		policy = cfg.PolicyAPI
 	}
 
 	s := &HostKeyStore{
-		policy:     policy,
-		conf:       conf,
-		st:         st,
-		org:        org,
-		collection: collection,
+		policy:  policy,
+		conf:    conf,
+		st:      st,
+		project: project,
 	}
 
 	switch policy {
@@ -117,8 +115,8 @@ func NewHostKeyStore(conf cfg.SSHConfig, st HostKeyDB, org, collection string) (
 		if st == nil {
 			return nil, errors.New("host_key_policy api/auto requires a database store")
 		}
-		if collection == "" {
-			return nil, errors.New("host_key_policy api/auto requires a collection")
+		if project == "" {
+			return nil, errors.New("host_key_policy api/auto requires a project")
 		}
 		s.callback = s.verify
 	case cfg.PolicyInsecure:
@@ -136,18 +134,18 @@ func (s *HostKeyStore) Callback() ssh.HostKeyCallback {
 	return s.callback
 }
 
-// collectionID resolves the collection row lazily. Workers can start before
+// projectID resolves the project row lazily. Workers can start before
 // the master's startup sync has inserted the row, so this cannot be cached at
 // construction time.
-func (s *HostKeyStore) collectionID() (uint64, error) {
+func (s *HostKeyStore) projectID() (uint64, error) {
 	if s.st == nil {
 		return 0, errors.New("host key store has no database")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	id, err := s.st.CollectionID(ctx, s.org, s.collection)
+	id, err := s.st.ProjectID(ctx, s.project)
 	if err != nil {
-		return 0, fmt.Errorf("resolve collection %q: %w", s.collection, err)
+		return 0, fmt.Errorf("resolve project %q: %w", s.project, err)
 	}
 	return id, nil
 }
@@ -162,11 +160,11 @@ func (s *HostKeyStore) verify(host string, _ net.Addr, key ssh.PublicKey) error 
 		Status:      store.HostKeyApproved,
 	}
 
-	id, err := s.collectionID()
+	id, err := s.projectID()
 	if err != nil {
 		return err
 	}
-	record.CollectionID = id
+	record.ProjectID = id
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -222,9 +220,9 @@ func (s *HostKeyStore) verify(host string, _ net.Addr, key ssh.PublicKey) error 
 	return nil
 }
 
-// Pending lists host keys waiting for a decision in this collection.
+// Pending lists host keys waiting for a decision in this project.
 func (s *HostKeyStore) Pending() []HostKey {
-	id, err := s.collectionID()
+	id, err := s.projectID()
 	if err != nil {
 		return nil
 	}
@@ -250,9 +248,9 @@ func (s *HostKeyStore) Pending() []HostKey {
 	return out
 }
 
-// Approve trusts a pending host key of this collection.
+// Approve trusts a pending host key of this project.
 func (s *HostKeyStore) Approve(host, fingerprint string) error {
-	id, err := s.collectionID()
+	id, err := s.projectID()
 	if err != nil {
 		return err
 	}
@@ -271,9 +269,9 @@ func (s *HostKeyStore) Approve(host, fingerprint string) error {
 	return nil
 }
 
-// Reject removes a pending host key of this collection.
+// Reject removes a pending host key of this project.
 func (s *HostKeyStore) Reject(host string) error {
-	id, err := s.collectionID()
+	id, err := s.projectID()
 	if err != nil {
 		return err
 	}

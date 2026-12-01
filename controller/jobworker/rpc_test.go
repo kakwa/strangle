@@ -78,7 +78,7 @@ func TestClientServerRoundTrip(t *testing.T) {
 		t.Fatalf("RunPlaybook: %v", err)
 	}
 	wantArgs := RunArgs{
-		Collection: "home",
+		Project:    "home",
 		Scope:      "home/ping",
 		WorkingDir: "/work",
 		Args:       []string{"-m", "debug"},

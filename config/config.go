@@ -3,10 +3,10 @@
 //
 //   - server.yml: process-level settings (listen address, log level, default
 //     run schedule, database, auth placeholder).
-//   - collection.yml: the inventory of Ansible projects (targets) that
-//     strangle applies; a target may carry a git upstream that strangle
+//   - project.yml: the inventory of Ansible projects (projects) that
+//     strangle applies; a project may carry a git upstream that strangle
 //     clones and keeps in sync.
-//   - strangle.yml: one per target, at the root of the project directory.
+//   - strangle.yml: one per project, at the root of the project directory.
 //     Each entry of its `playbooks` list is a named job with its own
 //     playbook file, inventory, cron schedule and Ansible/SSH options.
 //
@@ -35,24 +35,19 @@ import (
 type Config struct {
 	// Server holds process-level settings (server.yml).
 	Server ServerConfig
-	// Targets are the Ansible projects to apply, each resolved from a
-	// collection.yml entry and its directory's strangle.yml.
-	Targets []TargetConfig
+	// Projects are the Ansible projects to apply, each resolved from a
+	// project.yml entry and its directory's strangle.yml.
+	Projects []ProjectConfig
 }
 
-// DefaultOrg is the organization used when a collection.yml target does not
-// name one. It keeps single-organization installations simple: all their
-// collections live under /api/v1/orgs/default/collections/....
-const DefaultOrg = "default"
-
-// Target returns the target with the given name.
-func (c Config) Target(name string) (TargetConfig, bool) {
-	for _, t := range c.Targets {
+// Project returns the project with the given name.
+func (c Config) Project(name string) (ProjectConfig, bool) {
+	for _, t := range c.Projects {
 		if t.Name == name {
 			return t, true
 		}
 	}
-	return TargetConfig{}, false
+	return ProjectConfig{}, false
 }
 
 // ServerConfig is the content of server.yml.
@@ -82,7 +77,7 @@ type ServerConfig struct {
 	// interpreter, so more workers allow more concurrent runs. Defaults to 1.
 	Workers int `yaml:"workers,omitempty"`
 	// Workdir is the base directory for strangle's runtime files: the
-	// worker socket tree, sandbox manifests, per-collection scratch
+	// worker socket tree, sandbox manifests, per-project scratch
 	// directories and each worker's embedded Ansible plugins. An absolute
 	// path is used as-is; a relative path resolves against the server
 	// configuration file's directory. Defaults to "workdir" next to
@@ -96,14 +91,14 @@ type ServerConfig struct {
 	// CLIToken is a user bearer token used by the CLI subcommands.
 	Auth AuthConfig `yaml:"auth,omitempty"`
 	// Sandbox configures Landlock isolation of playbook runs. Disabled by
-	// default: enabling it pins each worker to one collection and denies
+	// default: enabling it pins each worker to one project and denies
 	// Ansible writes outside a per-worker scratch directory.
 	Sandbox SandboxConfig `yaml:"sandbox,omitempty"`
-	// Retention is the default run-history policy for collections that do
+	// Retention is the default run-history policy for projects that do
 	// not declare their own. Disabled when both limits are zero.
 	Retention RetentionConfig `yaml:"retention,omitempty"`
 	// HostCleanup is the default policy for removing hosts that are no
-	// longer in a collection's inventory and have not been seen for a while.
+	// longer in a project's inventory and have not been seen for a while.
 	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
 	// TLS enables HTTPS for the HTTP server. Both files must be set.
 	TLS TLSConfig `yaml:"tls,omitempty"`
@@ -178,23 +173,23 @@ func (r RetentionConfig) Enabled() bool {
 	return r.MaxAge > 0 || r.MaxCount > 0
 }
 
-// SandboxConfig controls Landlock isolation between collections. It is
-// opt-in because a sandboxed worker can only read its own collection and the
+// SandboxConfig controls Landlock isolation between projects. It is
+// opt-in because a sandboxed worker can only read its own project and the
 // system paths needed by Ansible/Python.
 type SandboxConfig struct {
-	// Enabled turns on per-collection workers and Landlock enforcement.
+	// Enabled turns on per-project workers and Landlock enforcement.
 	Enabled bool `yaml:"enabled,omitempty"`
 	// ReadOnly lists additional absolute paths made readable to every
 	// sandboxed worker (for example a shared, read-only role repository).
 	ReadOnly []string `yaml:"read_only,omitempty"`
 	// Writable lists additional absolute paths a sandboxed worker may write
-	// to. Collection directories stay read-only regardless of this list.
+	// to. Project directories stay read-only regardless of this list.
 	Writable []string `yaml:"writable,omitempty"`
 }
 
 // AuthConfig holds the two independent credentials read from server.yml.
 type AuthConfig struct {
-	// Token is the static machine token. It is accepted only by collection
+	// Token is the static machine token. It is accepted only by project
 	// hook endpoints and is never treated as a user identity.
 	Token string `yaml:"token,omitempty"`
 	// CLIToken is a user API token (st_...) used by strangle-cli commands.
@@ -215,43 +210,48 @@ type DatabaseConfig struct {
 	DSN string `yaml:"dsn"`
 }
 
-// CollectionConfig is the content of collection.yml: the inventory of
-// Ansible projects (collections) that strangle applies.
-type CollectionConfig struct {
-	// Collections is the ordered list of projects to apply.
-	Collections []TargetSpec `yaml:"collections"`
+// ProjectInventory is the content of project.yml: the inventory of
+// Ansible projects (projects) that strangle applies.
+type ProjectInventory struct {
+	// Projects is the ordered list of projects to apply.
+	Projects []ProjectSpec `yaml:"projects"`
 }
 
-// UnmarshalYAML accepts the current `collections:` list and the legacy
-// `targets:` list used by older collection.yml files. The two are mutually
-// exclusive; specifying both is a configuration error.
-func (c *CollectionConfig) UnmarshalYAML(node *yaml.Node) error {
+// UnmarshalYAML accepts the current `projects:` list plus the legacy
+// `collections:` and older `targets:` lists used by older project.yml files.
+// At most one list may be given; specifying more than one is a configuration
+// error.
+func (c *ProjectInventory) UnmarshalYAML(node *yaml.Node) error {
 	var raw struct {
-		Collections []TargetSpec `yaml:"collections"`
-		Targets     []TargetSpec `yaml:"targets"`
+		Projects    []ProjectSpec `yaml:"projects"`
+		Collections []ProjectSpec `yaml:"collections"`
+		Targets     []ProjectSpec `yaml:"targets"`
 	}
 	if err := node.Decode(&raw); err != nil {
 		return err
 	}
-	if len(raw.Collections) > 0 && len(raw.Targets) > 0 {
-		return errors.New("collection: use either collections or targets, not both")
+	if len(raw.Projects) > 0 && (len(raw.Collections) > 0 || len(raw.Targets) > 0) {
+		return errors.New("project: use either projects, collections or targets, not a combination")
 	}
-	c.Collections = raw.Collections
+	if len(raw.Collections) > 0 && len(raw.Targets) > 0 {
+		return errors.New("project: use either collections or targets, not both")
+	}
+	c.Projects = raw.Projects
+	if len(raw.Collections) > 0 {
+		c.Projects = append(c.Projects, raw.Collections...)
+	}
 	if len(raw.Targets) > 0 {
-		c.Collections = append(c.Collections, raw.Targets...)
+		c.Projects = append(c.Projects, raw.Targets...)
 	}
 	return nil
 }
 
-// TargetSpec is one collection.yml entry. It points at the directory of an
+// ProjectSpec is one project.yml entry. It points at the directory of an
 // Ansible project, which must contain a strangle.yml with named playbooks.
-type TargetSpec struct {
-	// Name is the target's identifier within the collection. It is exposed
-	// as the collection name in the versioned API.
+type ProjectSpec struct {
+	// Name is the project's identifier. It is globally unique and exposed as
+	// the project name in the versioned API.
 	Name string `yaml:"name"`
-	// Org is the organization the collection belongs to. It defaults to
-	// "default" when omitted, so existing collection.yml files keep working.
-	Org string `yaml:"org,omitempty"`
 	// Path is the directory of the Ansible project (the directory that
 	// contains strangle.yml).
 	Path string `yaml:"path"`
@@ -259,20 +259,20 @@ type TargetSpec struct {
 	// strangle clones the repository into Path and keeps it in sync.
 	Git GitConfig `yaml:"git,omitempty"`
 	// Retention overrides the server's default run-history policy for this
-	// collection. Only MaxAge and MaxCount are used here; the maintenance
+	// project. Only MaxAge and MaxCount are used here; the maintenance
 	// interval is process-wide.
 	Retention RetentionConfig `yaml:"retention,omitempty"`
 	// HostCleanup overrides the server's host-cleanup delay for this
-	// collection. Only Delay is used here.
+	// project. Only Delay is used here.
 	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
 	// SSHKeys are private keys loaded into the database at startup and
-	// offered to workers dialing hosts of this collection.
+	// offered to workers dialing hosts of this project.
 	SSHKeys []SSHKeySpec `yaml:"ssh_keys,omitempty"`
 }
 
-// SSHKeySpec is one private key declared in collection.yml. PrivateKey may
+// SSHKeySpec is one private key declared in project.yml. PrivateKey may
 // hold the PEM material inline, or PrivateKeyFile may point at a file (paths
-// resolve against collection.yml). Managers load the resolved key into the
+// resolve against project.yml). Managers load the resolved key into the
 // database at startup, so the YAML stays the source of truth for these keys.
 type SSHKeySpec struct {
 	Name           string `yaml:"name"`
@@ -281,8 +281,8 @@ type SSHKeySpec struct {
 	Passphrase     string `yaml:"passphrase,omitempty"`
 }
 
-// GitConfig describes the upstream git repository of a target. When set,
-// strangle clones the repository into the target's path and keeps it pinned
+// GitConfig describes the upstream git repository of a project. When set,
+// strangle clones the repository into the project's path and keeps it pinned
 // to the tracked ref on every sync.
 type GitConfig struct {
 	// URL is the repository URL.
@@ -295,7 +295,7 @@ type GitConfig struct {
 	Token string `yaml:"token,omitempty"`
 }
 
-// IsSet reports whether the target has an upstream repository configured.
+// IsSet reports whether the project has an upstream repository configured.
 func (g GitConfig) IsSet() bool { return g.URL != "" }
 
 // EffectiveRef returns the ref the checkout is pinned to: Ref when set,
@@ -307,20 +307,17 @@ func (g GitConfig) EffectiveRef() string {
 	return g.Branch
 }
 
-// TargetConfig is one Ansible project: the collection.yml entry merged with
+// ProjectConfig is one Ansible project: the project.yml entry merged with
 // the named playbooks of its directory's strangle.yml.
-type TargetConfig struct {
-	// Name is the target's identifier from the collection. It is exposed
-	// as the collection name in the versioned API.
+type ProjectConfig struct {
+	// Name is the project's identifier from the project. It is globally
+	// unique and exposed as the project name in the versioned API.
 	Name string
-	// Org is the organization grouping this collection with others. Empty
-	// means the default organization ("default").
-	Org string
 	// Path is the resolved directory of the Ansible project.
 	Path string
-	// Git is the upstream repository placeholder from the collection.
+	// Git is the upstream repository placeholder from the project.
 	Git GitConfig
-	// Retention is this collection's run-history policy, overriding the
+	// Retention is this project's run-history policy, overriding the
 	// server default when it enables either rule.
 	Retention RetentionConfig
 	// HostCleanup overrides the server's host-cleanup delay when enabled.
@@ -331,18 +328,18 @@ type TargetConfig struct {
 	// Path.
 	WorkingDir string
 
-	// Schedule is the target-level default for jobs that do not set their
+	// Schedule is the project-level default for jobs that do not set their
 	// own. Empty means jobs inherit server.yml's schedule.
 	Schedule string
-	// Playbooks are the resolved, ordered jobs of this target.
+	// Playbooks are the resolved, ordered jobs of this project.
 	Playbooks []PlaybookConfig
 	// SSHKeys are the resolved private keys to load into the database at
 	// startup. PrivateKeyFile has been replaced by the file's contents.
 	SSHKeys []SSHKeySpec
 }
 
-// Playbook returns the named playbook of the target.
-func (t TargetConfig) Playbook(name string) (PlaybookConfig, bool) {
+// Playbook returns the named playbook of the project.
+func (t ProjectConfig) Playbook(name string) (PlaybookConfig, bool) {
 	for _, pb := range t.Playbooks {
 		if pb.Name == name {
 			return pb, true
@@ -351,10 +348,10 @@ func (t TargetConfig) Playbook(name string) (PlaybookConfig, bool) {
 	return PlaybookConfig{}, false
 }
 
-// targetFile is the on-disk shape of a strangle.yml. Strict decoding of this
-// struct rejects the old flat format (a list of file names plus a target-wide
+// projectFile is the on-disk shape of a strangle.yml. Strict decoding of this
+// struct rejects the old flat format (a list of file names plus a project-wide
 // inventory) as well as misspelled keys.
-type targetFile struct {
+type projectFile struct {
 	WorkingDir string         `yaml:"working_dir,omitempty"`
 	Options    OptionsSpec    `yaml:"options,omitempty"`
 	Schedule   string         `yaml:"schedule,omitempty"`
@@ -372,13 +369,13 @@ type PlaybookSpec struct {
 	// (or absolute).
 	Inventory string `yaml:"inventory"`
 	// Schedule is a robfig/cron v3 expression for this job. It overrides
-	// the target-level schedule.
+	// the project-level schedule.
 	Schedule string `yaml:"schedule,omitempty"`
-	// Options override the target-level `options` defaults for this job.
+	// Options override the project-level `options` defaults for this job.
 	Options OptionsSpec `yaml:"options,omitempty"`
 }
 
-// OptionsSpec is the `options` block, both as target-level defaults and as a
+// OptionsSpec is the `options` block, both as project-level defaults and as a
 // per-playbook override. Pointer scalars distinguish "unset" from false/0 so
 // defaults can be overridden explicitly.
 type OptionsSpec struct {
@@ -461,15 +458,15 @@ type PlaybookOptions struct {
 	SSH                    SSHConfig
 }
 
-// PlaybookConfig is a validated, resolved entry of a target's playbooks list.
+// PlaybookConfig is a validated, resolved entry of a project's playbooks list.
 type PlaybookConfig struct {
 	// Name is the job identifier used by the API, UI and run history.
 	Name string
-	// TargetName is the collection target this job belongs to.
-	TargetName string
-	// TargetPath is the target's project directory, used for default SSH
+	// ProjectName is the project project this job belongs to.
+	ProjectName string
+	// ProjectPath is the project's project directory, used for default SSH
 	// host-key files.
-	TargetPath string
+	ProjectPath string
 	// Playbook is the configured playbook path (relative to WorkingDir).
 	Playbook string
 	// Inventory is the configured inventory path (relative to WorkingDir).
@@ -479,7 +476,7 @@ type PlaybookConfig struct {
 	// Schedule is the resolved robfig/cron v3 expression for this job.
 	// Empty means it inherits server.yml's schedule.
 	Schedule string
-	// Options are the merged target-level and per-playbook options.
+	// Options are the merged project-level and per-playbook options.
 	Options PlaybookOptions
 }
 
@@ -487,7 +484,7 @@ type PlaybookConfig struct {
 // so that different playbooks can use different credentials and host-key
 // policies; the same key is used by the host-key approval API.
 func (p PlaybookConfig) SSHKey() string {
-	return p.TargetName + "/" + p.Name
+	return p.ProjectName + "/" + p.Name
 }
 
 // PlaybookPath resolves the playbook file against WorkingDir.
@@ -509,7 +506,7 @@ func (p PlaybookConfig) InventoryPath() string {
 // Args builds the ansible-playbook argument list for this job. --diff is
 // always included; the become flags are only passed when become is enabled.
 // An optional first argument enables Ansible's check (dry-run) mode for one
-// run without changing the collection configuration.
+// run without changing the project configuration.
 func (p PlaybookConfig) Args(check ...bool) []string {
 	enabled := len(check) > 0 && check[0]
 	return p.ArgsWithLimit(enabled, "")
@@ -654,9 +651,9 @@ func readYAML(path string, v any) error {
 	return nil
 }
 
-// readServer and readCollection are the shared read/parse steps of the three
+// readServer and readProject are the shared read/parse steps of the three
 // public loaders. They do not validate: LoadServer validates server settings
-// and LoadCollection only needs the target/org mapping.
+// and LoadProjects only needs the project/org mapping.
 func readServer(path string) (ServerConfig, error) {
 	var cfg ServerConfig
 	if err := readYAML(path, &cfg); err != nil {
@@ -665,44 +662,38 @@ func readServer(path string) (ServerConfig, error) {
 	return cfg, nil
 }
 
-func readCollection(path string) (CollectionConfig, error) {
-	var coll CollectionConfig
+func readProject(path string) (ProjectInventory, error) {
+	var coll ProjectInventory
 	if err := readYAML(path, &coll); err != nil {
-		return CollectionConfig{}, err
+		return ProjectInventory{}, err
 	}
-	if len(coll.Collections) == 0 {
-		return CollectionConfig{}, fmt.Errorf("collection %q: collections is required (non-empty list)", path)
+	if len(coll.Projects) == 0 {
+		return ProjectInventory{}, fmt.Errorf("project %q: projects is required (non-empty list)", path)
 	}
 	return coll, nil
 }
 
-// normalizeTargetSpecs checks the fields every loader needs and fills in the
-// default org. Path and policy validation are done only by Load.
-func normalizeTargetSpecs(coll *CollectionConfig) error {
+// normalizeProjectSpecs checks the fields every loader needs. Path and policy
+// validation are done only by Load.
+func normalizeProjectSpecs(coll *ProjectInventory) error {
 	seen := map[string]struct{}{}
-	for i := range coll.Collections {
-		spec := &coll.Collections[i]
+	for i := range coll.Projects {
+		spec := &coll.Projects[i]
 		if spec.Name == "" {
-			return errors.New("collection: every target needs a name")
+			return errors.New("project: every project needs a name")
 		}
 		if _, dup := seen[spec.Name]; dup {
-			return fmt.Errorf("collection: duplicate target name %q", spec.Name)
+			return fmt.Errorf("project: duplicate project name %q", spec.Name)
 		}
 		seen[spec.Name] = struct{}{}
-		if spec.Org == "" {
-			spec.Org = DefaultOrg
-		}
-		if !validPlaybookName(spec.Org) {
-			return fmt.Errorf("collection: collection %q: invalid org name %q", spec.Name, spec.Org)
-		}
 	}
 	return nil
 }
 
-// resolveSSHKeys reads the key material of one collection's ssh_keys list
+// resolveSSHKeys reads the key material of one project's ssh_keys list
 // and validates that every entry parses as an SSH private key. Relative
-// private_key_file paths resolve against collection.yml's directory, the same
-// way target paths do.
+// private_key_file paths resolve against project.yml's directory, the same
+// way project paths do.
 func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error) {
 	out := make([]SSHKeySpec, 0, len(specs))
 	seen := map[string]struct{}{}
@@ -749,30 +740,30 @@ func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error)
 	return out, nil
 }
 
-// Load reads the server.yml and collection.yml files and resolves each
-// target's strangle.yml, applying defaults.
-func Load(serverPath, collectionPath string) (Config, error) {
+// Load reads the server.yml and project.yml files and resolves each
+// project's strangle.yml, applying defaults.
+func Load(serverPath, projectPath string) (Config, error) {
 	cfg := Config{}
 	var err error
 	if cfg.Server, err = readServer(serverPath); err != nil {
 		return Config{}, err
 	}
-	coll, err := readCollection(collectionPath)
+	coll, err := readProject(projectPath)
 	if err != nil {
 		return Config{}, err
 	}
-	if err := normalizeTargetSpecs(&coll); err != nil {
+	if err := normalizeProjectSpecs(&coll); err != nil {
 		return Config{}, err
 	}
 
-	// Relative target paths resolve against the collection file's directory
-	// (not the working directory), so a collection.yml can be placed next to
-	// the targets it lists.
-	collDir := filepath.Dir(collectionPath)
-	cfg.Targets = make([]TargetConfig, 0, len(coll.Collections))
-	for i := range coll.Collections {
-		spec := &coll.Collections[i]
-		label := fmt.Sprintf("collection: collection %q", spec.Name)
+	// Relative project paths resolve against the project file's directory
+	// (not the working directory), so a project.yml can be placed next to
+	// the projects it lists.
+	collDir := filepath.Dir(projectPath)
+	cfg.Projects = make([]ProjectConfig, 0, len(coll.Projects))
+	for i := range coll.Projects {
+		spec := &coll.Projects[i]
+		label := fmt.Sprintf("project: project %q", spec.Name)
 		if spec.Path == "" {
 			return Config{}, fmt.Errorf("%s needs a path", label)
 		}
@@ -797,12 +788,11 @@ func Load(serverPath, collectionPath string) (Config, error) {
 		}
 		spec.SSHKeys = keys
 		if spec.Git.IsSet() {
-			// A git-backed target's strangle.yml lives inside the repository
-			// and may not exist before the first clone; the collection
+			// A git-backed project's strangle.yml lives inside the repository
+			// and may not exist before the first clone; the project
 			// manager loads it once the checkout is in place.
-			cfg.Targets = append(cfg.Targets, TargetConfig{
+			cfg.Projects = append(cfg.Projects, ProjectConfig{
 				Name:        spec.Name,
-				Org:         spec.Org,
 				Path:        path,
 				Git:         spec.Git,
 				Retention:   spec.Retention,
@@ -812,11 +802,11 @@ func Load(serverPath, collectionPath string) (Config, error) {
 			})
 			continue
 		}
-		t, err := LoadTarget(*spec, path, nil)
+		t, err := LoadProject(*spec, path, nil)
 		if err != nil {
 			return Config{}, err
 		}
-		cfg.Targets = append(cfg.Targets, t)
+		cfg.Projects = append(cfg.Projects, t)
 	}
 
 	if err := cfg.Server.validate(); err != nil {
@@ -825,9 +815,9 @@ func Load(serverPath, collectionPath string) (Config, error) {
 	return cfg, nil
 }
 
-// LoadServer reads only the server.yml file, without a collection. It is
+// LoadServer reads only the server.yml file, without a project. It is
 // used by commands that need server-level settings (like the DSN) without
-// resolving the full target inventory.
+// resolving the full project inventory.
 func LoadServer(serverPath string) (ServerConfig, error) {
 	cfg, err := readServer(serverPath)
 	if err != nil {
@@ -839,61 +829,56 @@ func LoadServer(serverPath string) (ServerConfig, error) {
 	return cfg, nil
 }
 
-// LoadCollection reads only collection.yml and applies the org defaults. It
-// is used by client-side commands that need the target -> org mapping but do
-// not want to resolve every target's strangle.yml.
-func LoadCollection(collectionPath string) ([]TargetSpec, error) {
-	coll, err := readCollection(collectionPath)
+// LoadProjects reads only project.yml. It is used by client-side
+// commands that need the project list but do not want to resolve every
+// project's strangle.yml.
+func LoadProjects(projectPath string) ([]ProjectSpec, error) {
+	coll, err := readProject(projectPath)
 	if err != nil {
 		return nil, err
 	}
-	if err := normalizeTargetSpecs(&coll); err != nil {
+	if err := normalizeProjectSpecs(&coll); err != nil {
 		return nil, err
 	}
-	return coll.Collections, nil
+	return coll.Projects, nil
 }
 
-// LoadTarget reads and validates the strangle.yml in path and returns the
-// resolved target. When vars is non-nil (git-backed targets, reloaded after a
+// LoadProject reads and validates the strangle.yml in path and returns the
+// resolved project. When vars is non-nil (git-backed projects, reloaded after a
 // sync), its values are substituted as Go templates in the working_dir,
 // playbook and inventory fields, so a branch can select different files, e.g.
 // `inventory: inventories/{{ .Branch }}.ini`. Available variables: Name
-// (the target name) and Branch (the tracked branch or ref).
-func LoadTarget(spec TargetSpec, path string, vars map[string]string) (TargetConfig, error) {
+// (the project name) and Branch (the tracked branch or ref).
+func LoadProject(spec ProjectSpec, path string, vars map[string]string) (ProjectConfig, error) {
 	cfgPath := filepath.Join(path, "strangle.yml")
-	//nolint:gosec // G304: path is the configured target directory
+	//nolint:gosec // G304: path is the configured project directory
 	data, err := os.ReadFile(cfgPath)
 	if err != nil {
-		return TargetConfig{}, fmt.Errorf("target %q: read %q: %w", spec.Name, cfgPath, err)
+		return ProjectConfig{}, fmt.Errorf("project %q: read %q: %w", spec.Name, cfgPath, err)
 	}
-	var file targetFile
+	var file projectFile
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&file); err != nil && !errors.Is(err, io.EOF) {
-		return TargetConfig{}, fmt.Errorf("target %q: parse strangle.yml: %w", spec.Name, err)
+		return ProjectConfig{}, fmt.Errorf("project %q: parse strangle.yml: %w", spec.Name, err)
 	}
 	if len(file.Playbooks) == 0 {
-		return TargetConfig{}, fmt.Errorf("target %q: playbooks is required (non-empty list of named jobs)", spec.Name)
+		return ProjectConfig{}, fmt.Errorf("project %q: playbooks is required (non-empty list of named jobs)", spec.Name)
 	}
 
 	td := templateData{Name: spec.Name, Branch: vars["Branch"]}
 	if wd, err := td.render(file.WorkingDir); err != nil {
-		return TargetConfig{}, fmt.Errorf("target %q: working_dir: %w", spec.Name, err)
+		return ProjectConfig{}, fmt.Errorf("project %q: working_dir: %w", spec.Name, err)
 	} else {
 		file.WorkingDir = wd
 	}
 
-	targetSchedule, err := resolveSchedule(file.Schedule, td, fmt.Sprintf("target %q", spec.Name))
+	targetSchedule, err := resolveSchedule(file.Schedule, td, fmt.Sprintf("project %q", spec.Name))
 	if err != nil {
-		return TargetConfig{}, err
+		return ProjectConfig{}, err
 	}
-	org := spec.Org
-	if org == "" {
-		org = DefaultOrg
-	}
-	t := TargetConfig{
+	t := ProjectConfig{
 		Name:        spec.Name,
-		Org:         org,
 		Path:        path,
 		Git:         spec.Git,
 		Retention:   spec.Retention,
@@ -913,56 +898,56 @@ func LoadTarget(spec TargetSpec, path string, vars map[string]string) (TargetCon
 	seen := map[string]struct{}{}
 	for _, ps := range file.Playbooks {
 		if ps.Name == "" {
-			return TargetConfig{}, fmt.Errorf("target %q: every playbook needs a name", spec.Name)
+			return ProjectConfig{}, fmt.Errorf("project %q: every playbook needs a name", spec.Name)
 		}
 		if !validPlaybookName(ps.Name) {
-			return TargetConfig{}, fmt.Errorf("target %q: invalid playbook name %q (use letters, digits, '.', '_' or '-')", spec.Name, ps.Name)
+			return ProjectConfig{}, fmt.Errorf("project %q: invalid playbook name %q (use letters, digits, '.', '_' or '-')", spec.Name, ps.Name)
 		}
 		if _, dup := seen[ps.Name]; dup {
-			return TargetConfig{}, fmt.Errorf("target %q: duplicate playbook name %q", spec.Name, ps.Name)
+			return ProjectConfig{}, fmt.Errorf("project %q: duplicate playbook name %q", spec.Name, ps.Name)
 		}
 		seen[ps.Name] = struct{}{}
 		if ps.Playbook, err = td.render(ps.Playbook); err != nil {
-			return TargetConfig{}, fmt.Errorf("target %q: playbook %q: playbook: %w", spec.Name, ps.Name, err)
+			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: playbook: %w", spec.Name, ps.Name, err)
 		}
 		if ps.Inventory, err = td.render(ps.Inventory); err != nil {
-			return TargetConfig{}, fmt.Errorf("target %q: playbook %q: inventory: %w", spec.Name, ps.Name, err)
+			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: inventory: %w", spec.Name, ps.Name, err)
 		}
 		if ps.Playbook == "" {
-			return TargetConfig{}, fmt.Errorf("target %q: playbook %q needs a playbook file", spec.Name, ps.Name)
+			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q needs a playbook file", spec.Name, ps.Name)
 		}
 		if ps.Inventory == "" {
-			return TargetConfig{}, fmt.Errorf("target %q: playbook %q needs an inventory", spec.Name, ps.Name)
+			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q needs an inventory", spec.Name, ps.Name)
 		}
 
 		pbSchedule, err := resolveSchedule(ps.Schedule, td,
-			fmt.Sprintf("target %q: playbook %q", spec.Name, ps.Name))
+			fmt.Sprintf("project %q: playbook %q", spec.Name, ps.Name))
 		if err != nil {
-			return TargetConfig{}, err
+			return ProjectConfig{}, err
 		}
 		if pbSchedule == "" {
 			pbSchedule = targetSchedule
 		}
 		options, err := resolveOptions(overlay(file.Options, ps.Options), path, ps.Name)
 		if err != nil {
-			return TargetConfig{}, fmt.Errorf("target %q: playbook %q: %w", spec.Name, ps.Name, err)
+			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: %w", spec.Name, ps.Name, err)
 		}
 		t.Playbooks = append(t.Playbooks, PlaybookConfig{
-			Name:       ps.Name,
-			TargetName: spec.Name,
-			TargetPath: path,
-			Playbook:   ps.Playbook,
-			Inventory:  ps.Inventory,
-			Schedule:   pbSchedule,
-			WorkingDir: t.WorkingDir,
-			Options:    options,
+			Name:        ps.Name,
+			ProjectName: spec.Name,
+			ProjectPath: path,
+			Playbook:    ps.Playbook,
+			Inventory:   ps.Inventory,
+			Schedule:    pbSchedule,
+			WorkingDir:  t.WorkingDir,
+			Options:     options,
 		})
 	}
 	return t, nil
 }
 
 // templateData holds the template variables available in strangle.yml fields
-// of git-backed targets.
+// of git-backed projects.
 type templateData struct {
 	Name   string
 	Branch string
@@ -985,8 +970,8 @@ func (d templateData) render(s string) (string, error) {
 	return buf.String(), nil
 }
 
-// resolveSchedule validates a target or playbook level robfig/cron v3
-// schedule. It may be templated in git-backed targets, so a branch can select a
+// resolveSchedule validates a project or playbook level robfig/cron v3
+// schedule. It may be templated in git-backed projects, so a branch can select a
 // different cadence.
 func resolveSchedule(scheduleSpec string, td templateData, where string) (string, error) {
 	raw, err := td.render(scheduleSpec)
@@ -1002,9 +987,9 @@ func resolveSchedule(scheduleSpec string, td templateData, where string) (string
 	return raw, nil
 }
 
-// validPlaybookName (also used for org names) rejects path separators and
-// other characters that would make the name unsafe as a URL segment, an
-// SSH-scope or a host-key file suffix.
+// validPlaybookName rejects path separators and other characters that would
+// make the name unsafe as a URL segment, an SSH-scope or a host-key file
+// suffix.
 func validPlaybookName(name string) bool {
 	for i, r := range name {
 		switch {
@@ -1074,7 +1059,7 @@ const DefaultConnection = "strangle_ssh"
 // the SSH defaults. Every playbook is resolved to a complete SSH
 // configuration, even without an ssh block, because the strangle_ssh
 // connection is always used. Host-key trust decisions live in the database,
-// scoped per collection, so only the known_hosts file policy needs a path.
+// scoped per project, so only the known_hosts file policy needs a path.
 func resolveOptions(spec OptionsSpec, targetPath, playbookName string) (PlaybookOptions, error) {
 	o := PlaybookOptions{
 		User:                   spec.User,

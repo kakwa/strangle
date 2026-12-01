@@ -56,7 +56,7 @@ type ManagerOption func(*Manager)
 
 // WithSigners registers an additional signer provider consulted on every
 // dial, alongside the manager's static or certificate credentials. Providers
-// are typically the per-collection key stores in the database; the lack of
+// are typically the per-project key stores in the database; the lack of
 // static credentials then only matters at dial time.
 func WithSigners(provider SignerProvider) ManagerOption {
 	return func(m *Manager) {
@@ -64,14 +64,13 @@ func WithSigners(provider SignerProvider) ManagerOption {
 	}
 }
 
-// WithHostKeys sets the database and collection scope used for host-key
-// trust decisions. Every manager of the same collection shares the stored
+// WithHostKeys sets the database and project scope used for host-key
+// trust decisions. Every manager of the same project shares the stored
 // decisions, regardless of playbook.
-func WithHostKeys(st HostKeyDB, org, collection string) ManagerOption {
+func WithHostKeys(st HostKeyDB, project string) ManagerOption {
 	return func(m *Manager) {
 		m.hostKeyDB = st
-		m.hostKeyOrg = org
-		m.hostKeyCollection = collection
+		m.hostKeyProject = project
 	}
 }
 
@@ -83,9 +82,8 @@ type Manager struct {
 	password  string
 	hostKeys  *HostKeyStore
 
-	hostKeyDB         HostKeyDB
-	hostKeyOrg        string
-	hostKeyCollection string
+	hostKeyDB      HostKeyDB
+	hostKeyProject string
 
 	mu         sync.Mutex
 	dialMu     sync.Mutex
@@ -105,7 +103,7 @@ type Stats struct {
 // New builds a manager for one playbook's SSH configuration. A manager may
 // be built without any static credentials: authentication can be supplied
 // per dial by a provider registered with WithSigners (e.g. the
-// per-collection key store in the database), in which case the lack of
+// per-project key store in the database), in which case the lack of
 // credentials only matters at dial time.
 func New(conf cfg.SSHConfig, opts ...ManagerOption) (*Manager, error) {
 	m := &Manager{
@@ -158,7 +156,7 @@ func New(conf cfg.SSHConfig, opts ...ManagerOption) (*Manager, error) {
 	}
 	m.provider = provider
 
-	hostKeys, err := NewHostKeyStore(conf, m.hostKeyDB, m.hostKeyOrg, m.hostKeyCollection)
+	hostKeys, err := NewHostKeyStore(conf, m.hostKeyDB, m.hostKeyProject)
 	if err != nil {
 		_ = provider.Close()
 		return nil, err
@@ -334,7 +332,7 @@ func (m *Manager) client(ep Endpoint) (*ssh.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Additional providers (e.g. the per-collection key store) are consulted
+	// Additional providers (e.g. the per-project key store) are consulted
 	// on every dial, so keys registered in the database take effect on the
 	// next connection without a restart.
 	for _, extra := range m.providers {

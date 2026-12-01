@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/kakwa/strangle/common/logging"
-	"github.com/kakwa/strangle/config"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -117,24 +116,17 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 		return nil, lastErr
 	}
 
-	// Associations are migrated too: orgs/groups/users (and their join
-	// tables), collections and context-scoped hosts. Runs, per-host recaps,
-	// task history and the SSH tables all carry foreign keys to collections,
-	// hosts or runs, so deleting a collection removes its key material,
+	// Associations are migrated too: groups/users (and their join
+	// tables), projects and context-scoped hosts. Runs, per-host recaps,
+	// task history and the SSH tables all carry foreign keys to projects,
+	// hosts or runs, so deleting a project removes its key material,
 	// host-key trust decisions and run history with it.
 	if err := gdb.WithContext(ctx).AutoMigrate(
-		&Org{}, &Group{}, &UserRecord{}, &Collection{}, &Host{},
-		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &CollectionMemberRecord{},
+		&Group{}, &UserRecord{}, &Project{}, &Host{},
+		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &ProjectMemberRecord{},
 		&SSHKeyRecord{}, &HostKeyRecord{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)
-	}
-
-	// Every installation has the default org, even before the collection
-	// file is loaded. Collections without an explicit org belong to it.
-	if err := gdb.WithContext(ctx).Where("name = ?", cfg.DefaultOrg).
-		FirstOrCreate(&Org{}, Org{Name: cfg.DefaultOrg}).Error; err != nil {
-		return nil, fmt.Errorf("initialize default org: %w", err)
 	}
 	lg.Infow("database opened", "backend", d.name)
 	return &DB{gdb: gdb, logger: lg}, nil
@@ -203,15 +195,15 @@ func (d *DB) CreateRun(ctx context.Context, in *RunRecord) error {
 	if in.State == "" {
 		in.State = RunStateQueued
 	}
-	// The foreign key to collections requires a collection row before the run
+	// The foreign key to projects requires a project row before the run
 	// can be inserted; create the placeholder when the startup sync has not
-	// run yet (tests, ad-hoc targets).
-	if in.CollectionID == nil {
-		id, err := ensureCollection(d.gdb.WithContext(ctx), in.Target)
+	// run yet (tests, ad-hoc projects).
+	if in.ProjectID == nil {
+		id, err := ensureProject(d.gdb.WithContext(ctx), in.Project)
 		if err != nil {
 			return err
 		}
-		in.CollectionID = &id
+		in.ProjectID = &id
 	}
 	if err := d.gdb.WithContext(ctx).Create(in).Error; err != nil {
 		return fmt.Errorf("insert run: %w", err)
@@ -223,7 +215,7 @@ func (d *DB) CreateRun(ctx context.Context, in *RunRecord) error {
 // values too, which is what finalizing a run needs.
 func runUpdates(r RunRecord) map[string]any {
 	return map[string]any{
-		"target": r.Target, "playbook": r.Playbook, "started_at": r.StartedAt,
+		"project": r.Project, "playbook": r.Playbook, "started_at": r.StartedAt,
 		"finished_at": r.FinishedAt, "duration_ms": r.DurationMS, "exit_code": r.ExitCode,
 		"success": r.Success, "hosts": r.Hosts, "changed_hosts": r.ChangedHosts,
 		"failed_hosts": r.FailedHosts, "state": r.State,
@@ -252,13 +244,13 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 	}
 	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Resolved before the run row is inserted or updated: the foreign key
-		// to collections requires the collection to exist first.
-		collectionID, err := ensureCollection(tx, in.Run.Target)
+		// to projects requires the project to exist first.
+		projectID, err := ensureProject(tx, in.Run.Project)
 		if err != nil {
 			return err
 		}
-		if in.Run.CollectionID == nil {
-			in.Run.CollectionID = &collectionID
+		if in.Run.ProjectID == nil {
+			in.Run.ProjectID = &projectID
 		}
 
 		run, err := finalizeRun(tx, in.Run)
@@ -277,7 +269,7 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 			}
 		}
 
-		hostIDs, err := ensureRunHosts(tx, collectionID, in.Run, runHostNames(in), run.FinishedAt)
+		hostIDs, err := ensureRunHosts(tx, projectID, in.Run, runHostNames(in), run.FinishedAt)
 		if err != nil {
 			return err
 		}
@@ -294,7 +286,7 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 	}
 	d.logger.Debugw("run saved",
 		"run", in.Run.ID,
-		"target", in.Run.Target,
+		"project", in.Run.Project,
 		"playbook", in.Run.Playbook,
 		"hosts", len(in.Hosts),
 		"tasks", len(in.Tasks),
@@ -357,17 +349,17 @@ func runHostNames(in RunInput) []string {
 	return out
 }
 
-// ensureRunHosts resolves the hosts of one run by collection, name, playbook
+// ensureRunHosts resolves the hosts of one run by project, name, playbook
 // and inventory, creating the missing ones. Host identity includes all four
 // fields, so the same hostname in another context stays a distinct row.
-func ensureRunHosts(tx *gorm.DB, collectionID uint64, run RunRecord, names []string, seenAt time.Time) (map[string]uint64, error) {
+func ensureRunHosts(tx *gorm.DB, projectID uint64, run RunRecord, names []string, seenAt time.Time) (map[string]uint64, error) {
 	ids := map[string]uint64{}
 	if len(names) == 0 {
 		return ids, nil
 	}
 	var existing []Host
-	if err := tx.Where("collection_id = ? AND playbook = ? AND inventory = ? AND name IN ?",
-		collectionID, run.Playbook, run.Inventory, names).Find(&existing).Error; err != nil {
+	if err := tx.Where("project_id = ? AND playbook = ? AND inventory = ? AND name IN ?",
+		projectID, run.Playbook, run.Inventory, names).Find(&existing).Error; err != nil {
 		return nil, err
 	}
 	for _, h := range existing {
@@ -378,8 +370,8 @@ func ensureRunHosts(tx *gorm.DB, collectionID uint64, run RunRecord, names []str
 			continue
 		}
 		h := Host{
-			CollectionID: collectionID,
-			Name:         n, Playbook: run.Playbook, Inventory: run.Inventory,
+			ProjectID: projectID,
+			Name:      n, Playbook: run.Playbook, Inventory: run.Inventory,
 			FirstSeenAt: seenAt,
 		}
 		if err := tx.Create(&h).Error; err != nil {
@@ -498,11 +490,11 @@ func (d *DB) Run(ctx context.Context, id uint64) (RunRecord, error) {
 }
 
 func (d *DB) ListHosts(ctx context.Context) ([]HostRecord, error) {
-	// The collection name is the target exposed by the APIs; it is not stored
-	// on hosts anymore, so the host view joins collections to get it.
+	// The project name is the project exposed by the APIs; it is not stored
+	// on hosts anymore, so the host view joins projects to get it.
 	type hostWithRunRow struct {
 		Host
-		Target         string     `gorm:"column:target"`
+		Project        string     `gorm:"column:project"`
 		RunID          *uint64    `gorm:"column:last_run_id"`
 		RunPlaybook    *string    `gorm:"column:last_run_playbook"`
 		RunStartedAt   *time.Time `gorm:"column:last_run_started_at"`
@@ -520,7 +512,7 @@ func (d *DB) ListHosts(ctx context.Context) ([]HostRecord, error) {
 	}
 	var rows []hostWithRunRow
 	// The same hostname can have one row per playbook/inventory context; the
-	// host view only shows its latest appearance per collection. ROW_NUMBER is
+	// host view only shows its latest appearance per project. ROW_NUMBER is
 	// used instead of PostgreSQL's SELECT DISTINCT ON so the query is portable
 	// to SQLite. (last_run_at IS NULL) DESC mirrors PostgreSQL's default
 	// NULLS-FIRST ordering for a DESC column. The second CTE picks the newest
@@ -529,18 +521,18 @@ func (d *DB) ListHosts(ctx context.Context) ([]HostRecord, error) {
 	if err := d.gdb.WithContext(ctx).
 		Raw(`WITH latest_hosts AS (
 				SELECT * FROM (
-					SELECT h.*, c.name AS target,
+					SELECT h.*, c.name AS project,
 						ROW_NUMBER() OVER (
 							PARTITION BY c.name, h.name
 							ORDER BY (h.last_run_at IS NULL) DESC, h.last_run_at DESC, h.id DESC
 						) AS rn
 					FROM hosts h
-					JOIN collections c ON c.id = h.collection_id
+					JOIN projects c ON c.id = h.project_id
 				) h
 				WHERE h.rn = 1
 			), latest_runs AS (
 				SELECT * FROM (
-					SELECT c.name AS target, h.name AS hostname, r.playbook,
+					SELECT c.name AS project, h.name AS hostname, r.playbook,
 						hr.run_id, hr.status, hr.ok, hr.changed, hr.failed,
 						hr.unreachable, hr.skipped, hr.rescued, hr.ignored,
 						r.started_at, r.duration_ms, r.exit_code, r.success,
@@ -550,7 +542,7 @@ func (d *DB) ListHosts(ctx context.Context) ([]HostRecord, error) {
 						) AS rn
 					FROM host_runs hr
 					JOIN hosts h ON h.id = hr.host_id
-					JOIN collections c ON c.id = h.collection_id
+					JOIN projects c ON c.id = h.project_id
 					JOIN runs r ON r.id = hr.run_id
 				) rr
 				WHERE rr.rn = 1
@@ -572,18 +564,18 @@ func (d *DB) ListHosts(ctx context.Context) ([]HostRecord, error) {
 				lr.ignored AS last_run_ignored
 			FROM latest_hosts lh
 			LEFT JOIN latest_runs lr
-				ON lr.target = lh.target AND lr.hostname = lh.name
-			ORDER BY lh.target, lh.name, lr.playbook`).
+				ON lr.project = lh.project AND lr.hostname = lh.name
+			ORDER BY lh.project, lh.name, lr.playbook`).
 		Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]HostRecord, 0, len(rows))
 	index := make(map[string]int, len(rows))
 	for _, row := range rows {
-		key := row.Target + "\x00" + row.Name
+		key := row.Project + "\x00" + row.Name
 		pos, ok := index[key]
 		if !ok {
-			out = append(out, fromHostModel(row.Host, row.Target))
+			out = append(out, fromHostModel(row.Host, row.Project))
 			pos = len(out) - 1
 			index[key] = pos
 		}
@@ -592,7 +584,7 @@ func (d *DB) ListHosts(ctx context.Context) ([]HostRecord, error) {
 		}
 		run := HostRunRecord{
 			RunID:      *row.RunID,
-			Target:     row.Target,
+			Project:    row.Project,
 			Host:       row.Name,
 			Playbook:   deref(row.RunPlaybook),
 			StartedAt:  deref(row.RunStartedAt),
@@ -650,7 +642,7 @@ func (d *DB) HostRuns(ctx context.Context, host string, limit int) ([]HostRunRec
 	// PostgreSQL's DISTINCT ON (r.id)) keeps the query portable to SQLite.
 	q := d.gdb.WithContext(ctx).Model(&HostRun{}).
 		Joins("JOIN hosts h ON h.id = host_runs.host_id").
-		Joins("JOIN collections c ON c.id = h.collection_id").
+		Joins("JOIN projects c ON c.id = h.project_id").
 		Joins("JOIN runs r ON r.id = host_runs.run_id").
 		Select("host_runs.*, h.name AS hostname, c.name AS hosttarget, r.playbook, r.started_at, r.duration_ms, r.exit_code, r.success").
 		Where("h.name = ?", host).
@@ -664,7 +656,7 @@ func (d *DB) HostRuns(ctx context.Context, host string, limit int) ([]HostRunRec
 	out := make([]HostRunRecord, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, HostRunRecord{
-			RunID: r.RunID, Target: r.HostTarget, Host: r.HostName, Playbook: r.Playbook,
+			RunID: r.RunID, Project: r.HostTarget, Host: r.HostName, Playbook: r.Playbook,
 			StartedAt: r.StartedAt, DurationMS: r.DurationMS, ExitCode: r.ExitCode, Success: r.Success,
 			Status: r.Status, TaskCounters: r.TaskCounters,
 		})
@@ -681,13 +673,13 @@ func (d *DB) HostChanges(ctx context.Context, host string, limit int) ([]TaskSta
 	var rows []row
 	if err := d.gdb.WithContext(ctx).Model(&TaskState{}).
 		Joins("JOIN hosts h ON h.id = task_states.host_id").
-		Joins("JOIN collections c ON c.id = h.collection_id").
+		Joins("JOIN projects c ON c.id = h.project_id").
 		Select("task_states.*, h.name AS hostname, c.name AS hosttarget").
 		Where("h.name = ?", host).
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	// Keep the newest state per (target, hostname, task) when a hostname has
+	// Keep the newest state per (project, hostname, task) when a hostname has
 	// rows in several contexts, then restore the recency ordering.
 	latest := map[string]row{}
 	for _, r := range rows {
@@ -715,7 +707,7 @@ func (d *DB) HostChanges(ctx context.Context, host string, limit int) ([]TaskSta
 	out := make([]TaskStateRecord, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, TaskStateRecord{
-			Target:        r.HostTarget,
+			Project:       r.HostTarget,
 			Host:          r.HostName,
 			Task:          r.Task,
 			Status:        r.LastStatus,
@@ -746,7 +738,7 @@ func (d *DB) RunTasks(ctx context.Context, runID uint64) ([]TaskRunRecord, error
 	var rows []row
 	if err := d.gdb.WithContext(ctx).Model(&TaskRunResult{}).
 		Joins("JOIN hosts h ON h.id = task_run_results.host_id").
-		Joins("JOIN collections c ON c.id = h.collection_id").
+		Joins("JOIN projects c ON c.id = h.project_id").
 		Select("task_run_results.*, h.name AS hostname, c.name AS hosttarget").
 		Where("task_run_results.run_id = ?", runID).
 		Order("task_run_results.id").
@@ -758,7 +750,7 @@ func (d *DB) RunTasks(ctx context.Context, runID uint64) ([]TaskRunRecord, error
 		out = append(out, TaskRunRecord{
 			ID:         r.ID,
 			RunID:      r.RunID,
-			Target:     r.HostTarget,
+			Project:    r.HostTarget,
 			Host:       r.HostName,
 			Task:       r.Task,
 			Status:     r.Status,
@@ -770,13 +762,13 @@ func (d *DB) RunTasks(ctx context.Context, runID uint64) ([]TaskRunRecord, error
 	return out, nil
 }
 
-// PruneRuns removes finished runs of one collection that exceed the policy.
+// PruneRuns removes finished runs of one project that exceed the policy.
 // Queued and running runs are kept so an in-flight River job cannot recreate
 // a purged record when it finishes. Child rows are removed in the same
 // transaction; the foreign keys cascade the same, and the ON DELETE SET NULL
 // on task_states.last_run_id clears the run link of surviving latest-state
 // rows.
-func (d *DB) PruneRuns(ctx context.Context, target string, policy RetentionPolicy) (PruneResult, error) {
+func (d *DB) PruneRuns(ctx context.Context, project string, policy RetentionPolicy) (PruneResult, error) {
 	var out PruneResult
 	if !policy.Enabled() {
 		return out, nil
@@ -790,7 +782,7 @@ func (d *DB) PruneRuns(ctx context.Context, target string, policy RetentionPolic
 	var rows []candidate
 	if err := d.gdb.WithContext(ctx).Model(&RunRecord{}).
 		Select("id", "started_at", "finished_at").
-		Where("target = ?", target).
+		Where("project = ?", project).
 		Where("state NOT IN ?", []string{RunStateQueued, RunStateRunning}).
 		Order("id DESC").
 		Scan(&rows).Error; err != nil {
@@ -858,10 +850,10 @@ func (d *DB) PruneRuns(ctx context.Context, target string, policy RetentionPolic
 	return out, nil
 }
 
-// PruneHosts removes hosts of one collection whose last sight in a playbook
+// PruneHosts removes hosts of one project whose last sight in a playbook
 // recap is older than delay. Per-host history is deleted in the same
 // transaction as the host rows.
-func (d *DB) PruneHosts(ctx context.Context, target string, delay time.Duration) (int64, error) {
+func (d *DB) PruneHosts(ctx context.Context, project string, delay time.Duration) (int64, error) {
 	if delay <= 0 {
 		return 0, nil
 	}
@@ -874,7 +866,7 @@ func (d *DB) PruneHosts(ctx context.Context, target string, delay time.Duration)
 	var rows []candidate
 	if err := d.gdb.WithContext(ctx).Model(&Host{}).
 		Select("id", "first_seen_at", "last_seen_at").
-		Where("collection_id IN (SELECT id FROM collections WHERE name = ?)", target).
+		Where("project_id IN (SELECT id FROM projects WHERE name = ?)", project).
 		Scan(&rows).Error; err != nil {
 		return 0, fmt.Errorf("list hosts for cleanup: %w", err)
 	}
@@ -934,7 +926,7 @@ func toHostRunModel(runID, hostID uint64, h HostRunRecord) HostRun {
 	return HostRun{RunID: runID, HostID: hostID, Status: h.Status, TaskCounters: h.TaskCounters}
 }
 
-func fromHostModel(h Host, target string) HostRecord {
+func fromHostModel(h Host, project string) HostRecord {
 	groups := []string{}
 	for _, g := range strings.Split(h.Groups, ",") {
 		if g != "" {
@@ -942,7 +934,7 @@ func fromHostModel(h Host, target string) HostRecord {
 		}
 	}
 	return HostRecord{
-		Target:       target,
+		Project:      project,
 		Name:         h.Name,
 		IP:           h.IP,
 		User:         h.User,

@@ -10,37 +10,37 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
-type stubCollectionAccess struct{ allowed map[string]bool }
+type stubProjectAccess struct{ allowed map[string]bool }
 
-func (s stubCollectionAccess) Add(context.Context, string, string, string) error { return nil }
-func (s stubCollectionAccess) Remove(context.Context, string, string, string) error {
+func (s stubProjectAccess) Add(context.Context, string, string) error { return nil }
+func (s stubProjectAccess) Remove(context.Context, string, string) error {
 	return nil
 }
-func (s stubCollectionAccess) List(context.Context, string) ([]auth.CollectionMembership, error) {
+func (s stubProjectAccess) List(context.Context, string) ([]auth.ProjectMembership, error) {
 	return nil, nil
 }
-func (s stubCollectionAccess) HasAny(context.Context) (bool, error) { return len(s.allowed) > 0, nil }
-func (s stubCollectionAccess) Allows(_ context.Context, _, org, collection string) (bool, error) {
-	return s.allowed[org+"/"+collection], nil
+func (s stubProjectAccess) HasAny(context.Context) (bool, error) { return len(s.allowed) > 0, nil }
+func (s stubProjectAccess) Allows(_ context.Context, _, project string) (bool, error) {
+	return s.allowed[project], nil
 }
-func (s stubCollectionAccess) Close() error { return nil }
+func (s stubProjectAccess) Close() error { return nil }
 
-func TestCollectionAccessMiddleware(t *testing.T) {
+func TestProjectAccessMiddleware(t *testing.T) {
 	api := &API{
 		AuthOn: true,
-		Access: stubCollectionAccess{allowed: map[string]bool{"lab/edge": true}},
+		Access: stubProjectAccess{allowed: map[string]bool{"edge": true}},
 	}
 
 	e := echo.New()
 	e.HTTPErrorHandler = apiErrorHandler
-	e.Use(collectionAccessMiddleware(api))
+	e.Use(projectAccessMiddleware(api))
 	called := false
 	ok := func(c *echo.Context) error {
 		called = true
 		return c.NoContent(http.StatusOK)
 	}
-	e.GET("/api/v1/orgs/:org/collections/:collection", ok)
-	e.GET("/api/v1/orgs", ok)
+	e.GET("/api/v1/projects/:project", ok)
+	e.GET("/api/v1/projects", ok)
 
 	cases := []struct {
 		name     string
@@ -48,13 +48,13 @@ func TestCollectionAccessMiddleware(t *testing.T) {
 		identity Auth
 		wantCode int
 	}{
-		{"member", "/api/v1/orgs/lab/collections/edge", Auth{User: "alice"}, http.StatusOK},
-		{"foreign collection", "/api/v1/orgs/default/collections/home", Auth{User: "alice"}, http.StatusForbidden},
-		{"token scope mismatch", "/api/v1/orgs/lab/collections/edge", Auth{
+		{"member", "/api/v1/projects/edge", Auth{User: "alice"}, http.StatusOK},
+		{"foreign project", "/api/v1/projects/home", Auth{User: "alice"}, http.StatusForbidden},
+		{"token scope mismatch", "/api/v1/projects/edge", Auth{
 			User:        "alice",
-			TokenScopes: []TokenScope{{Org: "default", Collection: "home"}},
+			TokenScopes: []TokenScope{{Project: "home"}},
 		}, http.StatusForbidden},
-		{"no collection parameter", "/api/v1/orgs", Auth{User: "alice"}, http.StatusOK},
+		{"no project parameter", "/api/v1/projects", Auth{User: "alice"}, http.StatusOK},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

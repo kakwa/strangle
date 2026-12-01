@@ -3,7 +3,7 @@
 //
 // Schedules use robfig/cron v3's standard format. A job with an explicit
 // schedule fires on that schedule; a job without one uses server.yml's
-// fallback schedule. Jobs with neither are manual-only. The live target list is
+// fallback schedule. Jobs with neither are manual-only. The live project list is
 // reconciled periodically, so a git sync can add, remove or reschedule jobs
 // without a restart.
 package jobqueue
@@ -21,20 +21,20 @@ import (
 	"go.uber.org/zap"
 )
 
-// Job is one scheduled (target, playbook) pair. An empty Schedule means the
+// Job is one scheduled (project, playbook) pair. An empty Schedule means the
 // server-level fallback schedule applies.
 type Job struct {
-	Target   string
+	Project  string
 	Playbook string
 	Schedule string
 }
 
 // JobProvider returns the live list of jobs. It is called on every reconcile
-// tick so git-backed targets can change their schedules at runtime.
+// tick so git-backed projects can change their schedules at runtime.
 type JobProvider func() []Job
 
 // RunFunc starts one playbook run by enqueueing a River job.
-type RunFunc func(ctx context.Context, target, playbook string) error
+type RunFunc func(ctx context.Context, project, playbook string) error
 
 // Scheduler owns one timer per job.
 type Scheduler struct {
@@ -104,7 +104,7 @@ func (s *Scheduler) reconcile(ctx context.Context) {
 		key := jobKey(job)
 		if _, duplicate := desired[key]; duplicate {
 			s.logger.Warnw("duplicate scheduled job ignored",
-				"target", job.Target, "playbook", job.Playbook)
+				"project", job.Project, "playbook", job.Playbook)
 			continue
 		}
 		desired[key] = job
@@ -126,7 +126,7 @@ func (s *Scheduler) reconcile(ctx context.Context) {
 		sch, err := s.resolve(job.Schedule)
 		if err != nil {
 			s.logger.Warnw("invalid job schedule",
-				"target", job.Target,
+				"project", job.Project,
 				"playbook", job.Playbook,
 				"schedule", job.Schedule,
 				"error", err)
@@ -191,21 +191,21 @@ func (s *Scheduler) execute(ctx context.Context, job Job) {
 	}
 	started := time.Now()
 	s.logger.Infow("scheduled run started",
-		"target", job.Target,
+		"project", job.Project,
 		"playbook", job.Playbook,
 		"schedule", scheduleLabel(job.Schedule))
-	err := s.run(ctx, job.Target, job.Playbook)
+	err := s.run(ctx, job.Project, job.Playbook)
 	if err != nil && errors.Is(err, context.Canceled) {
 		return
 	}
 	if err != nil {
 		s.logger.Errorw("scheduled run failed",
-			"target", job.Target,
+			"project", job.Project,
 			"playbook", job.Playbook,
 			"error", err)
 	}
 	s.logger.Infow("scheduled run finished",
-		"target", job.Target,
+		"project", job.Project,
 		"playbook", job.Playbook,
 		"duration", time.Since(started).Round(time.Millisecond))
 }
@@ -220,7 +220,7 @@ func (s *Scheduler) stopAll() {
 	}
 }
 
-func jobKey(job Job) string { return job.Target + "/" + job.Playbook }
+func jobKey(job Job) string { return job.Project + "/" + job.Playbook }
 
 func scheduleLabel(spec string) string {
 	if spec == "" {

@@ -8,9 +8,9 @@ import (
 	"github.com/kakwa/strangle/model"
 )
 
-func seedHostRun(t *testing.T, st *store.DB, id uint64, target string, finished time.Time, hosts []string) {
+func seedHostRun(t *testing.T, st *store.DB, id uint64, project string, finished time.Time, hosts []string) {
 	t.Helper()
-	run := testRun(target, "site", finished)
+	run := testRun(project, "site", finished)
 	run.ID = id
 	run.State = store.RunStateCompleted
 
@@ -34,7 +34,7 @@ func TestStorePruneHosts(t *testing.T) {
 	now := time.Now().UTC()
 
 	// home/old was last seen 72h ago (stale past the 24h delay), home/recent
-	// 1h ago (fresh), and edge/old 72h ago but in another collection.
+	// 1h ago (fresh), and edge/old 72h ago but in another project.
 	seedHostRun(t, st, 1, "home", now.Add(-72*time.Hour), []string{"old", "recent"})
 	seedHostRun(t, st, 2, "home", now.Add(-time.Hour), []string{"recent"})
 	seedHostRun(t, st, 3, "edge", now.Add(-72*time.Hour), []string{"old"})
@@ -55,11 +55,11 @@ func TestStorePruneHosts(t *testing.T) {
 		t.Fatalf("remaining hosts = %v, want recent (home) and old (edge)", hosts)
 	}
 	for _, h := range hosts {
-		if h.Target == "home" && h.Name == "old" {
+		if h.Project == "home" && h.Name == "old" {
 			t.Error("stale home host was not removed")
 		}
-		if h.Target == "edge" && h.Name == "old" {
-			// Same name, different target: kept.
+		if h.Project == "edge" && h.Name == "old" {
+			// Same name, different project: kept.
 			continue
 		}
 	}
@@ -70,14 +70,14 @@ func TestStorePruneHosts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HostRuns() error: %v", err)
 	}
-	if len(hostRuns) != 1 || hostRuns[0].Target != "edge" {
+	if len(hostRuns) != 1 || hostRuns[0].Project != "edge" {
 		t.Fatalf("HostRuns(old) = %v, want only the edge run", hostRuns)
 	}
 	changes, err := st.HostChanges(ctx, "old", 10)
 	if err != nil {
 		t.Fatalf("HostChanges() error: %v", err)
 	}
-	if len(changes) != 1 || changes[0].Target != "edge" {
+	if len(changes) != 1 || changes[0].Project != "edge" {
 		t.Fatalf("HostChanges(old) = %v, want only the edge task", changes)
 	}
 

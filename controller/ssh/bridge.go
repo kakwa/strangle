@@ -67,7 +67,7 @@ type Bridge struct {
 // NewBridge creates the pipes used by the Ansible connection plugin and starts
 // serving requests. The returned fds are inherited by Ansible's forked workers.
 // The cross-fork lock file is created in dir, which must exist and be writable
-// by every process that inherits the plugin (the worker's per-collection
+// by every process that inherits the plugin (the worker's per-project
 // runtime directory). The lock path is passed to the Python side as an
 // absolute path: forked workers run with the playbook's directory as their
 // working directory.

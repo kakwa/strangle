@@ -9,9 +9,9 @@ import (
 	"github.com/kakwa/strangle/model"
 )
 
-func seedRetentionRun(t *testing.T, st *store.DB, id uint64, target, state string, finished time.Time) {
+func seedRetentionRun(t *testing.T, st *store.DB, id uint64, project, state string, finished time.Time) {
 	t.Helper()
-	run := testRun(target, "site", finished)
+	run := testRun(project, "site", finished)
 	run.ID = id
 	run.State = state
 	if err := st.SaveRun(context.Background(), store.RunInput{
@@ -54,12 +54,12 @@ func TestStorePruneRunsMaxAge(t *testing.T) {
 			t.Error("old completed run was not purged")
 		}
 	}
-	// In-flight and other collections' runs are never touched.
+	// In-flight and other projects' runs are never touched.
 	if _, err := st.Run(ctx, 3); err != nil {
 		t.Errorf("running run was purged: %v", err)
 	}
 	if _, err := st.Run(ctx, 4); err != nil {
-		t.Errorf("other collection's run was purged: %v", err)
+		t.Errorf("other project's run was purged: %v", err)
 	}
 
 	taskRuns, err := st.RunTasks(ctx, 1)

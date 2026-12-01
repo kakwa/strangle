@@ -28,16 +28,15 @@ type playbookInfo struct {
 	FailedHosts int        `json:"failed_hosts"`
 }
 
-// CollectionPlaybooks godoc
+// ProjectPlaybooks godoc
 //
-// @ID      get_orgs_org_collections_collection_playbooks
-// @Summary Playbooks of this collection
+// @ID      get_projects_project_playbooks
+// @Summary Playbooks of this project
 // @Tags    playbooks
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
 // @Param   match query string false "Case-insensitive substring match on playbook name"
@@ -45,23 +44,23 @@ type playbookInfo struct {
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection"
+// @Failure 404 {object} apiError "unknown project"
 // @Failure 500 {object} apiError "store error"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks [get]
-func (a *API) CollectionPlaybooks(c *echo.Context) error {
+// @Router  /api/v1/projects/{project}/playbooks [get]
+func (a *API) ProjectPlaybooks(c *echo.Context) error {
 	r := c.Request()
-	coll, err := a.collectionScope(c)
+	coll, err := a.projectScope(c)
 	if err != nil {
 		return err
 	}
-	t, _ := a.collectionIn(c.Param("org"), coll)
+	t, _ := a.projectIn(coll)
 	runs, err := a.Store.ListRuns(r.Context(), 0)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
 	latest := map[string]store.RunRecord{}
 	for _, run := range runs {
-		if run.Target != coll {
+		if run.Project != coll {
 			continue
 		}
 		if cur, ok := latest[run.Playbook]; !ok || run.FinishedAt.After(cur.FinishedAt) {
@@ -103,27 +102,26 @@ type playbookFileResponse struct {
 
 // PlaybookFile godoc
 //
-// @ID      get_orgs_org_collections_collection_playbooks_playbook_files_kind
+// @ID      get_projects_project_playbooks_playbook_files_kind
 // @Summary Content of a playbook or inventory file
 // @Description Reads a file configured for the named playbook. Only the configured playbook/inventory paths can be requested.
 // @Tags    playbooks
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook name"
 // @Param   kind path string true "File kind" Enums(playbook, inventory)
 // @Success 200 {object} playbookFileResponse
 // @Failure 400 {object} apiError "invalid file kind"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection, playbook or file"
+// @Failure 404 {object} apiError "unknown project, playbook or file"
 // @Failure 413 {object} apiError "file too large"
 // @Failure 500 {object} apiError "could not read file"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/files/{kind} [get]
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/files/{kind} [get]
 func (a *API) PlaybookFile(c *echo.Context) error {
-	t, err := a.requireCollection(c)
+	t, err := a.requireProject(c)
 	if err != nil {
 		return err
 	}
@@ -131,7 +129,7 @@ func (a *API) PlaybookFile(c *echo.Context) error {
 	pb, ok := t.Playbook(name)
 	if !ok {
 		return apiStatus(http.StatusNotFound,
-			fmt.Errorf("unknown playbook %q for collection %q", name, t.Name))
+			fmt.Errorf("unknown playbook %q for project %q", name, t.Name))
 	}
 
 	kind := c.Param("kind")
@@ -202,27 +200,26 @@ func newRunInfo(run store.RunRecord) runInfo {
 	}
 }
 
-// CollectionRuns godoc
+// ProjectRuns godoc
 //
-// @ID      get_orgs_org_collections_collection_runs
-// @Summary Playbook runs of this collection, newest first
+// @ID      get_projects_project_runs
+// @Summary Playbook runs of this project, newest first
 // @Tags    runs
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   limit query int false "Maximum number of runs" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
 // @Success 200 {object} runListResponse
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection"
+// @Failure 404 {object} apiError "unknown project"
 // @Failure 500 {object} apiError "store error"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/runs [get]
-func (a *API) CollectionRuns(c *echo.Context) error {
-	coll, err := a.collectionScope(c)
+// @Router  /api/v1/projects/{project}/runs [get]
+func (a *API) ProjectRuns(c *echo.Context) error {
+	coll, err := a.projectScope(c)
 	if err != nil {
 		return err
 	}
@@ -232,7 +229,7 @@ func (a *API) CollectionRuns(c *echo.Context) error {
 	}
 	infos := make([]runInfo, 0, len(runs))
 	for _, run := range runs {
-		if run.Target != coll {
+		if run.Project != coll {
 			continue
 		}
 		infos = append(infos, newRunInfo(run))
@@ -245,16 +242,15 @@ func (a *API) CollectionRuns(c *echo.Context) error {
 	return c.JSON(http.StatusOK, runListResponse(page))
 }
 
-// CollectionRun godoc
+// ProjectRun godoc
 //
-// @ID      get_orgs_org_collections_collection_runs_run
-// @Summary One playbook run of this collection with its per-task results
+// @ID      get_projects_project_runs_run
+// @Summary One playbook run of this project with its per-task results
 // @Tags    runs
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   run path uint64 true "Run ID"
 // @Success 200 {object} runDetailResponse
 // @Failure 400 {object} apiError "invalid run ID"
@@ -262,9 +258,9 @@ func (a *API) CollectionRuns(c *echo.Context) error {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown run"
 // @Failure 500 {object} apiError "store error"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/runs/{run} [get]
-func (a *API) CollectionRun(c *echo.Context) error {
-	coll, err := a.collectionScope(c)
+// @Router  /api/v1/projects/{project}/runs/{run} [get]
+func (a *API) ProjectRun(c *echo.Context) error {
+	coll, err := a.projectScope(c)
 	if err != nil {
 		return err
 	}
@@ -279,7 +275,7 @@ func (a *API) CollectionRun(c *echo.Context) error {
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	if run.Target != coll {
+	if run.Project != coll {
 		return apiStatus(http.StatusNotFound, store.ErrNotFound)
 	}
 	tasks, err := a.runTasksOf(c, run)

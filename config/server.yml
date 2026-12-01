@@ -27,20 +27,20 @@ schedule: "@every 1m"
 database:
   dsn: postgres://postgres@127.0.0.1:5432/strangle
 
-# How many worker child processes to spawn per collection for running
-# playbooks. Each worker is pinned to one collection and owns one embedded
+# How many worker child processes to spawn per project for running
+# playbooks. Each worker is pinned to one project and owns one embedded
 # Ansible interpreter; runs on one worker are serialized, so more workers
-# allow more concurrent runs per collection. Defaults to 1.
+# allow more concurrent runs per project. Defaults to 1.
 workers: 2
 
-# Base directory for strangle's runtime files: worker sockets, per-collection
+# Base directory for strangle's runtime files: worker sockets, per-project
 # runtime directories (embedded Ansible plugins, SSH bridge lock) and sandbox
 # scratch. An absolute path is used as-is; a relative path resolves against
 # this file's directory. Defaults to "workdir" next to this file.
 workdir: ../tests/workdir/
 
-# Webhook token for the git-collection hook endpoint. When set, the collection
-# hook (POST /api/v1/orgs/{org}/collections/{collection}/hook) without a UI
+# Webhook token for the git-project hook endpoint. When set, the project
+# hook (POST /api/v1/projects/{project}/hook) without a UI
 # session requires the token: `Authorization: Bearer <token>` or the
 # `X-Strangle-Token` header.
 #
@@ -53,10 +53,10 @@ auth_disable: true
 # Accounts live in the database above:
 #   strangle-cli user add <name> --password-stdin
 # auth:
-#   token: change-me       # webhook token, only accepted by collection hooks
+#   token: change-me       # webhook token, only accepted by project hooks
 #   cli_token: st_...      # user API token used by the CLI subcommands
 
-# Landlock sandboxing between collections. When enabled, each collection gets
+# Landlock sandboxing between projects. When enabled, each project gets
 # its own workers: its checkout is read-only and Ansible writes go to a
 # private scratch directory. See docs/configuration.md.
 # sandbox:
@@ -69,16 +69,16 @@ auth_disable: true
 
 # Run-history retention. Disabled until max_age or max_count is set. Both
 # limits may be combined: a finished run is purged when either selects it.
-# Queued and running runs are never purged. Collections can override the
-# limits in collection.yml (see the example there).
+# Queued and running runs are never purged. Projects can override the
+# limits in project.yml (see the example there).
 # retention:
 #   interval: 1h
 #   max_age: 720h       # 30 days
-#   max_count: 1000     # keep the newest 1000 runs per collection
+#   max_count: 1000     # keep the newest 1000 runs per project
 
 # Host auto clean-up. Disabled until delay is set. A host is removed once it
-# is no longer in its collection's inventory and its last sight is older than
-# the delay. Collections can override the delay in collection.yml.
+# is no longer in its project's inventory and its last sight is older than
+# the delay. Projects can override the delay in project.yml.
 # host_cleanup:
 #   interval: 1h
 #   delay: 720h         # 30 days

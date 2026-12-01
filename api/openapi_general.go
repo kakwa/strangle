@@ -10,7 +10,7 @@ package api
 
 // @title            Strangle API
 // @version          v1
-// @description      Versioned HTTP API for inspecting and administering Ansible playbook collections.
+// @description      Versioned HTTP API for inspecting and administering Ansible playbook projects.
 // @license.name     GPL-3.0
 // @servers.url      /
 func swaggerGeneralInfo() {} //nolint:unused // anchors the swag annotation group above
@@ -24,10 +24,10 @@ func swaggerSessionCookieScheme() {} //nolint:unused // anchors the swag annotat
 // @securityDefinitions.apikey syncToken
 // @in                         header
 // @name                       X-Strangle-Token
-// @description                Static auth.token, accepted by collection hook endpoints.
+// @description                Static auth.token, accepted by project hook endpoints.
 func swaggerSyncTokenScheme() {} //nolint:unused // anchors the swag annotation group above
 
 // @securityDefinitions.bearerauth userBearer
 // @bearerFormat                  st_
-// @description                   Collection-scoped personal access token created through POST /api/v1/orgs/{org}/collections/{collection}/tokens.
+// @description                   Project-scoped personal access token created through POST /api/v1/projects/{project}/tokens.
 func swaggerUserBearerScheme() {} //nolint:unused // anchors the swag annotation group above

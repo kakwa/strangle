@@ -1,5 +1,5 @@
 // Command strangle-cli is the client for a strangle server. It queries the
-// versioned HTTP API and provisions local accounts, API tokens and collection
+// versioned HTTP API and provisions local accounts, API tokens and project
 // memberships in the server's database.
 package main
 
@@ -27,14 +27,14 @@ func main() {
 		SilenceUsage:  true,
 		Long: "strangle-cli is the client tool for strangle. The hosts, host " +
 			"and hostkeys commands talk to a server through its versioned " +
-			"HTTP API. The user, token and collection commands provision data " +
+			"HTTP API. The user, token and project commands provision data " +
 			"directly in the server's database; run them where the database is " +
 			"reachable. To start a server, use strangle-server serve.",
 	}
 
 	root.AddCommand(userCmd())
 	root.AddCommand(tokenCmd())
-	root.AddCommand(collectionCmd())
+	root.AddCommand(projectCmd())
 	root.AddCommand(apiCommands()...)
 
 	if err := root.Execute(); err != nil {
@@ -190,8 +190,7 @@ func expiryText(e *time.Time) string {
 type tokenFlags struct {
 	serverConfigPath string
 	user             string
-	org              string
-	collection       string
+	project          string
 	ttl              time.Duration
 }
 
@@ -208,24 +207,22 @@ func tokenCmd() *cobra.Command {
 
 	create := &cobra.Command{
 		Use:   "create <name>",
-		Short: "Create an API token scoped to an org and collection; the raw value is shown exactly once.",
+		Short: "Create an API token scoped to a project; the raw value is shown exactly once.",
 		Args:  cobra.ExactArgs(1),
 		RunE:  f.create,
 	}
 	create.Flags().StringVar(&f.user, "user", "", "the user the token belongs to (required)")
-	create.Flags().StringVar(&f.org, "org", "", "the org the token is scoped to (required)")
-	create.Flags().StringVar(&f.collection, "collection", "", "the collection the token is scoped to (required)")
+	create.Flags().StringVar(&f.project, "project", "", "the project the token is scoped to (required)")
 	create.Flags().DurationVar(&f.ttl, "ttl", 0, "token lifetime (e.g. 72h); 0 means no expiry")
 
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "List API tokens, optionally filtered by user, org and collection.",
+		Short: "List API tokens, optionally filtered by user and project.",
 		Args:  cobra.NoArgs,
 		RunE:  f.list,
 	}
 	list.Flags().StringVar(&f.user, "user", "", "only list this user's tokens")
-	list.Flags().StringVar(&f.org, "org", "", "only list tokens for this org")
-	list.Flags().StringVar(&f.collection, "collection", "", "only list tokens for this collection")
+	list.Flags().StringVar(&f.project, "project", "", "only list tokens for this project")
 
 	remove := &cobra.Command{
 		Use:   "remove <name>",
@@ -234,8 +231,7 @@ func tokenCmd() *cobra.Command {
 		RunE:  f.remove,
 	}
 	remove.Flags().StringVar(&f.user, "user", "", "the user that owns the token (required)")
-	remove.Flags().StringVar(&f.org, "org", "", "the org the token is scoped to (required)")
-	remove.Flags().StringVar(&f.collection, "collection", "", "the collection the token is scoped to (required)")
+	remove.Flags().StringVar(&f.project, "project", "", "the project the token is scoped to (required)")
 
 	cmd.AddCommand(create, list, remove)
 	return cmd
@@ -245,11 +241,8 @@ func (f *tokenFlags) create(cmd *cobra.Command, args []string) error {
 	if f.user == "" {
 		return errors.New("provide the owning user with --user")
 	}
-	if f.org == "" {
-		return errors.New("provide the org with --org")
-	}
-	if f.collection == "" {
-		return errors.New("provide the collection with --collection")
+	if f.project == "" {
+		return errors.New("provide the project with --project")
 	}
 	d, err := openDB(f.serverConfigPath)
 	if err != nil {
@@ -259,15 +252,15 @@ func (f *tokenFlags) create(cmd *cobra.Command, args []string) error {
 	if err := requireUser(d, ctx, f.user); err != nil {
 		return err
 	}
-	raw, tok, err := d.Tokens().Create(ctx, f.user, f.org, f.collection, args[0], f.ttl)
+	raw, tok, err := d.Tokens().Create(ctx, f.user, f.project, args[0], f.ttl)
 	if err != nil {
 		return err
 	}
 	// The raw value goes to stdout (so it can be captured with $());
 	// everything else goes to stderr.
 	fmt.Fprintln(cmd.OutOrStdout(), raw)
-	fmt.Fprintf(cmd.ErrOrStderr(), "created token %q for user %s in %s/%s (%s)\n",
-		tok.Name, f.user, f.org, f.collection, expiryText(tok.Expires))
+	fmt.Fprintf(cmd.ErrOrStderr(), "created token %q for user %s in %s (%s)\n",
+		tok.Name, f.user, f.project, expiryText(tok.Expires))
 	return nil
 }
 
@@ -284,7 +277,7 @@ func (f *tokenFlags) list(cmd *cobra.Command, _ []string) error {
 		}
 		owner = f.user
 	}
-	toks, err := d.Tokens().List(ctx, owner, f.org, f.collection)
+	toks, err := d.Tokens().List(ctx, owner, f.project)
 	if err != nil {
 		return err
 	}
@@ -298,8 +291,8 @@ func (f *tokenFlags) list(cmd *cobra.Command, _ []string) error {
 		if name == "" {
 			name = owner
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			name, t.Org, t.Collection, t.Name, t.Prefix, expiry, last)
+		fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\t%s\t%s\n",
+			name, t.Project, t.Name, t.Prefix, expiry, last)
 	}
 	return nil
 }
@@ -308,16 +301,16 @@ func (f *tokenFlags) remove(cmd *cobra.Command, args []string) error {
 	if f.user == "" {
 		return errors.New("provide the owning user with --user")
 	}
-	if f.org == "" || f.collection == "" {
-		return errors.New("provide the token's scope with --org and --collection")
+	if f.project == "" {
+		return errors.New("provide the token's project with --project")
 	}
 	d, err := openDB(f.serverConfigPath)
 	if err != nil {
 		return err
 	}
-	if err := d.Tokens().Remove(context.Background(), f.user, f.org, f.collection, args[0]); err != nil {
+	if err := d.Tokens().Remove(context.Background(), f.user, f.project, args[0]); err != nil {
 		if errors.Is(err, auth.ErrNotFound) {
-			return fmt.Errorf("token %q not found for user %q in %s/%s", args[0], f.user, f.org, f.collection)
+			return fmt.Errorf("token %q not found for user %q in project %q", args[0], f.user, f.project)
 		}
 		return err
 	}
@@ -325,50 +318,50 @@ func (f *tokenFlags) remove(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// collectionCmd manages user-to-collection memberships. Once the first
-// membership exists, only members can see and use their collections;
+// projectCmd manages user-to-project memberships. Once the first
+// membership exists, only members can see and use their projects;
 // until then every authenticated user has access (see common/auth/access.go).
-func collectionCmd() *cobra.Command {
+func projectCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "collection",
-		Short: "Manage user access to org/collection pairs.",
+		Use:   "project",
+		Short: "Manage user access to projects.",
 	}
 	var serverConfigPath string
 	cmd.PersistentFlags().StringVarP(&serverConfigPath, "server-config", "s",
 		"config/server.yml", "path to the server configuration file")
 
-	accessCmd := func(use, short, verb string, act func(d *store.DB, ctx context.Context, user, org, collection string) error) *cobra.Command {
+	accessCmd := func(use, short, verb string, act func(d *store.DB, ctx context.Context, user, project string) error) *cobra.Command {
 		return &cobra.Command{
 			Use:   use,
 			Short: short,
-			Args:  cobra.ExactArgs(3),
+			Args:  cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				d, err := openDB(serverConfigPath)
 				if err != nil {
 					return err
 				}
-				if err := act(d, context.Background(), args[0], args[1], args[2]); err != nil {
+				if err := act(d, context.Background(), args[0], args[1]); err != nil {
 					return err
 				}
-				fmt.Printf("%s %s access to %s/%s\n", verb, args[0], args[1], args[2])
+				fmt.Printf("%s %s access to %s\n", verb, args[0], args[1])
 				return nil
 			},
 		}
 	}
 
-	grant := accessCmd("grant <user> <org> <collection>", "Allow a user to use one collection.", "granted",
-		func(d *store.DB, ctx context.Context, user, org, collection string) error {
-			return d.Access().Add(ctx, user, org, collection)
+	grant := accessCmd("grant <user> <project>", "Allow a user to use one project.", "granted",
+		func(d *store.DB, ctx context.Context, user, project string) error {
+			return d.Access().Add(ctx, user, project)
 		})
-	revoke := accessCmd("revoke <user> <org> <collection>", "Remove a user's access to one collection.", "revoked",
-		func(d *store.DB, ctx context.Context, user, org, collection string) error {
-			return d.Access().Remove(ctx, user, org, collection)
+	revoke := accessCmd("revoke <user> <project>", "Remove a user's access to one project.", "revoked",
+		func(d *store.DB, ctx context.Context, user, project string) error {
+			return d.Access().Remove(ctx, user, project)
 		})
 
 	var user string
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "List collection memberships, for one user or all users.",
+		Short: "List project memberships, for one user or all users.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			d, err := openDB(serverConfigPath)
@@ -380,7 +373,7 @@ func collectionCmd() *cobra.Command {
 				return err
 			}
 			for _, m := range items {
-				fmt.Printf("%s\t%s/%s\n", m.Username, m.Org, m.Collection)
+				fmt.Printf("%s\t%s\n", m.Username, m.Project)
 			}
 			return nil
 		},

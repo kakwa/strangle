@@ -8,22 +8,22 @@ import "time"
 // task outcomes in task_run_results.
 type RunRecord struct {
 	ID uint64 `gorm:"primaryKey" json:"id"`
-	// CollectionID links the run to its collection so deleting a collection
+	// ProjectID links the run to its project so deleting a project
 	// removes its run history with it. It is filled in by CreateRun and
-	// SaveRun through ensureCollection.
-	CollectionID *uint64     `gorm:"index"`
-	Collection   *Collection `gorm:"foreignKey:CollectionID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
-	Target       string      `gorm:"size:255;index" json:"target"`
-	Playbook     string      `gorm:"size:512;index" json:"playbook"`
-	StartedAt    time.Time   `json:"started_at"`
-	FinishedAt   time.Time   `gorm:"index" json:"finished_at"`
-	DurationMS   int64       `json:"duration_ms"`
-	ExitCode     int         `json:"exit_code"`
-	Success      bool        `json:"success"`
-	Hosts        int         `json:"hosts"`
-	ChangedHosts int         `json:"changed_hosts"`
-	FailedHosts  int         `json:"failed_hosts"`
-	State        string      `gorm:"size:32;index" json:"state,omitempty"`
+	// SaveRun through ensureProject. ProjectRef is the associated row.
+	ProjectID    *uint64   `gorm:"index"`
+	ProjectRef   *Project  `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
+	Project      string    `gorm:"size:255;index" json:"project"`
+	Playbook     string    `gorm:"size:512;index" json:"playbook"`
+	StartedAt    time.Time `json:"started_at"`
+	FinishedAt   time.Time `gorm:"index" json:"finished_at"`
+	DurationMS   int64     `json:"duration_ms"`
+	ExitCode     int       `json:"exit_code"`
+	Success      bool      `json:"success"`
+	Hosts        int       `json:"hosts"`
+	ChangedHosts int       `json:"changed_hosts"`
+	FailedHosts  int       `json:"failed_hosts"`
+	State        string    `gorm:"size:32;index" json:"state,omitempty"`
 	// Canceled records when cancellation was requested for the run.
 	Canceled bool `json:"canceled,omitempty"`
 	// Check records a dry run triggered with --check.
@@ -36,7 +36,7 @@ type RunRecord struct {
 	// JobID is the queue job that executes this run, when available.
 	JobID string `gorm:"size:64;index" json:"job_id,omitempty"`
 	// Inventory is the inventory file/path used by this run. Together with
-	// Target and Playbook it identifies a host's context.
+	// Project and Playbook it identifies a host's context.
 	Inventory string `gorm:"size:1024" json:"inventory,omitempty"`
 }
 

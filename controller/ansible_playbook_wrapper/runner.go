@@ -80,7 +80,7 @@ def _strangle_new_stdout():
 
 def _strangle_reset_ansible():
     import warnings
-    warnings.filterwarnings('ignore', message='AnsibleCollectionFinder has already been configured')
+    warnings.filterwarnings('ignore', message='AnsibleProjectFinder has already been configured')
 
     # Drop facts and results gathered by the previous run.
     _strangle_facts_store.facts = {}
@@ -230,7 +230,7 @@ func NewRunner(multi *ssh.Multi, workdir string) (*Runner, error) {
 			return fail(err)
 		}
 		// The embedded synchronize action plugin routes the transfer through
-		// the bridge, so it must be loaded ahead of the collection's.
+		// the bridge, so it must be loaded ahead of the project's.
 		if err := os.Setenv("ANSIBLE_ACTION_PLUGINS", filepath.Join(dir, "action")); err != nil {
 			return fail(err)
 		}

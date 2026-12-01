@@ -23,47 +23,30 @@ const sections = [
 export function NavbarSegmented({
   active,
   onSection,
-  orgs,
-  selectedOrg,
-  selectedCollection,
+  projects,
+  selectedProject,
   onScopeChange,
   onLogout,
   collapsed = false,
 }) {
   const activeSection = active.toLowerCase()
-  const orgData = useMemo(
-    () => (orgs || []).map((o) => ({ label: o.name, value: o.name })),
-    [orgs],
+  const projectData = useMemo(
+    () => (projects || []).map((p) => ({ label: p.name, value: p.name })),
+    [projects],
   )
-  const activeOrg = selectedOrg || orgData[0]?.value || ''
-  const collections = (orgs || []).find((o) => o.name === activeOrg)?.collections || []
 
   return (
     <nav className={classes.navbar} data-collapsed={collapsed || undefined}>
       <div>
-        {orgData.length > 0 && !collapsed && (
+        {projectData.length > 0 && !collapsed && (
           <Stack gap="xs">
             <NativeSelect
-              aria-label="Organization"
-              label="Organization"
+              aria-label="Project"
+              label="Project"
               size="xs"
-              value={activeOrg}
-              onChange={(event) => {
-                const org = event.currentTarget.value
-                const firstCollection = (orgs || []).find((o) => o.name === org)
-                  ?.collections?.[0]?.name || ''
-                onScopeChange(org, firstCollection)
-              }}
-              data={orgData}
-            />
-            <NativeSelect
-              aria-label="Collection"
-              label="Collection"
-              size="xs"
-              value={selectedCollection || collections[0]?.name || ''}
-              onChange={(event) => onScopeChange(activeOrg, event.currentTarget.value)}
-              data={collections.map((c) => c.name)}
-              disabled={collections.length === 0}
+              value={selectedProject || projectData[0]?.value || ''}
+              onChange={(event) => onScopeChange(event.currentTarget.value)}
+              data={projectData}
             />
           </Stack>
         )}

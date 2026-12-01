@@ -77,8 +77,8 @@ func TestMeWhenAuthOff(t *testing.T) {
 	}
 
 	// Data endpoints stay open.
-	if rec := doGet(t, s, "/api/v1/orgs"); rec.Code != http.StatusOK {
-		t.Errorf("/api/v1/orgs = %d, want %d", rec.Code, http.StatusOK)
+	if rec := doGet(t, s, "/api/v1/projects"); rec.Code != http.StatusOK {
+		t.Errorf("/api/v1/projects = %d, want %d", rec.Code, http.StatusOK)
 	}
 	assertAPIGone(t, doGet(t, s, "/api/me"), "GET /api/me")
 }
@@ -105,8 +105,8 @@ func TestMeWithEmptyUserStore(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("login = %d, want %d", rec.Code, http.StatusUnauthorized)
 	}
-	if rec := doGet(t, s, "/api/v1/orgs"); rec.Code != http.StatusOK {
-		t.Errorf("/api/v1/orgs = %d, want %d", rec.Code, http.StatusOK)
+	if rec := doGet(t, s, "/api/v1/projects"); rec.Code != http.StatusOK {
+		t.Errorf("/api/v1/projects = %d, want %d", rec.Code, http.StatusOK)
 	}
 }
 
@@ -117,8 +117,8 @@ func TestLoginFlow(t *testing.T) {
 	s := newAuthTestServer(t, d)
 
 	// Gated without a session.
-	if rec := doGet(t, s, "/api/v1/orgs"); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("/api/v1/orgs without session = %d, want %d", rec.Code, http.StatusUnauthorized)
+	if rec := doGet(t, s, "/api/v1/projects"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("/api/v1/projects without session = %d, want %d", rec.Code, http.StatusUnauthorized)
 	}
 
 	// Wrong password and unknown user get the same 401 (no enumeration).
@@ -162,8 +162,8 @@ func TestLoginFlow(t *testing.T) {
 	if !me.Authenticated || me.Username != "alice" {
 		t.Errorf("me = %+v, want authenticated alice", me)
 	}
-	if rec := getWith(t, s, "/api/v1/orgs", h); rec.Code != http.StatusOK {
-		t.Errorf("/api/v1/orgs with session = %d, want %d", rec.Code, http.StatusOK)
+	if rec := getWith(t, s, "/api/v1/projects", h); rec.Code != http.StatusOK {
+		t.Errorf("/api/v1/projects with session = %d, want %d", rec.Code, http.StatusOK)
 	}
 
 	// Health stays open even when auth is on.
@@ -175,8 +175,8 @@ func TestLoginFlow(t *testing.T) {
 	if rec := postJSON(t, s, "/api/v1/logout", "", h); rec.Code != http.StatusOK {
 		t.Fatalf("logout = %d, want %d", rec.Code, http.StatusOK)
 	}
-	if rec := getWith(t, s, "/api/v1/orgs", h); rec.Code != http.StatusUnauthorized {
-		t.Errorf("/api/v1/orgs with logged-out cookie = %d, want %d", rec.Code, http.StatusUnauthorized)
+	if rec := getWith(t, s, "/api/v1/projects", h); rec.Code != http.StatusUnauthorized {
+		t.Errorf("/api/v1/projects with logged-out cookie = %d, want %d", rec.Code, http.StatusUnauthorized)
 	}
 }
 
@@ -191,9 +191,9 @@ func TestHookWithSession(t *testing.T) {
 	defer st.Close()
 	seedUser(t, st.Users(), "alice", "s3cret")
 
-	fake := &fakeSyncer{rev: "abc123", changed: true, targets: testTargets}
+	fake := &fakeSyncer{rev: "abc123", changed: true, projects: testTargets}
 	s := newHookAuthTestServer(t, st, fake, "")
-	path := "/api/v1/orgs/default/collections/home/hook"
+	path := "/api/v1/projects/home/hook"
 
 	// Auth on, no credentials: the hook is rejected.
 	if rec := postJSON(t, s, path, `{}`, nil); rec.Code != http.StatusUnauthorized {
@@ -215,9 +215,9 @@ func TestStaticTokenIsHookOnly(t *testing.T) {
 	defer st.Close()
 	seedUser(t, st.Users(), "alice", "s3cret")
 
-	fake := &fakeSyncer{rev: "abc123", targets: testTargets}
+	fake := &fakeSyncer{rev: "abc123", projects: testTargets}
 	s := newHookAuthTestServer(t, st, fake, "sekrit")
-	path := "/api/v1/orgs/default/collections/home/hook"
+	path := "/api/v1/projects/home/hook"
 
 	// The static machine token works on the hook with both header styles.
 	for _, h := range []map[string]string{
@@ -240,8 +240,8 @@ func TestStaticTokenIsHookOnly(t *testing.T) {
 		{"X-Strangle-Token": "sekrit"},
 		{"Authorization": "Bearer sekrit"},
 	} {
-		if rec := getWith(t, s, "/api/v1/orgs", h); rec.Code != http.StatusUnauthorized {
-			t.Errorf("GET orgs with static token = %d, want %d", rec.Code, http.StatusUnauthorized)
+		if rec := getWith(t, s, "/api/v1/projects", h); rec.Code != http.StatusUnauthorized {
+			t.Errorf("GET projects with static token = %d, want %d", rec.Code, http.StatusUnauthorized)
 		}
 	}
 }

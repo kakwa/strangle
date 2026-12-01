@@ -21,7 +21,7 @@ func (stubExecutor) RunPlaybook(context.Context, string, string, string, ...stri
 	return ansible_playbook_wrapper.Result{}, nil
 }
 
-// newTestServer builds a server with the package's standard test targets over
+// newTestServer builds a server with the package's standard test projects over
 // a fresh test database.
 func newTestServer(t *testing.T) *api.Server {
 	t.Helper()

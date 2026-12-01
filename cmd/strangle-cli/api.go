@@ -23,32 +23,28 @@ const apiResponseLimit = 8 << 20
 
 // apiOptions holds the flags shared by the API-backed commands.
 type apiOptions struct {
-	serverConfig     string
-	collectionConfig string
-	url              string
-	token            string
-	org              string
-	target           string
-	json             bool
-	limit            int
-	playbook         string
-	host             string
-	fingerprint      string
-	comment          string
-	check            bool
-	runLimit         string
+	serverConfig string
+	url          string
+	token        string
+	project      string
+	json         bool
+	limit        int
+	playbook     string
+	host         string
+	fingerprint  string
+	comment      string
+	check        bool
+	runLimit     string
 }
 
 type apiClient struct {
-	base             string
-	token            string
-	collectionConfig string
-	http             *http.Client
+	base  string
+	token string
+	http  *http.Client
 }
 
 type apiScope struct {
-	org        string
-	collection string
+	project string
 }
 
 // apiList is the standard envelope returned by every list endpoint. The
@@ -83,15 +79,15 @@ func apiCommands() []*cobra.Command {
 func runCmd() *cobra.Command {
 	opts := &apiOptions{}
 	cmd := &cobra.Command{
-		Use:   "run <target>[/<playbook>] [<playbook>]",
+		Use:   "run <project>[/<playbook>] [<playbook>]",
 		Short: "Trigger a playbook run, optionally on one host.",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			target, playbook, err := runScope(opts, args)
+			project, playbook, err := runScope(opts, args)
 			if err != nil {
 				return err
 			}
-			client, scope, err := scopedClient(opts, target)
+			client, scope, err := scopedClient(opts, project)
 			if err != nil {
 				return err
 			}
@@ -119,50 +115,50 @@ func runCmd() *cobra.Command {
 			if opts.json {
 				return writeAPIJSON(cmd, out)
 			}
-			tsv(cmd, out["status"], out["run_id"], out["target"], out["playbook"],
+			tsv(cmd, out["status"], out["run_id"], out["project"], out["playbook"],
 				out["check"], out["comment"], out["limit"])
 			return nil
 		},
 	}
 	addAPIFlags(cmd, opts)
-	cmd.Flags().StringVar(&opts.playbook, "playbook", "", "playbook to run (or use <target/playbook>)")
+	cmd.Flags().StringVar(&opts.playbook, "playbook", "", "playbook to run (or use <project/playbook>)")
 	cmd.Flags().StringVar(&opts.comment, "comment", "", "optional note to record with the run")
 	cmd.Flags().BoolVar(&opts.check, "check", false, "run Ansible in check (dry-run) mode")
 	cmd.Flags().StringVar(&opts.runLimit, "limit", "", "Ansible host pattern to restrict the run (for example a single host name)")
 	return cmd
 }
 
-// runScope resolves the target/playbook spelling used by runCmd. It accepts
-// the same two forms as hostkeys: <target>/<playbook> or a target plus
-// --playbook. A legacy "<target> <playbook>" pair is accepted too.
+// runScope resolves the project/playbook spelling used by runCmd. It accepts
+// the same two forms as hostkeys: <project>/<playbook> or a project plus
+// --playbook. A legacy "<project> <playbook>" pair is accepted too.
 func runScope(opts *apiOptions, args []string) (string, string, error) {
-	var target, playbook string
+	var project, playbook string
 	if len(args) == 2 {
-		target, playbook = args[0], args[1]
+		project, playbook = args[0], args[1]
 		if opts.playbook != "" && opts.playbook != playbook {
 			return "", "", fmt.Errorf("playbook %q from --playbook conflicts with %q", opts.playbook, playbook)
 		}
 	} else {
 		var err error
-		target, playbook, err = resolveTargetPlaybook(args[0], opts.playbook)
+		project, playbook, err = resolveTargetPlaybook(args[0], opts.playbook)
 		if err != nil {
 			return "", "", err
 		}
 	}
-	if target == "" || playbook == "" {
-		return "", "", errors.New("target and playbook are required")
+	if project == "" || playbook == "" {
+		return "", "", errors.New("project and playbook are required")
 	}
-	if opts.target != "" && opts.target != target {
-		return "", "", fmt.Errorf("target %q from --target conflicts with %q", opts.target, target)
+	if opts.project != "" && opts.project != project {
+		return "", "", fmt.Errorf("project %q from --project conflicts with %q", opts.project, project)
 	}
-	return target, playbook, nil
+	return project, playbook, nil
 }
 
 func hostsCmd() *cobra.Command {
 	opts := &apiOptions{}
 	cmd := &cobra.Command{
-		Use:   "hosts [target]",
-		Short: "List the known hosts of a collection.",
+		Use:   "hosts [project]",
+		Short: "List the known hosts of a project.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, scope, err := clientFor(opts, args, 0)
@@ -191,7 +187,7 @@ func hostsCmd() *cobra.Command {
 func hostCmd() *cobra.Command {
 	opts := &apiOptions{}
 	cmd := &cobra.Command{
-		Use:   "host <name> [target]",
+		Use:   "host <name> [project]",
 		Short: "Show one host and its run history for a playbook.",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -217,7 +213,7 @@ func hostCmd() *cobra.Command {
 				}
 			}
 			if host == nil {
-				return fmt.Errorf("unknown host %q in %s/%s", name, scope.org, scope.collection)
+				return fmt.Errorf("unknown host %q in project %q", name, scope.project)
 			}
 
 			runsPath := scopePath(scope, "playbooks", opts.playbook, "hosts", name, "runs")
@@ -253,15 +249,15 @@ func hostkeysCmd() *cobra.Command {
 	}
 	listOpts := &apiOptions{}
 	list := &cobra.Command{
-		Use:   "list [target] [host]",
+		Use:   "list [project] [host]",
 		Short: "List the SSH host keys of one host in a playbook.",
 		Args:  cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			targetArg, err := commandTarget(args, listOpts.target, "target", 0)
+			targetArg, err := commandTarget(args, listOpts.project, "project", 0)
 			if err != nil {
 				return err
 			}
-			target, playbook, err := resolveTargetPlaybook(targetArg, listOpts.playbook)
+			project, playbook, err := resolveTargetPlaybook(targetArg, listOpts.playbook)
 			if err != nil {
 				return err
 			}
@@ -269,7 +265,7 @@ func hostkeysCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, scope, err := scopedClient(listOpts, target)
+			client, scope, err := scopedClient(listOpts, project)
 			if err != nil {
 				return err
 			}
@@ -283,7 +279,7 @@ func hostkeysCmd() *cobra.Command {
 				return writeAPIJSON(cmd, keys)
 			}
 			for _, key := range keys {
-				tsv(cmd, key["target"], key["host"], key["fingerprint"], key["status"], key["first_seen"])
+				tsv(cmd, key["project"], key["host"], key["fingerprint"], key["status"], key["first_seen"])
 			}
 			return nil
 		},
@@ -295,7 +291,7 @@ func hostkeysCmd() *cobra.Command {
 
 	approveOpts := &apiOptions{}
 	approve := &cobra.Command{
-		Use:   "approve <target/playbook> <host> [fingerprint]",
+		Use:   "approve <project/playbook> <host> [fingerprint]",
 		Short: "Approve a pending SSH host key.",
 		Args:  cobra.RangeArgs(2, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -303,12 +299,12 @@ func hostkeysCmd() *cobra.Command {
 		},
 	}
 	addAPIFlags(approve, approveOpts)
-	approve.Flags().StringVar(&approveOpts.playbook, "playbook", "", "playbook that contains the host (or use <target/playbook>)")
+	approve.Flags().StringVar(&approveOpts.playbook, "playbook", "", "playbook that contains the host (or use <project/playbook>)")
 	approve.Flags().StringVar(&approveOpts.fingerprint, "fingerprint", "", "fingerprint to record (or use the third argument)")
 
 	rejectOpts := &apiOptions{}
 	reject := &cobra.Command{
-		Use:   "reject <target/playbook> <host>",
+		Use:   "reject <project/playbook> <host>",
 		Short: "Reject a pending SSH host key.",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -316,47 +312,47 @@ func hostkeysCmd() *cobra.Command {
 		},
 	}
 	addAPIFlags(reject, rejectOpts)
-	reject.Flags().StringVar(&rejectOpts.playbook, "playbook", "", "playbook that contains the host (or use <target/playbook>)")
+	reject.Flags().StringVar(&rejectOpts.playbook, "playbook", "", "playbook that contains the host (or use <project/playbook>)")
 
 	cmd.AddCommand(list, approve, reject)
 	return cmd
 }
 
-// resolveTargetPlaybook accepts the legacy "<target>/<playbook>" spelling and
-// the newer "target plus --playbook" spelling. Both are kept because they are
+// resolveTargetPlaybook accepts the legacy "<project>/<playbook>" spelling and
+// the newer "project plus --playbook" spelling. Both are kept because they are
 // the user-facing names of the scope, not details of the HTTP route.
 func resolveTargetPlaybook(targetArg, playbookFlag string) (string, string, error) {
 	if targetArg == "" {
-		return "", "", errors.New("target is required")
+		return "", "", errors.New("project is required")
 	}
-	target, playbook, hasPlaybook := strings.Cut(targetArg, "/")
+	project, playbook, hasPlaybook := strings.Cut(targetArg, "/")
 	if hasPlaybook {
-		if target == "" || playbook == "" {
-			return "", "", fmt.Errorf("target %q must be <target>/<playbook>", targetArg)
+		if project == "" || playbook == "" {
+			return "", "", fmt.Errorf("project %q must be <project>/<playbook>", targetArg)
 		}
 		if playbookFlag != "" && playbookFlag != playbook {
 			return "", "", fmt.Errorf("playbook %q from --playbook conflicts with scope %q", playbookFlag, targetArg)
 		}
 	} else {
-		target = targetArg
+		project = targetArg
 		playbook = playbookFlag
 	}
 	if playbook == "" {
-		return "", "", errors.New("a playbook is required (--playbook or <target/playbook>)")
+		return "", "", errors.New("a playbook is required (--playbook or <project/playbook>)")
 	}
-	return target, playbook, nil
+	return project, playbook, nil
 }
 
 func decideHostKey(cmd *cobra.Command, opts apiOptions, status string, args []string) error {
-	target, playbook, err := resolveTargetPlaybook(args[0], opts.playbook)
+	project, playbook, err := resolveTargetPlaybook(args[0], opts.playbook)
 	if err != nil {
 		return err
 	}
 	host := args[1]
-	if opts.target != "" && opts.target != target {
-		return fmt.Errorf("target %q from --target conflicts with %q", target, opts.target)
+	if opts.project != "" && opts.project != project {
+		return fmt.Errorf("project %q from --project conflicts with %q", project, opts.project)
 	}
-	client, scope, err := scopedClient(&opts, target)
+	client, scope, err := scopedClient(&opts, project)
 	if err != nil {
 		return err
 	}
@@ -397,11 +393,9 @@ func decideHostKey(cmd *cobra.Command, opts apiOptions, status string, args []st
 
 func addAPIFlags(cmd *cobra.Command, opts *apiOptions) {
 	cmd.Flags().StringVarP(&opts.serverConfig, "server-config", "s", "config/server.yml", "path to the server configuration file")
-	cmd.Flags().StringVarP(&opts.collectionConfig, "collection-config", "c", "config/collection.yml", "path to the collection configuration file")
 	cmd.Flags().StringVar(&opts.url, "url", "", "API base URL (default derived from server.yml)")
 	cmd.Flags().StringVar(&opts.token, "token", "", "user API token (default auth.cli_token from server.yml)")
-	cmd.Flags().StringVar(&opts.org, "org", "", "org of the target (default from collection.yml)")
-	cmd.Flags().StringVar(&opts.target, "target", "", "collection target name")
+	cmd.Flags().StringVar(&opts.project, "project", "", "project name")
 	cmd.Flags().BoolVar(&opts.json, "json", false, "print the API response as JSON")
 }
 
@@ -421,27 +415,24 @@ func commandTarget(args []string, flag, name string, index int) (string, error) 
 	return value, nil
 }
 
-// scopedClient builds the API client and resolves the scope of target.
-func scopedClient(opts *apiOptions, target string) (*apiClient, apiScope, error) {
+// scopedClient builds the API client and the scope of project. Project
+// names are globally unique, so the project is the scope.
+func scopedClient(opts *apiOptions, project string) (*apiClient, apiScope, error) {
 	client, err := newAPIClient(*opts)
 	if err != nil {
 		return nil, apiScope{}, err
 	}
-	scope, err := client.resolveScope(target, opts.org)
-	if err != nil {
-		return nil, apiScope{}, err
-	}
-	return client, scope, nil
+	return client, apiScope{project: project}, nil
 }
 
-// clientFor resolves the target from a positional argument (at index) or the
-// --target flag, then builds the client and its scope.
+// clientFor resolves the project from a positional argument (at index) or the
+// --project flag, then builds the client and its scope.
 func clientFor(opts *apiOptions, args []string, index int) (*apiClient, apiScope, error) {
-	target, err := commandTarget(args, opts.target, "target", index)
+	project, err := commandTarget(args, opts.project, "project", index)
 	if err != nil {
 		return nil, apiScope{}, err
 	}
-	return scopedClient(opts, target)
+	return scopedClient(opts, project)
 }
 
 func newAPIClient(opts apiOptions) (*apiClient, error) {
@@ -458,10 +449,9 @@ func newAPIClient(opts apiOptions) (*apiClient, error) {
 		token = conf.Auth.CLIToken
 	}
 	return &apiClient{
-		base:             strings.TrimRight(base, "/"),
-		token:            token,
-		collectionConfig: opts.collectionConfig,
-		http:             &http.Client{Timeout: 30 * time.Second},
+		base:  strings.TrimRight(base, "/"),
+		token: token,
+		http:  &http.Client{Timeout: 30 * time.Second},
 	}, nil
 }
 
@@ -486,31 +476,10 @@ func apiBaseURL(conf cfg.ServerConfig) string {
 	return scheme + "://" + net.JoinHostPort(host, port)
 }
 
-// resolveScope finds the org of a target from collection.yml. --org is an
-// explicit alternative for remote use or stale local cfg.
-func (c *apiClient) resolveScope(target, orgOverride string) (apiScope, error) {
-	if target == "" {
-		return apiScope{}, errors.New("target is required")
-	}
-	if orgOverride != "" {
-		return apiScope{org: orgOverride, collection: target}, nil
-	}
-	specs, err := cfg.LoadCollection(c.collectionConfig)
-	if err != nil {
-		return apiScope{}, fmt.Errorf("resolve org of target %q: %w (pass --org or --collection-config)", target, err)
-	}
-	for _, spec := range specs {
-		if spec.Name == target {
-			return apiScope{org: spec.Org, collection: target}, nil
-		}
-	}
-	return apiScope{}, fmt.Errorf("unknown target %q in %q (pass --org to set its org explicitly)", target, c.collectionConfig)
-}
-
-// scopePath builds a canonical collection-scoped API path. Every segment is
-// escaped independently so host names and orgs cannot alter the route.
+// scopePath builds a canonical project-scoped API path. Every segment is
+// escaped independently so host names cannot alter the route.
 func scopePath(scope apiScope, parts ...string) string {
-	path := "/api/v1/orgs/" + url.PathEscape(scope.org) + "/collections/" + url.PathEscape(scope.collection)
+	path := "/api/v1/projects/" + url.PathEscape(scope.project)
 	for _, part := range parts {
 		path += "/" + url.PathEscape(part)
 	}

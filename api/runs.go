@@ -28,7 +28,7 @@ type runTriggerRequest struct {
 type runTriggerResponse struct {
 	Status   string `json:"status"`
 	RunID    uint64 `json:"run_id"`
-	Target   string `json:"target"`
+	Project  string `json:"project"`
 	Playbook string `json:"playbook"`
 	Check    bool   `json:"check,omitempty"`
 	Comment  string `json:"comment,omitempty"`
@@ -69,26 +69,26 @@ func (a *API) triggerRun(c *echo.Context, limit string) error {
 		req.Limit = limit
 	}
 
-	target, playbook := c.Param("collection"), c.Param("playbook")
+	project, playbook := c.Param("project"), c.Param("playbook")
 	record := store.RunRecord{
-		Target:   target,
+		Project:  project,
 		Playbook: playbook,
 		Comment:  req.Comment,
 		Limit:    req.Limit,
 		Check:    req.Check,
 		State:    store.RunStateQueued,
 	}
-	// Link the run to its collection row so deleting the collection removes
+	// Link the run to its project row so deleting the project removes
 	// the run history. The scope check above guarantees the pair is
 	// configured; if the row is missing (sync not run yet) CreateRun falls
 	// back to creating it.
-	if id, err := a.Store.CollectionID(c.Request().Context(), c.Param("org"), target); err == nil {
-		record.CollectionID = &id
+	if id, err := a.Store.ProjectID(c.Request().Context(), project); err == nil {
+		record.ProjectID = &id
 	}
 	if err := a.Store.CreateRun(c.Request().Context(), &record); err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	jobID, err := a.Enqueuer.EnqueueRun(c.Request().Context(), target, playbook, record.ID, req.Check)
+	jobID, err := a.Enqueuer.EnqueueRun(c.Request().Context(), project, playbook, record.ID, req.Check)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
@@ -103,7 +103,7 @@ func (a *API) triggerRun(c *echo.Context, limit string) error {
 	return c.JSON(http.StatusAccepted, runTriggerResponse{
 		Status:   store.RunStateQueued,
 		RunID:    record.ID,
-		Target:   target,
+		Project:  project,
 		Playbook: playbook,
 		Check:    req.Check,
 		Comment:  req.Comment,
@@ -112,7 +112,7 @@ func (a *API) triggerRun(c *echo.Context, limit string) error {
 }
 
 // scopedRunDetail loads one run and checks that it belongs to the current
-// collection/playbook. When host is set, the run must also have a per-host
+// project/playbook. When host is set, the run must also have a per-host
 // result for that host.
 func (a *API) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, error) {
 	if _, err := a.playbookScope(c); err != nil {
@@ -132,8 +132,8 @@ func (a *API) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, er
 		}
 		return store.RunRecord{}, apiStatus(http.StatusInternalServerError, err)
 	}
-	target, playbook := c.Param("collection"), c.Param("playbook")
-	if run.Target != target || run.Playbook != playbook {
+	project, playbook := c.Param("project"), c.Param("playbook")
+	if run.Project != project || run.Playbook != playbook {
 		return store.RunRecord{}, apiStatus(http.StatusNotFound, store.ErrNotFound)
 	}
 	if host != "" {
@@ -146,7 +146,7 @@ func (a *API) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, er
 				return store.RunRecord{}, apiStatus(http.StatusInternalServerError, err)
 			}
 			for _, hr := range hostRuns {
-				if hr.RunID == id && hr.Target == target && hr.Playbook == playbook {
+				if hr.RunID == id && hr.Project == project && hr.Playbook == playbook {
 					found = true
 					break
 				}
@@ -164,7 +164,7 @@ func (a *API) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, er
 // results (queued, or nothing recorded) carry an empty list.
 type runDetailResponse struct {
 	ID           uint64                `json:"id"`
-	Target       string                `json:"target"`
+	Project      string                `json:"project"`
 	Playbook     string                `json:"playbook"`
 	StartedAt    time.Time             `json:"started_at"`
 	FinishedAt   time.Time             `json:"finished_at"`
@@ -207,7 +207,7 @@ func newRunDetail(run store.RunRecord, tasks []store.TaskRunRecord, host string)
 		tasks = []store.TaskRunRecord{}
 	}
 	return runDetailResponse{
-		ID: run.ID, Target: run.Target, Playbook: run.Playbook,
+		ID: run.ID, Project: run.Project, Playbook: run.Playbook,
 		StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
 		DurationMS: run.DurationMS, ExitCode: run.ExitCode, Success: run.Success,
 		Hosts: run.Hosts, ChangedHosts: run.ChangedHosts, FailedHosts: run.FailedHosts,
@@ -237,18 +237,17 @@ func (a *API) runTasksOf(c *echo.Context, run store.RunRecord) ([]store.TaskRunR
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   request body runTriggerRequest false "optional comment, check flag and host limit"
 // @Success 202 {object} runTriggerResponse "Run queued"
 // @Failure 400 {object} apiError "invalid request"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection or playbook"
+// @Failure 404 {object} apiError "unknown project or playbook"
 // @Failure 500 {object} apiError "store or queue error"
 // @Failure 503 {object} apiError "run triggering unavailable"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs [post]
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs [post]
 func (a *API) TriggerPlaybookRun(c *echo.Context) error {
 	return a.triggerRun(c, "")
 }
@@ -261,8 +260,7 @@ func (a *API) TriggerPlaybookRun(c *echo.Context) error {
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   limit query int false "Maximum number of runs" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
@@ -270,9 +268,9 @@ func (a *API) TriggerPlaybookRun(c *echo.Context) error {
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection or playbook"
+// @Failure 404 {object} apiError "unknown project or playbook"
 // @Failure 500 {object} apiError "store error"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs [get]
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs [get]
 func (a *API) PlaybookRuns(c *echo.Context) error {
 	if _, err := a.playbookScope(c); err != nil {
 		return err
@@ -284,10 +282,10 @@ func (a *API) PlaybookRuns(c *echo.Context) error {
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	target, playbook := c.Param("collection"), c.Param("playbook")
+	project, playbook := c.Param("project"), c.Param("playbook")
 	infos := make([]runInfo, 0, len(runs))
 	for _, run := range runs {
-		if run.Target != target || run.Playbook != playbook {
+		if run.Project != project || run.Playbook != playbook {
 			continue
 		}
 		infos = append(infos, newRunInfo(run))
@@ -308,8 +306,7 @@ func (a *API) PlaybookRuns(c *echo.Context) error {
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   run path uint64 true "Run ID"
 // @Success 200 {object} runDetailResponse "Run with task results"
@@ -318,7 +315,7 @@ func (a *API) PlaybookRuns(c *echo.Context) error {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown run"
 // @Failure 500 {object} apiError "store error"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs/{run} [get]
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs/{run} [get]
 func (a *API) PlaybookRun(c *echo.Context) error {
 	run, err := a.scopedRunDetail(c, "")
 	if err != nil {
@@ -339,8 +336,7 @@ func (a *API) PlaybookRun(c *echo.Context) error {
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   host path string true "Inventory host name"
 // @Param   request body runTriggerRequest false "optional comment and check flag"
@@ -348,10 +344,10 @@ func (a *API) PlaybookRun(c *echo.Context) error {
 // @Failure 400 {object} apiError "invalid request"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection, playbook or host"
+// @Failure 404 {object} apiError "unknown project, playbook or host"
 // @Failure 500 {object} apiError "store or queue error"
 // @Failure 503 {object} apiError "run triggering unavailable"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs [post]
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs [post]
 func (a *API) TriggerHostRun(c *echo.Context) error {
 	return a.triggerRun(c, c.Param("host"))
 }
@@ -364,8 +360,7 @@ func (a *API) TriggerHostRun(c *echo.Context) error {
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   host path string true "Inventory host name"
 // @Param   run path uint64 true "Run ID"
@@ -375,7 +370,7 @@ func (a *API) TriggerHostRun(c *echo.Context) error {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown run or host"
 // @Failure 500 {object} apiError "store error"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs/{run} [get]
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run} [get]
 func (a *API) HostRun(c *echo.Context) error {
 	host := c.Param("host")
 	run, err := a.scopedRunDetail(c, host)
@@ -429,8 +424,7 @@ func numericIDFrom(c *echo.Context) uint64 {
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   run path uint64 true "Run ID"
 // @Param   limit query int false "Maximum number of tasks" default(50)
@@ -441,7 +435,7 @@ func numericIDFrom(c *echo.Context) uint64 {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown run"
 // @Failure 500 {object} apiError "store error"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs/{run}/tasks [get]
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs/{run}/tasks [get]
 func (a *API) PlaybookRunTasks(c *echo.Context) error {
 	return a.runTasks(c, "")
 }
@@ -454,8 +448,7 @@ func (a *API) PlaybookRunTasks(c *echo.Context) error {
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   host path string true "Inventory host name"
 // @Param   run path uint64 true "Run ID"
@@ -467,7 +460,7 @@ func (a *API) PlaybookRunTasks(c *echo.Context) error {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown run or host"
 // @Failure 500 {object} apiError "store error"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks [get]
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks [get]
 func (a *API) HostRunTasks(c *echo.Context) error {
 	return a.runTasks(c, c.Param("host"))
 }

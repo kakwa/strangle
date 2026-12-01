@@ -5,7 +5,7 @@
 ```
 strangle-server serve (master)
   ├── config, HTTP server (/api/v1, embedded UI, Swagger)
-  ├── collection_manager: git-backed targets (clone/pin/sync/reload)
+  ├── project_manager: git-backed projects (clone/pin/sync/reload)
   ├── jobmanager: spawns and supervises worker processes
   └── scheduler + River client: enqueues playbook runs
 
@@ -23,8 +23,8 @@ backoff; a slot failing ten times in a row is given up on.
 
 ## Jobs and persistence
 
-A job is a (target, playbook) pair with its own cron schedule
-(job → target → server fallback). The scheduler enqueues it into the
+A job is a (project, playbook) pair with its own cron schedule
+(job → project → server fallback). The scheduler enqueues it into the
 [River](https://github.com/riverqueue/river) queue (PostgreSQL, or the
 experimental SQLite driver for local runs); the master consumes jobs with at
 most N concurrent runs. Manual `POST .../runs` endpoints create the same kind
@@ -35,24 +35,24 @@ from the run record, parses captured output and writes results through `store`
 
 | Record       | Contents                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------ |
-| `Run`        | Target, playbook, optional comment and host limit, start/finish, duration, exit code, host counts, full output, playbook-level logs/errors |
+| `Run`        | Project, playbook, optional comment and host limit, start/finish, duration, exit code, host counts, full output, playbook-level logs/errors |
 | `HostRun`    | Per-run recap: ok/changed/failed/unreachable/skipped/rescued/ignored                                   |
 | `TaskResult` | Append-only per-run history of each host × task, with status, diff, error                              |
 | `TaskState`  | Latest state per host/task; internal, not exposed through the API                                      |
-| `Host`       | Keyed by target + name; `active` tracks disappearance, `facts` holds the last `ansible_facts` snapshot |
+| `Host`       | Keyed by project + name; `active` tracks disappearance, `facts` holds the last `ansible_facts` snapshot |
 
-The dashboard computes counts from collection, host and playbook listings;
+The dashboard computes counts from project, host and playbook listings;
 there is no aggregate stats endpoint. `housekeeping` prunes finished runs and
-hosts absent from the latest inventory snapshot, with per-collection overrides
+hosts absent from the latest inventory snapshot, with per-project overrides
 (see [configuration](configuration.md)).
 
-Git-backed targets are pinned to their tracked ref; the collection `hook`
+Git-backed projects are pinned to their tracked ref; the project `hook`
 re-syncs a checkout (optionally switching branches) and reloads its
 `strangle.yml`, which the scheduler picks up within ~10 seconds. With the
 Go-managed SSH transport, the worker keeps a connection pool per job scope
-(`<target>/<playbook>`), reuses connections across runs and can issue
+(`<project>/<playbook>`), reuses connections across runs and can issue
 short-lived user certificates via a local CA or Vault AppRole. See
-[git-backed collections](git-collections.md) and [SSH transport](ssh-transport.md).
+[git-backed projects](git-projects.md) and [SSH transport](ssh-transport.md).
 
 ## Shutdown
 

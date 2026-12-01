@@ -1,9 +1,9 @@
 // Package sandboxing builds and applies Landlock policies for playbook workers.
 //
-// A sandboxed worker is pinned to one collection: it may read that
-// collection's files and the system paths Ansible/Python need, but not its
+// A sandboxed worker is pinned to one project: it may read that
+// project's files and the system paths Ansible/Python need, but not its
 // siblings' files or credentials. Ansible writes go to a private scratch
-// directory; the collection checkout stays read-only.
+// directory; the project checkout stays read-only.
 //
 // Landlock is Linux-only and depends on kernel support. A policy is applied
 // with BestEffort, so an older kernel enforces as much of it as it can. On a
@@ -53,9 +53,9 @@ type Rule struct {
 // to a file in its private temp directory; the worker reads it before
 // applying Landlock.
 type Manifest struct {
-	Collection string            `json:"collection"`
-	Rules      []Rule            `json:"rules"`
-	Env        map[string]string `json:"env,omitempty"`
+	Project string            `json:"project"`
+	Rules   []Rule            `json:"rules"`
+	Env     map[string]string `json:"env,omitempty"`
 }
 
 // ReadFile loads a manifest written by the master.
@@ -69,8 +69,8 @@ func ReadFile(path string) (Manifest, error) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return m, fmt.Errorf("parse sandbox manifest %q: %w", path, err)
 	}
-	if m.Collection == "" {
-		return m, fmt.Errorf("sandbox manifest %q has no collection", path)
+	if m.Project == "" {
+		return m, fmt.Errorf("sandbox manifest %q has no project", path)
 	}
 	return m, nil
 }
@@ -138,9 +138,9 @@ func Apply(m Manifest) error {
 	return landlock.V5.BestEffort().RestrictPaths(rules...)
 }
 
-// Build creates one base manifest per collection. The master adds a scratch
+// Build creates one base manifest per project. The master adds a scratch
 // directory and socket rules for each worker slot before writing them out.
-func Build(conf cfg.SandboxConfig, targets []cfg.TargetConfig, serverPath, collectionPath string) (map[string]Manifest, error) {
+func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, projectPath string) (map[string]Manifest, error) {
 	if !conf.Enabled {
 		return nil, nil
 	}
@@ -148,14 +148,14 @@ func Build(conf cfg.SandboxConfig, targets []cfg.TargetConfig, serverPath, colle
 	if err != nil {
 		return nil, err
 	}
-	collAbs, err := filepath.Abs(collectionPath)
+	collAbs, err := filepath.Abs(projectPath)
 	if err != nil {
 		return nil, err
 	}
 	system := systemPaths()
 
-	out := make(map[string]Manifest, len(targets))
-	for _, t := range targets {
+	out := make(map[string]Manifest, len(projects))
+	for _, t := range projects {
 		m, err := buildManifest(conf, t, serverAbs, collAbs, system)
 		if err != nil {
 			return nil, err
@@ -165,7 +165,7 @@ func Build(conf cfg.SandboxConfig, targets []cfg.TargetConfig, serverPath, colle
 	return out, nil
 }
 
-// manifestBuilder accumulates deduplicated rules for one collection.
+// manifestBuilder accumulates deduplicated rules for one project.
 type manifestBuilder struct {
 	manifest Manifest
 	seen     map[string]bool
@@ -190,16 +190,16 @@ func (b *manifestBuilder) addRO(path string) {
 func (b *manifestBuilder) addRW(path string, roots ...string) {
 	p, kind, err := normalize(path, KindFile)
 	if err != nil || pathInsideAny(p, roots...) {
-		// Never grant write access to the collection itself: that is the
+		// Never grant write access to the project itself: that is the
 		// whole point of the sandbox.
 		return
 	}
 	b.add(Rule{Path: p, Mode: ModeRW, Kind: kind})
 }
 
-func buildManifest(conf cfg.SandboxConfig, t cfg.TargetConfig, serverAbs, collAbs string, system []string) (Manifest, error) {
+func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, serverAbs, collAbs string, system []string) (Manifest, error) {
 	b := &manifestBuilder{
-		manifest: Manifest{Collection: t.Name},
+		manifest: Manifest{Project: t.Name},
 		seen:     map[string]bool{},
 	}
 	for _, p := range system {
@@ -224,10 +224,10 @@ func buildManifest(conf cfg.SandboxConfig, t cfg.TargetConfig, serverAbs, collAb
 // addSSHPaths grants read access to the credential material used by a
 // playbook's SSH manager. Host-key trust decisions live in the database and
 // need no filesystem rules.
-func (b *manifestBuilder) addSSHPaths(t cfg.TargetConfig) error {
+func (b *manifestBuilder) addSSHPaths(t cfg.ProjectConfig) error {
 	for _, pb := range t.Playbooks {
 		// Credential and certificate material can live outside the
-		// collection; workers need read access to sign with it.
+		// project; workers need read access to sign with it.
 		b.addRO(pb.Options.SSH.PrivateKeyFile)
 		if cert := pb.Options.SSH.Certificate; cert != nil {
 			for _, p := range []string{
@@ -244,7 +244,7 @@ func (b *manifestBuilder) addSSHPaths(t cfg.TargetConfig) error {
 }
 
 // systemPaths are the hierarchies needed by the Go/Python/Ansible runtime.
-// They are shared, read-only and never include user collections.
+// They are shared, read-only and never include user projects.
 func systemPaths() []string {
 	candidates := []string{
 		"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/proc", "/dev", "/opt",

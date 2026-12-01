@@ -12,10 +12,10 @@ import (
 	"github.com/kakwa/strangle/tests/testutil"
 )
 
-// TestOrgCollectionSchema checks that collection.yml is mirrored into the
-// org/collection tables, that a reload overwrites the previous content and
-// that the org/user/group many-to-many tables are migrated.
-func TestOrgCollectionSchema(t *testing.T) {
+// TestProjectSchema checks that project.yml is mirrored into the
+// projects table, that a reload overwrites the previous content and that
+// the user/group many-to-many table is migrated.
+func TestProjectSchema(t *testing.T) {
 	ctx := context.Background()
 	dsn := testutil.TestDSN(t, "schema")
 	d, err := store.Open(ctx, dsn)
@@ -25,56 +25,61 @@ func TestOrgCollectionSchema(t *testing.T) {
 	defer d.Close()
 	conn := testutil.SQLDB(t, dsn)
 
-	targets := []cfg.TargetConfig{{
-		Name: "home", Org: cfg.DefaultOrg, Path: "/tmp/home", Schedule: "@every 1m",
+	projects := []cfg.ProjectConfig{{
+		Name: "home", Path: "/tmp/home", Schedule: "@every 1m",
 		Playbooks: []cfg.PlaybookConfig{{Name: "site", Options: cfg.PlaybookOptions{User: "root"}}},
 	}}
-	if err := d.SyncCollections(ctx, targets); err != nil {
-		t.Fatalf("SyncCollections: %v", err)
+	if err := d.SyncProjects(ctx, projects); err != nil {
+		t.Fatalf("SyncProjects: %v", err)
 	}
 
 	var path, options, playbooks, settings string
 	if err := conn.QueryRow(`SELECT path, options::text, playbooks::text, settings::text
-		FROM collections WHERE name = 'home'`).Scan(&path, &options, &playbooks, &settings); err != nil {
-		t.Fatalf("query collection: %v", err)
+		FROM projects WHERE name = 'home'`).Scan(&path, &options, &playbooks, &settings); err != nil {
+		t.Fatalf("query project: %v", err)
 	}
 	if path != "/tmp/home" {
-		t.Errorf("collection path = %q, want /tmp/home", path)
+		t.Errorf("project path = %q, want /tmp/home", path)
 	}
 	assertContains(t, options, `"User":"root"`)
 	assertContains(t, playbooks, `"Name":"site"`)
 	assertContains(t, settings, `"path":"/tmp/home"`)
 
 	// A second load overwrites the row rather than appending to it.
-	targets[0].Path = "/tmp/other"
-	targets[0].Playbooks = nil
-	if err := d.SyncCollections(ctx, targets); err != nil {
-		t.Fatalf("second SyncCollections: %v", err)
+	projects[0].Path = "/tmp/other"
+	projects[0].Playbooks = nil
+	if err := d.SyncProjects(ctx, projects); err != nil {
+		t.Fatalf("second SyncProjects: %v", err)
 	}
-	if err := conn.QueryRow(`SELECT path, playbooks::text FROM collections WHERE name = 'home'`).
+	if err := conn.QueryRow(`SELECT path, playbooks::text FROM projects WHERE name = 'home'`).
 		Scan(&path, &playbooks); err != nil {
-		t.Fatalf("query reloaded collection: %v", err)
+		t.Fatalf("query reloaded project: %v", err)
 	}
 	if path != "/tmp/other" || playbooks != "[]" {
-		t.Errorf("reloaded collection = (%q, %s), want (/tmp/other, [])", path, playbooks)
+		t.Errorf("reloaded project = (%q, %s), want (/tmp/other, [])", path, playbooks)
 	}
 
-	var count int
-	if err := conn.QueryRow(`SELECT COUNT(*) FROM orgs WHERE name = 'default'`).Scan(&count); err != nil || count != 1 {
-		t.Errorf("default org count = %d, %v; want 1", count, err)
-	}
-	for _, table := range []string{"org_users", "org_groups", "group_users"} {
+	for _, table := range []string{"group_users", "project_members"} {
+		var count int
 		if err := conn.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&count); err != nil {
 			t.Errorf("many-to-many table %s is missing: %v", table, err)
 		}
 	}
-
-	// Removing a collection from the file removes its database row.
-	if err := d.SyncCollections(ctx, []cfg.TargetConfig{{Name: "new", Path: "/tmp/new"}}); err != nil {
-		t.Fatalf("third SyncCollections: %v", err)
+	// The org layer is gone: no orgs table.
+	var count int
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM information_schema.tables
+		WHERE table_name IN ('orgs', 'org_users', 'org_groups')`).Scan(&count); err != nil {
+		t.Errorf("query org tables: %v", err)
+	} else if count != 0 {
+		t.Errorf("org tables still exist: %d", count)
 	}
-	if err := conn.QueryRow(`SELECT COUNT(*) FROM collections WHERE name = 'home'`).Scan(&count); err != nil || count != 0 {
-		t.Errorf("stale collection count = %d, %v; want 0", count, err)
+
+	// Removing a project from the file removes its database row.
+	if err := d.SyncProjects(ctx, []cfg.ProjectConfig{{Name: "new", Path: "/tmp/new"}}); err != nil {
+		t.Fatalf("third SyncProjects: %v", err)
+	}
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM projects WHERE name = 'home'`).Scan(&count); err != nil || count != 0 {
+		t.Errorf("stale project count = %d, %v; want 0", count, err)
 	}
 }
 
@@ -91,15 +96,15 @@ func TestHostAndRunSchema(t *testing.T) {
 	defer d.Close()
 	conn := testutil.SQLDB(t, dsn)
 
-	if err := d.SyncCollections(ctx, []cfg.TargetConfig{{Name: "home", Path: "/tmp/home"}}); err != nil {
-		t.Fatalf("SyncCollections: %v", err)
+	if err := d.SyncProjects(ctx, []cfg.ProjectConfig{{Name: "home", Path: "/tmp/home"}}); err != nil {
+		t.Fatalf("SyncProjects: %v", err)
 	}
 
 	save := func(playbook string, finished time.Time) {
 		t.Helper()
 		err := d.SaveRun(ctx, store.RunInput{
 			Run: store.RunRecord{
-				Target: "home", Playbook: playbook, Inventory: "hosts.ini",
+				Project: "home", Playbook: playbook, Inventory: "hosts.ini",
 				Check: true, StartedAt: finished.Add(-time.Minute), FinishedAt: finished,
 			},
 			Hosts: []store.HostRunRecord{{Host: "web1", Status: "changed", Ok: 2, Changed: 1}},
@@ -119,9 +124,8 @@ func TestHostAndRunSchema(t *testing.T) {
 		t.Errorf("host contexts = %d, %v; want 2", contexts, err)
 	}
 	if err := conn.QueryRow(`SELECT COUNT(*) FROM hosts h
-		JOIN collections c ON c.id = h.collection_id
-		JOIN orgs o ON o.id = c.org_id
-		WHERE h.name = 'web1' AND c.name = 'home' AND o.name = 'default'`).Scan(&linked); err != nil || linked != 2 {
+		JOIN projects c ON c.id = h.project_id
+		WHERE h.name = 'web1' AND c.name = 'home'`).Scan(&linked); err != nil || linked != 2 {
 		t.Errorf("linked hosts = %d, %v; want 2", linked, err)
 	}
 	if err := conn.QueryRow(`SELECT COUNT(*) FROM host_runs hr

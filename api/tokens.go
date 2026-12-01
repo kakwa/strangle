@@ -20,13 +20,13 @@ type tokenCreateResponse struct {
 	Token auth.Token `json:"token"`
 }
 
-// tokenScope resolves and validates the org/collection of a token route.
-// Tokens are managed only through a collection URL.
-func (a *API) tokenScope(c *echo.Context) (string, string, error) {
-	if _, err := a.requireCollection(c); err != nil {
-		return "", "", err
+// tokenScope resolves and validates the project of a token route. Tokens
+// are managed only through a project URL.
+func (a *API) tokenScope(c *echo.Context) (string, error) {
+	if _, err := a.requireProject(c); err != nil {
+		return "", err
 	}
-	return c.Param("org"), c.Param("collection"), nil
+	return c.Param("project"), nil
 }
 
 // tokenOwner resolves the identity that owns managed tokens. A session or
@@ -39,34 +39,33 @@ func tokenOwner(r *http.Request) string {
 
 // ListTokens godoc
 //
-// @ID      get_orgs_org_collections_collection_tokens
-// @Summary List collection-scoped personal access tokens
+// @ID      get_projects_project_tokens
+// @Summary List project-scoped personal access tokens
 // @Tags    tokens
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
 // @Success 200 {object} tokenListResponse "Tokens"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection"
+// @Failure 404 {object} apiError "unknown project"
 // @Failure 503 {object} apiError "token storage is not configured"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/tokens [get]
+// @Router  /api/v1/projects/{project}/tokens [get]
 func (a *API) ListTokens(c *echo.Context) error {
 	if a.Tokens == nil {
 		return apiStatus(http.StatusServiceUnavailable, errors.New("token storage is not configured"))
 	}
 	r := c.Request()
-	org, collection, err := a.tokenScope(c)
+	project, err := a.tokenScope(c)
 	if err != nil {
 		return err
 	}
 	owner := tokenOwner(r)
-	tokens, err := a.Tokens.List(r.Context(), owner, org, collection)
+	tokens, err := a.Tokens.List(r.Context(), owner, project)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
@@ -80,29 +79,28 @@ func (a *API) ListTokens(c *echo.Context) error {
 
 // CreateToken godoc
 //
-// @ID      post_orgs_org_collections_collection_tokens
-// @Summary Create a collection-scoped personal access token
+// @ID      post_projects_project_tokens
+// @Summary Create a project-scoped personal access token
 // @Tags    tokens
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   request body tokenCreateRequest true "token details"
 // @Success 201 {object} tokenCreateResponse "Created; raw value is shown once"
 // @Failure 400 {object} apiError "invalid request"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection"
+// @Failure 404 {object} apiError "unknown project"
 // @Failure 409 {object} apiError "token already exists"
 // @Failure 503 {object} apiError "token storage is not configured"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/tokens [post]
+// @Router  /api/v1/projects/{project}/tokens [post]
 func (a *API) CreateToken(c *echo.Context) error {
 	if a.Tokens == nil {
 		return apiStatus(http.StatusServiceUnavailable, errors.New("token storage is not configured"))
 	}
 	r := c.Request()
-	org, collection, err := a.tokenScope(c)
+	project, err := a.tokenScope(c)
 	if err != nil {
 		return err
 	}
@@ -111,7 +109,7 @@ func (a *API) CreateToken(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return apiStatus(http.StatusBadRequest, err)
 	}
-	raw, tok, err := a.Tokens.Create(r.Context(), owner, org, collection, req.Name, durationHours(req.TTLHours))
+	raw, tok, err := a.Tokens.Create(r.Context(), owner, project, req.Name, durationHours(req.TTLHours))
 	if err != nil {
 		if strings.Contains(err.Error(), "already exists") {
 			return apiStatus(http.StatusConflict, err)
@@ -120,39 +118,38 @@ func (a *API) CreateToken(c *echo.Context) error {
 	}
 	if a.AuthLogger != nil {
 		a.AuthLogger.Infow("API token created",
-			"username", owner, "token", tok.Name, "org", org, "collection", collection)
+			"username", owner, "token", tok.Name, "project", project)
 	}
 	return c.JSON(http.StatusCreated, tokenCreateResponse{Raw: raw, Token: *tok})
 }
 
 // DeleteToken godoc
 //
-// @ID      delete_orgs_org_collections_collection_tokens_name
-// @Summary Revoke a collection-scoped personal access token
+// @ID      delete_projects_project_tokens_name
+// @Summary Revoke a project-scoped personal access token
 // @Tags    tokens
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   name path string true "Token name"
 // @Success 204 {string} string "Revoked"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection or token"
+// @Failure 404 {object} apiError "unknown project or token"
 // @Failure 503 {object} apiError "token storage is not configured"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/tokens/{name} [delete]
+// @Router  /api/v1/projects/{project}/tokens/{name} [delete]
 func (a *API) DeleteToken(c *echo.Context) error {
 	if a.Tokens == nil {
 		return apiStatus(http.StatusServiceUnavailable, errors.New("token storage is not configured"))
 	}
 	r := c.Request()
-	org, collection, err := a.tokenScope(c)
+	project, err := a.tokenScope(c)
 	if err != nil {
 		return err
 	}
 	owner := tokenOwner(r)
-	if err := a.Tokens.Remove(r.Context(), owner, org, collection, c.Param("name")); err != nil {
+	if err := a.Tokens.Remove(r.Context(), owner, project, c.Param("name")); err != nil {
 		if errors.Is(err, auth.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}

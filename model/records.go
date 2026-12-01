@@ -19,9 +19,9 @@ const (
 	RunStateCancelled = "cancelled"
 )
 
-// HostRecord is a host's current state, scoped to the target it appears in.
+// HostRecord is a host's current state, scoped to the project it appears in.
 type HostRecord struct {
-	Target       string     `json:"target"`
+	Project      string     `json:"project"`
 	Name         string     `json:"name"`
 	IP           string     `json:"ip,omitempty"`
 	User         string     `json:"user,omitempty"`
@@ -56,7 +56,7 @@ type TaskCounters struct {
 // seven recap counters are the shared TaskCounters.
 type HostRunRecord struct {
 	RunID      uint64    `json:"run_id"`
-	Target     string    `json:"target"`
+	Project    string    `json:"project"`
 	Host       string    `json:"host"`
 	Playbook   string    `json:"playbook"`
 	StartedAt  time.Time `json:"started_at"`
@@ -69,7 +69,7 @@ type HostRunRecord struct {
 
 // TaskStateRecord is the latest known state of one task on one host.
 type TaskStateRecord struct {
-	Target        string     `json:"target"`
+	Project       string     `json:"project"`
 	Host          string     `json:"host"`
 	Task          string     `json:"task"`
 	Status        string     `json:"status"`
@@ -86,7 +86,7 @@ type TaskStateRecord struct {
 type TaskRunRecord struct {
 	ID         uint64    `json:"id"`
 	RunID      uint64    `json:"run_id"`
-	Target     string    `json:"target"`
+	Project    string    `json:"project"`
 	Host       string    `json:"host"`
 	Task       string    `json:"task"`
 	Status     string    `json:"status"`
@@ -110,10 +110,10 @@ type RunInput struct {
 	Facts map[string]json.RawMessage
 }
 
-// RetentionPolicy describes which finished runs of one collection may be
+// RetentionPolicy describes which finished runs of one project may be
 // purged. MaxAge deletes runs older than the duration; MaxCount keeps only
 // the newest N runs. A zero field disables that rule; both zero disables
-// retention for the collection.
+// retention for the project.
 type RetentionPolicy struct {
 	MaxAge   time.Duration
 	MaxCount int
@@ -134,7 +134,7 @@ type PruneResult struct {
 // Store persists and queries run history, host state and task change traces.
 type Store interface {
 	// CreateRun reserves an ID for a run that has not finished yet. Callers
-	// pass a record with Target and Playbook set; the store fills in ID and
+	// pass a record with Project and Playbook set; the store fills in ID and
 	// started_at. It is idempotent when ID is already set.
 	CreateRun(ctx context.Context, in *RunRecord) error
 	// SaveRun atomically persists one playbook run and updates host state. It
@@ -150,51 +150,46 @@ type Store interface {
 	Run(ctx context.Context, id uint64) (RunRecord, error)
 	// ListHosts returns all known hosts.
 	ListHosts(ctx context.Context) ([]HostRecord, error)
-	// HostRuns returns up to limit of the host's runs (across all targets),
+	// HostRuns returns up to limit of the host's runs (across all projects),
 	// newest first.
 	HostRuns(ctx context.Context, host string, limit int) ([]HostRunRecord, error)
-	// HostChanges returns the host's task change traces (across all targets),
+	// HostChanges returns the host's task change traces (across all projects),
 	// most recently changed first.
 	HostChanges(ctx context.Context, host string, limit int) ([]TaskStateRecord, error)
 	// RunTasks returns every per-task result recorded for one run, in the
 	// order the tasks completed during that run.
 	RunTasks(ctx context.Context, runID uint64) ([]TaskRunRecord, error)
-	// PruneRuns deletes finished runs of one collection according to the
+	// PruneRuns deletes finished runs of one project according to the
 	// policy. Queued and running runs are never removed. It also removes the
 	// per-run host and task rows that would otherwise become orphans.
-	PruneRuns(ctx context.Context, target string, policy RetentionPolicy) (PruneResult, error)
-	// PruneHosts deletes hosts of one collection that have not been seen in
+	PruneRuns(ctx context.Context, project string, policy RetentionPolicy) (PruneResult, error)
+	// PruneHosts deletes hosts of one project that have not been seen in
 	// a playbook recap for delay. It returns the number of hosts removed and
 	// deletes their per-host history rows with them.
-	PruneHosts(ctx context.Context, target string, delay time.Duration) (int64, error)
-	// CreateOrg inserts a new organization; it fails when the name exists.
-	CreateOrg(ctx context.Context, name string) (OrgRecord, error)
-	// ListOrgs returns every stored organization in name order.
-	ListOrgs(ctx context.Context) ([]OrgRecord, error)
-	// CollectionID resolves an org/collection pair to the ID of its row;
-	// it returns ErrNotFound when either does not exist. An empty org names
-	// the default organization.
-	CollectionID(ctx context.Context, org, name string) (uint64, error)
-	// ListSSHKeys returns the private keys stored for one collection, in
+	PruneHosts(ctx context.Context, project string, delay time.Duration) (int64, error)
+	// ProjectID resolves a project name to the ID of its row; it
+	// returns ErrNotFound when the project does not exist.
+	ProjectID(ctx context.Context, name string) (uint64, error)
+	// ListSSHKeys returns the private keys stored for one project, in
 	// name order.
-	ListSSHKeys(ctx context.Context, collectionID uint64) ([]SSHKeyRecord, error)
-	// AddSSHKey stores a new private key for a collection; it fails with
-	// ErrSSHKeyExists when the collection already has a key of that name.
+	ListSSHKeys(ctx context.Context, projectID uint64) ([]SSHKeyRecord, error)
+	// AddSSHKey stores a new private key for a project; it fails with
+	// ErrSSHKeyExists when the project already has a key of that name.
 	AddSSHKey(ctx context.Context, key SSHKeyRecord) error
-	// DeleteSSHKey removes one private key by name from a collection; it
-	// returns ErrNotFound when the collection has no key of that name.
-	DeleteSSHKey(ctx context.Context, collectionID uint64, name string) error
-	// ListHostKeys returns all host keys of one collection, in host order.
-	ListHostKeys(ctx context.Context, collectionID uint64) ([]HostKeyRecord, error)
+	// DeleteSSHKey removes one private key by name from a project; it
+	// returns ErrNotFound when the project has no key of that name.
+	DeleteSSHKey(ctx context.Context, projectID uint64, name string) error
+	// ListHostKeys returns all host keys of one project, in host order.
+	ListHostKeys(ctx context.Context, projectID uint64) ([]HostKeyRecord, error)
 	// SaveHostKey inserts or replaces the host key record of one host in a
-	// collection.
+	// project.
 	SaveHostKey(ctx context.Context, key HostKeyRecord) error
 	// ApproveHostKey trusts one outstanding host key, optionally checking
 	// its fingerprint. It returns ErrNoPendingHostKey or
 	// ErrHostKeyFingerprintMismatch when the decision cannot be made.
-	ApproveHostKey(ctx context.Context, collectionID uint64, host, fingerprint string) error
+	ApproveHostKey(ctx context.Context, projectID uint64, host, fingerprint string) error
 	// RejectHostKey removes one outstanding host key.
-	RejectHostKey(ctx context.Context, collectionID uint64, host string) error
+	RejectHostKey(ctx context.Context, projectID uint64, host string) error
 	// Close releases underlying resources.
 	Close() error
 }

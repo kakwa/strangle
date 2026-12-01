@@ -34,8 +34,8 @@ func testAddr(host string) net.Addr {
 	return &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 22, Zone: host}
 }
 
-// newHostKeyTestDB opens a SQLite store with the given collections already
-// synced, so host-key stores can resolve their collection ID.
+// newHostKeyTestDB opens a SQLite store with the given projects already
+// synced, so host-key stores can resolve their project ID.
 func newHostKeyTestDB(t *testing.T, names ...string) *store.DB {
 	t.Helper()
 	ctx := context.Background()
@@ -44,12 +44,12 @@ func newHostKeyTestDB(t *testing.T, names ...string) *store.DB {
 		t.Fatalf("store.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	targets := make([]cfg.TargetConfig, 0, len(names))
+	projects := make([]cfg.ProjectConfig, 0, len(names))
 	for _, name := range names {
-		targets = append(targets, cfg.TargetConfig{Name: name, Org: cfg.DefaultOrg, Path: "/tmp/" + name})
+		projects = append(projects, cfg.ProjectConfig{Name: name, Path: "/tmp/" + name})
 	}
-	if err := db.SyncCollections(ctx, targets); err != nil {
-		t.Fatalf("SyncCollections: %v", err)
+	if err := db.SyncProjects(ctx, projects); err != nil {
+		t.Fatalf("SyncProjects: %v", err)
 	}
 	return db
 }
@@ -58,7 +58,7 @@ func TestHostKeyStoreAPI(t *testing.T) {
 	db := newHostKeyTestDB(t, "home")
 	conf := cfg.SSHConfig{HostKeyPolicy: cfg.PolicyAPI}
 
-	keys, err := NewHostKeyStore(conf, db, cfg.DefaultOrg, "home")
+	keys, err := NewHostKeyStore(conf, db, "home")
 	if err != nil {
 		t.Fatalf("NewHostKeyStore: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestHostKeyStoreAPI(t *testing.T) {
 	}
 
 	// Persisted across restarts: a new store on the same database sees it.
-	reloaded, err := NewHostKeyStore(conf, db, cfg.DefaultOrg, "home")
+	reloaded, err := NewHostKeyStore(conf, db, "home")
 	if err != nil {
 		t.Fatalf("NewHostKeyStore (reload): %v", err)
 	}
@@ -110,7 +110,7 @@ func TestHostKeyStoreAPI(t *testing.T) {
 
 func TestHostKeyStoreAuto(t *testing.T) {
 	db := newHostKeyTestDB(t, "home")
-	store, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: cfg.PolicyAuto}, db, cfg.DefaultOrg, "home")
+	store, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: cfg.PolicyAuto}, db, "home")
 	if err != nil {
 		t.Fatalf("NewHostKeyStore: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestHostKeyStoreAuto(t *testing.T) {
 
 func TestHostKeyStoreReject(t *testing.T) {
 	db := newHostKeyTestDB(t, "home")
-	store, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: cfg.PolicyAPI}, db, cfg.DefaultOrg, "home")
+	store, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: cfg.PolicyAPI}, db, "home")
 	if err != nil {
 		t.Fatalf("NewHostKeyStore: %v", err)
 	}
@@ -143,20 +143,20 @@ func TestHostKeyStoreReject(t *testing.T) {
 	}
 }
 
-func TestHostKeyStorePerCollection(t *testing.T) {
+func TestHostKeyStorePerProject(t *testing.T) {
 	db := newHostKeyTestDB(t, "home", "lab")
 	conf := cfg.SSHConfig{HostKeyPolicy: cfg.PolicyAPI}
-	home, err := NewHostKeyStore(conf, db, cfg.DefaultOrg, "home")
+	home, err := NewHostKeyStore(conf, db, "home")
 	if err != nil {
 		t.Fatalf("NewHostKeyStore(home): %v", err)
 	}
-	lab, err := NewHostKeyStore(conf, db, cfg.DefaultOrg, "lab")
+	lab, err := NewHostKeyStore(conf, db, "lab")
 	if err != nil {
 		t.Fatalf("NewHostKeyStore(lab): %v", err)
 	}
 	key := testKey(t)
 
-	// The same host in two collections has independent pending decisions.
+	// The same host in two projects has independent pending decisions.
 	if err := home.Callback()("host:22", testAddr("host"), key); err == nil {
 		t.Fatal("home: first connection succeeded")
 	}
@@ -181,28 +181,28 @@ func TestHostKeyStorePolicies(t *testing.T) {
 	db := newHostKeyTestDB(t, "home")
 	for _, policy := range []cfg.HostKeyPolicy{"api", "auto", "insecure"} {
 		conf := cfg.SSHConfig{HostKeyPolicy: policy}
-		if _, err := NewHostKeyStore(conf, db, cfg.DefaultOrg, "home"); err != nil {
+		if _, err := NewHostKeyStore(conf, db, "home"); err != nil {
 			t.Errorf("policy %q: %v", policy, err)
 		}
 	}
 
-	// API and auto policies need a store and a collection.
-	if _, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: "api"}, nil, cfg.DefaultOrg, "home"); err == nil {
+	// API and auto policies need a store and a project.
+	if _, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: "api"}, nil, "home"); err == nil {
 		t.Error("api policy without a store succeeded, want error")
 	}
-	if _, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: "auto"}, db, cfg.DefaultOrg, ""); err == nil {
-		t.Error("auto policy without a collection succeeded, want error")
+	if _, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: "auto"}, db, ""); err == nil {
+		t.Error("auto policy without a project succeeded, want error")
 	}
 
 	// CA policy without any CA files is an error.
 	conf := cfg.SSHConfig{HostKeyPolicy: "ca"}
-	if _, err := NewHostKeyStore(conf, nil, "", ""); err == nil {
+	if _, err := NewHostKeyStore(conf, nil, ""); err == nil {
 		t.Error("ca policy without ca_files succeeded, want error")
 	}
 
 	// Unknown policy is an error.
 	conf.HostKeyPolicy = "bogus"
-	if _, err := NewHostKeyStore(conf, nil, "", ""); err == nil {
+	if _, err := NewHostKeyStore(conf, nil, ""); err == nil {
 		t.Error("unknown policy succeeded, want error")
 	}
 }

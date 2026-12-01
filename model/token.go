@@ -16,9 +16,8 @@ import (
 type TokenRecord struct {
 	ID         uint64 `gorm:"primaryKey"`
 	Owner      string `gorm:"size:255;uniqueIndex:idx_api_tokens_scope_name,priority:1"`
-	Org        string `gorm:"size:255;uniqueIndex:idx_api_tokens_scope_name,priority:2"`
-	Collection string `gorm:"size:255;uniqueIndex:idx_api_tokens_scope_name,priority:3"`
-	Name       string `gorm:"size:255;uniqueIndex:idx_api_tokens_scope_name,priority:4"`
+	Project    string `gorm:"size:255;uniqueIndex:idx_api_tokens_scope_name,priority:2"`
+	Name       string `gorm:"size:255;uniqueIndex:idx_api_tokens_scope_name,priority:3"`
 	TokenHash  string `gorm:"column:token_hash;size:64;uniqueIndex"`
 	Prefix     string `gorm:"size:32"`
 	CreatedAt  time.Time
@@ -40,7 +39,7 @@ func (d *DB) Tokens() *TokenStore {
 	return &TokenStore{db: d.gdb}
 }
 
-func (t *TokenStore) Create(ctx context.Context, owner, org, collection, name string, ttl time.Duration) (string, *auth.Token, error) {
+func (t *TokenStore) Create(ctx context.Context, owner, project, name string, ttl time.Duration) (string, *auth.Token, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", nil, errors.New("db: token name is empty")
@@ -56,14 +55,13 @@ func (t *TokenStore) Create(ctx context.Context, owner, org, collection, name st
 		expires = &x
 	}
 	rec := TokenRecord{
-		Owner:      owner,
-		Org:        org,
-		Collection: collection,
-		Name:       name,
-		TokenHash:  auth.TokenKey(raw),
-		Prefix:     raw[:len(auth.TokenPrefix)+8],
-		CreatedAt:  now,
-		ExpiresAt:  expires,
+		Owner:     owner,
+		Project:   project,
+		Name:      name,
+		TokenHash: auth.TokenKey(raw),
+		Prefix:    raw[:len(auth.TokenPrefix)+8],
+		CreatedAt: now,
+		ExpiresAt: expires,
 	}
 	if err := t.db.WithContext(ctx).Create(&rec).Error; err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
@@ -95,15 +93,15 @@ func (t *TokenStore) Lookup(ctx context.Context, raw string) (*auth.Token, error
 	return toToken(&rec), nil
 }
 
-func (t *TokenStore) List(ctx context.Context, owner, org, collection string) ([]*auth.Token, error) {
+func (t *TokenStore) List(ctx context.Context, owner, project string) ([]*auth.Token, error) {
 	var recs []TokenRecord
 	q := t.db.WithContext(ctx)
-	for col, val := range map[string]string{"owner": owner, "org": org, "collection": collection} {
+	for col, val := range map[string]string{"owner": owner, "project": project} {
 		if val != "" {
 			q = q.Where(col+" = ?", val)
 		}
 	}
-	if err := q.Order("org").Order("collection").Order("name").Find(&recs).Error; err != nil {
+	if err := q.Order("project").Order("name").Find(&recs).Error; err != nil {
 		return nil, err
 	}
 	now := time.Now()
@@ -117,9 +115,9 @@ func (t *TokenStore) List(ctx context.Context, owner, org, collection string) ([
 	return out, nil
 }
 
-func (t *TokenStore) Remove(ctx context.Context, owner, org, collection, name string) error {
+func (t *TokenStore) Remove(ctx context.Context, owner, project, name string) error {
 	res := t.db.WithContext(ctx).
-		Where("owner = ? AND org = ? AND collection = ? AND name = ?", owner, org, collection, name).
+		Where("owner = ? AND project = ? AND name = ?", owner, project, name).
 		Delete(&TokenRecord{})
 	if res.Error != nil {
 		return res.Error
@@ -135,8 +133,7 @@ func (t *TokenStore) Close() error { return nil }
 func toToken(r *TokenRecord) *auth.Token {
 	return &auth.Token{
 		Owner:      r.Owner,
-		Org:        r.Org,
-		Collection: r.Collection,
+		Project:    r.Project,
 		Name:       r.Name,
 		Prefix:     r.Prefix,
 		CreatedAt:  r.CreatedAt,

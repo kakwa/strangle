@@ -6,7 +6,7 @@ forced off with `auth_disable: true` in `server.yml`.
 
 | Route           | View                                                                              |
 | --------------- | --------------------------------------------------------------------------------- |
-| `/`             | Dashboard: host, playbook and collection counts (derived from listings)           |
+| `/`             | Dashboard: host, playbook and project counts (derived from listings)           |
 | `/hosts`        | Hosts filtered by the selected playbook (kept in the querystring), plus a name filter |
 | `/hosts/{host}` | Playbook Runs and Ansible Facts tabs; run links open task details                 |
 | `/playbooks`    | Jobs with last run time and OK/total hosts; names link to hosts, runs link to task details, and each job has a Run button |
@@ -17,7 +17,7 @@ forced off with `auth_disable: true` in `server.yml`.
 The Playbooks page has a Run button for each playbook; the host page has a
 "Run on this host" button for its selected playbook. Both accept an optional
 comment and call the versioned `POST .../runs` endpoints. Run IDs link to
-`/runs/{run}`, which keeps the org/collection/playbook (and host, for a
+`/runs/{run}`, which keeps the project/playbook (and host, for a
 host-scoped run) in the querystring so the screen is bookmarkable.
 
 `make ui-dev` starts Vite on `:5173` and proxies `/api` to the server on `:8080`;

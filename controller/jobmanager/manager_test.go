@@ -279,10 +279,10 @@ func TestManagerRunPlaybook(t *testing.T) {
 	}
 }
 
-func TestManagerRoutesSandboxedRunsByCollection(t *testing.T) {
+func TestManagerRoutesSandboxedRunsByProject(t *testing.T) {
 	manifests := map[string]sandboxing.Manifest{
-		"home": {Collection: "home"},
-		"edge": {Collection: "edge"},
+		"home": {Project: "home"},
+		"edge": {Project: "edge"},
 	}
 	m, err := NewManager(context.Background(), os.Args[0], "/dev/null", "/dev/null", 1, zap.NewNop(),
 		WithWorkdir(t.TempDir()),
@@ -295,17 +295,17 @@ func TestManagerRoutesSandboxedRunsByCollection(t *testing.T) {
 
 	statuses := m.WorkerStatuses(ctx)
 	if len(statuses) != 2 {
-		t.Fatalf("worker slots = %d, want one per collection", len(statuses))
+		t.Fatalf("worker slots = %d, want one per project", len(statuses))
 	}
 	seen := map[string]bool{}
 	for _, st := range statuses {
-		seen[st.Collection] = true
+		seen[st.Project] = true
 		if st.Socket == "" {
 			t.Error("sandboxed worker has no socket")
 		}
 	}
 	if !seen["home"] || !seen["edge"] {
-		t.Errorf("collections = %v, want home and edge", seen)
+		t.Errorf("projects = %v, want home and edge", seen)
 	}
 
 	for _, coll := range []string{"home", "edge"} {

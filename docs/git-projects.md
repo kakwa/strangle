@@ -1,10 +1,10 @@
-# Git-backed collections
+# Git-backed projects
 
-A target with a `git` block in `collection.yml` is git-backed: strangle owns
+A project with a `git` block in `project.yml` is git-backed: strangle owns
 the checkout and keeps it pinned to a tracked ref.
 
 ```yaml
-collections:
+projects:
   - name: site
     path: /opt/strangle/site
     git:
@@ -19,16 +19,16 @@ no system `git` binary is invoked.
 ## Startup and sync
 
 At startup the master clones or updates each checkout to its tracked ref, then
-loads its `strangle.yml`. One failed target does not stop the others.
+loads its `strangle.yml`. One failed project does not stop the others.
 
-`POST /api/v1/orgs/{org}/collections/{collection}/hook` re-syncs a checkout;
+`POST /api/v1/projects/{project}/hook` re-syncs a checkout;
 an optional `{"branch": "..."}` body switches the tracked ref first. The
-request accepts a UI session, a user token scoped to that collection, or the
+request accepts a UI session, a user token scoped to that project, or the
 static `auth.token` (hook only). See the embedded Swagger UI at `/api/docs` for
 the request and response schema.
 
 ```sh
-curl -X POST localhost:8080/api/v1/orgs/default/collections/site/hook \
+curl -X POST localhost:8080/api/v1/projects/site/hook \
   -H "X-Strangle-Token: <token>" -d '{"branch": "release-1.4"}'
 ```
 
@@ -39,13 +39,13 @@ without a restart.
 
 ## Branch templating
 
-In a git-backed target's `strangle.yml`, `working_dir`, `playbook`, `inventory`
+In a git-backed project's `strangle.yml`, `working_dir`, `playbook`, `inventory`
 and `schedule` are Go templates:
 
 | Variable        | Value                               |
 | --------------- | ----------------------------------- |
 | `{{ .Branch }}` | tracked ref (branch, tag or commit) |
-| `{{ .Name }}`   | target name                         |
+| `{{ .Name }}`   | project name                         |
 
 ```yaml
 playbooks:

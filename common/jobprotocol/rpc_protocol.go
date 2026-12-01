@@ -21,7 +21,7 @@ type PingReply struct {
 
 // RunArgs carries one playbook dispatch.
 type RunArgs struct {
-	Collection string   `json:"collection,omitempty"`
+	Project    string   `json:"project,omitempty"`
 	Scope      string   `json:"scope,omitempty"`
 	WorkingDir string   `json:"working_dir"`
 	Args       []string `json:"args,omitempty"`

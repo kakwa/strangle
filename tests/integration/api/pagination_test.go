@@ -19,8 +19,8 @@ func TestHostRunsPaginationEnvelope(t *testing.T) {
 	for i := range 3 {
 		seedRunAt(t, st, "home", "site", "web1", base.Add(time.Duration(i)*time.Hour))
 	}
-	s := newOrgServer(st)
-	path := "/api/v1/orgs/default/collections/home/playbooks/site/hosts/web1/runs"
+	s := newProjectServer(st)
+	path := "/api/v1/projects/home/playbooks/site/hosts/web1/runs"
 
 	first := doGet(t, s, path+"?limit=1")
 	if first.Code != http.StatusOK {

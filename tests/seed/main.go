@@ -1,20 +1,19 @@
 // Command strangle-seed fills a fresh strangle database with a deterministic
-// test dataset: organizations, collections, playbooks, hosts and past playbook
-// runs (a share of them failed). It also creates three UI accounts (password
-// equal to the login) with grants for all, one and two orgs. It goes through
-// the real store APIs, so the generated rows are exactly what the server, API
-// and UI read.
+// test dataset: projects, playbooks, hosts and past playbook runs (a share
+// of them failed). It also creates three UI accounts (password equal to the
+// login) with grants for all, one and two projects. It goes through the
+// real store APIs, so the generated rows are exactly what the server, API and
+// UI read.
 //
 // Examples:
 //
 //	go run ./tests/seed -dsn ./strangle-seed.db -reset
 //	go run ./tests/seed -dsn 'postgres://user:pass@localhost/strangle_seed' -config-dir ./tests/seed/generated
 //
-// The target database must be empty (apart from the default org created by
-// store.Open). -reset deletes a SQLite file first; a PostgreSQL database has
-// to be created empty. -config-dir writes the matching server.yml,
-// collection.yml and per-target strangle.yml files so the server can be
-// started with the same orgs/collections/playbooks the seed uses. See
+// The project database must be empty. -reset deletes a SQLite file first; a
+// PostgreSQL database has to be created empty. -config-dir writes the matching
+// server.yml, project.yml and per-project strangle.yml files so the server
+// can be started with the same projects/playbooks the seed uses. See
 // README.md in this directory for the full procedure.
 package main
 
@@ -38,35 +37,33 @@ import (
 )
 
 type options struct {
-	DSN            string
-	ConfigDir      string
-	Reset          bool
-	Seed           int64
-	Orgs           int
-	CollectionsMin int
-	CollectionsMax int
-	PlaybooksMin   int
-	PlaybooksMax   int
-	HostsMin       int
-	HostsMax       int
-	RunsMin        int
-	RunsMax        int
-	FailureRate    float64
+	DSN          string
+	ConfigDir    string
+	Reset        bool
+	Seed         int64
+	ProjectsMin  int
+	ProjectsMax  int
+	PlaybooksMin int
+	PlaybooksMax int
+	HostsMin     int
+	HostsMax     int
+	RunsMin      int
+	RunsMax      int
+	FailureRate  float64
 }
 
 func main() {
 	var o options
 	flag.StringVar(&o.DSN, "dsn", "strangle-seed.db", "SQLite file path or Postgres DSN to seed")
-	flag.StringVar(&o.ConfigDir, "config-dir", "", "write matching server.yml/collection.yml/strangle.yml files here (needed to run the server)")
+	flag.StringVar(&o.ConfigDir, "config-dir", "", "write matching server.yml/project.yml/strangle.yml files here (needed to run the server)")
 	flag.BoolVar(&o.Reset, "reset", false, "delete an existing SQLite file before seeding (not supported for Postgres)")
 	flag.Int64Var(&o.Seed, "seed", 1, "random seed; the same seed reproduces the same dataset")
-	flag.IntVar(&o.Orgs, "orgs", 3, "number of organizations (includes the default org)")
-	flag.IntVar(&o.CollectionsMin, "collections-min", 5, "minimum collections per org")
-	flag.IntVar(&o.CollectionsMax, "collections-max", 10, "maximum collections per org")
-	flag.IntVar(&o.PlaybooksMin, "playbooks-min", 1, "minimum playbooks per collection")
-	flag.IntVar(&o.PlaybooksMax, "playbooks-max", 5, "maximum playbooks per collection")
-	flag.IntVar(&o.HostsMin, "hosts-min", 5, "minimum hosts per collection")
-	flag.IntVar(&o.HostsMax, "hosts-max", 1000, "maximum hosts per collection")
+	flag.IntVar(&o.ProjectsMin, "projects-min", 15, "minimum projects")
+	flag.IntVar(&o.ProjectsMax, "projects-max", 30, "maximum projects")
+	flag.IntVar(&o.PlaybooksMin, "playbooks-min", 1, "minimum playbooks per project")
+	flag.IntVar(&o.PlaybooksMax, "playbooks-max", 5, "maximum playbooks per project")
+	flag.IntVar(&o.HostsMin, "hosts-min", 5, "minimum hosts per project")
+	flag.IntVar(&o.HostsMax, "hosts-max", 1000, "maximum hosts per project")
 	flag.IntVar(&o.RunsMin, "runs-min", 2, "minimum past runs per playbook")
 	flag.IntVar(&o.RunsMax, "runs-max", 5, "maximum past runs per playbook")
 	flag.Float64Var(&o.FailureRate, "failure-rate", 0.25, "probability that a past run fails (0-1)")
@@ -79,17 +76,14 @@ func main() {
 
 func (o options) validate() error {
 	for name, pair := range map[string][2]int{
-		"collections": {o.CollectionsMin, o.CollectionsMax},
-		"playbooks":   {o.PlaybooksMin, o.PlaybooksMax},
-		"hosts":       {o.HostsMin, o.HostsMax},
-		"runs":        {o.RunsMin, o.RunsMax},
+		"projects":  {o.ProjectsMin, o.ProjectsMax},
+		"playbooks": {o.PlaybooksMin, o.PlaybooksMax},
+		"hosts":     {o.HostsMin, o.HostsMax},
+		"runs":      {o.RunsMin, o.RunsMax},
 	} {
 		if pair[0] < 1 || pair[0] > pair[1] {
 			return fmt.Errorf("%s range invalid: min=%d max=%d", name, pair[0], pair[1])
 		}
-	}
-	if o.Orgs < 1 {
-		return errors.New("orgs must be at least 1")
 	}
 	if o.FailureRate < 0 || o.FailureRate > 1 {
 		return fmt.Errorf("failure-rate must be between 0 and 1, got %v", o.FailureRate)
@@ -108,10 +102,9 @@ func (o options) validate() error {
 	return nil
 }
 
-// collectionSpec is the plan for one collection: its config plus the host
+// projectSpec is the plan for one project: its config plus the host
 // names that appear in its playbook recaps.
-type collectionSpec struct {
-	Org        string
+type projectSpec struct {
 	Name       string
 	Path       string
 	WorkingDir string
@@ -134,52 +127,33 @@ func playbookName(i int) string {
 	return fmt.Sprintf("playbook-%d", i+1)
 }
 
-// orgNames returns the deterministic org names; the first one is always the
-// default org that store.Open creates.
-func orgNames(count int) []string {
-	names := make([]string, count)
-	for i := range names {
-		switch i {
-		case 0:
-			names[i] = cfg.DefaultOrg
-		case 1:
-			names[i] = "lab"
-		case 2:
-			names[i] = "ops"
-		default:
-			names[i] = fmt.Sprintf("org-%d", i+1)
-		}
-	}
-	return names
-}
-
 // seedUser is a local UI account. Its password is always its own login, which
-// keeps the test credentials easy to remember. Orgs lists the organizations
-// whose collections the account may use; grants are stored as explicit
-// collection memberships because that is what the API checks.
+// keeps the test credentials easy to remember. Projects lists the
+// project names the account may use; grants are stored as explicit
+// project memberships because that is what the API checks.
 type seedUser struct {
-	Name string
-	Orgs []string
+	Name     string
+	Projects []string
 }
 
-// usersFor builds the three accounts: access to every org, to one org and to
-// two orgs. With fewer than two orgs configured, "two-orgs" covers all of
-// them; with more, it covers the first two.
-func usersFor(orgs []string) []seedUser {
-	two := orgs
+// usersFor builds the three accounts: access to every project, to one
+// project and to two projects. With fewer than two projects, "two"
+// covers all of them; with more, it covers the first two.
+func usersFor(names []string) []seedUser {
+	two := names
 	if len(two) > 2 {
 		two = two[:2]
 	}
 	return []seedUser{
-		{Name: "admin", Orgs: orgs},
-		{Name: "one-org", Orgs: orgs[:1]},
-		{Name: "two-orgs", Orgs: two},
+		{Name: "admin", Projects: names},
+		{Name: "one", Projects: names[:1]},
+		{Name: "two", Projects: two},
 	}
 }
 
-func inOrganizations(orgs []string, org string) bool {
-	for _, o := range orgs {
-		if o == org {
+func inProjects(names []string, name string) bool {
+	for _, n := range names {
+		if n == name {
 			return true
 		}
 	}
@@ -189,37 +163,34 @@ func inOrganizations(orgs []string, org string) bool {
 // plan builds the whole dataset shape without touching the database. It is
 // deterministic for a given seed, which makes the generator reproducible and
 // its shape easy to test.
-func plan(o options) []collectionSpec {
+func plan(o options) []projectSpec {
 	//nolint:gosec // deterministic test data, not security-sensitive
 	rng := rand.New(rand.NewSource(o.Seed))
-	var specs []collectionSpec
-	for _, org := range orgNames(o.Orgs) {
-		n := between(rng, o.CollectionsMin, o.CollectionsMax)
-		for i := 0; i < n; i++ {
-			name := fmt.Sprintf("%s-c%02d", org, i+1)
-			pbCount := between(rng, o.PlaybooksMin, o.PlaybooksMax)
-			playbooks := make([]playbookSpec, 0, pbCount)
-			for j := 0; j < pbCount; j++ {
-				pbName := playbookName(j)
-				playbooks = append(playbooks, playbookSpec{
-					Name:      pbName,
-					File:      "playbooks/" + pbName + ".yml",
-					Inventory: "inventory/" + name + ".ini",
-				})
-			}
-			specs = append(specs, collectionSpec{
-				Org:        org,
-				Name:       name,
-				Path:       "/srv/ansible/" + org + "/" + name,
-				WorkingDir: "/srv/ansible/" + org + "/" + name,
-				Playbooks:  playbooks,
-				Hosts:      makeHosts(name, hostCount(rng, o.HostsMin, o.HostsMax)),
+	var specs []projectSpec
+	total := between(rng, o.ProjectsMin, o.ProjectsMax)
+	for i := 0; i < total; i++ {
+		name := fmt.Sprintf("c%02d", i+1)
+		pbCount := between(rng, o.PlaybooksMin, o.PlaybooksMax)
+		playbooks := make([]playbookSpec, 0, pbCount)
+		for j := 0; j < pbCount; j++ {
+			pbName := playbookName(j)
+			playbooks = append(playbooks, playbookSpec{
+				Name:      pbName,
+				File:      "playbooks/" + pbName + ".yml",
+				Inventory: "inventory/" + name + ".ini",
 			})
 		}
+		specs = append(specs, projectSpec{
+			Name:       name,
+			Path:       "/srv/ansible/" + name,
+			WorkingDir: "/srv/ansible/" + name,
+			Playbooks:  playbooks,
+			Hosts:      makeHosts(name, hostCount(rng, o.HostsMin, o.HostsMax)),
+		})
 	}
 	// Keep both ends of the requested range present in every generated
 	// dataset, so load tests always get at least one tiny and one large
-	// collection.
+	// project.
 	specs[0].Hosts = makeHosts(specs[0].Name, o.HostsMin)
 	last := specs[len(specs)-1]
 	last.Hosts = makeHosts(last.Name, o.HostsMax)
@@ -227,15 +198,15 @@ func plan(o options) []collectionSpec {
 	return specs
 }
 
-func makeHosts(collection string, count int) []string {
+func makeHosts(project string, count int) []string {
 	hosts := make([]string, count)
 	for i := range hosts {
-		hosts[i] = fmt.Sprintf("%s-h%04d", collection, i+1)
+		hosts[i] = fmt.Sprintf("%s-h%04d", project, i+1)
 	}
 	return hosts
 }
 
-// hostCount biases towards smaller collections but can reach any value in
+// hostCount biases towards smaller projects but can reach any value in
 // [min, max], including the extremes.
 func hostCount(rng *rand.Rand, min, max int) int {
 	span := max - min
@@ -293,26 +264,20 @@ func seed(ctx context.Context, o options) error {
 		return err
 	}
 	specs := plan(o)
-	for _, org := range orgNames(o.Orgs)[1:] {
-		if _, err := d.CreateOrg(ctx, org); err != nil {
-			return fmt.Errorf("create org %q: %w", org, err)
-		}
+	if err := d.SyncProjects(ctx, seedTargets(specs)); err != nil {
+		return fmt.Errorf("sync projects: %w", err)
 	}
-
-	if err := d.SyncCollections(ctx, seedTargets(specs)); err != nil {
-		return fmt.Errorf("sync collections: %w", err)
-	}
-	log.Printf("created %d orgs and %d collections", o.Orgs, len(specs))
+	log.Printf("created %d projects", len(specs))
 	if o.ConfigDir != "" {
 		if err := writeConfig(o, specs); err != nil {
 			return err
 		}
-		log.Printf("wrote config for %d targets to %s", len(specs), o.ConfigDir)
+		log.Printf("wrote config for %d projects to %s", len(specs), o.ConfigDir)
 	}
-	if err := seedUsers(ctx, d, orgNames(o.Orgs), specs); err != nil {
+	if err := seedUsers(ctx, d, specs); err != nil {
 		return err
 	}
-	log.Printf("created 3 users (password = login) with collection grants")
+	log.Printf("created 3 users (password = login) with project grants")
 
 	//nolint:gosec // deterministic test data, not security-sensitive
 	rng := rand.New(rand.NewSource(o.Seed + 1))
@@ -355,33 +320,33 @@ func prepareSQLite(o options) error {
 	return nil
 }
 
-// seedTargets converts the planned collections into the config shape used by
-// SyncCollections, which creates both collections and their playbooks.
-func seedTargets(specs []collectionSpec) []cfg.TargetConfig {
-	targets := make([]cfg.TargetConfig, 0, len(specs))
+// seedTargets converts the planned projects into the config shape used by
+// SyncProjects, which creates both projects and their playbooks.
+func seedTargets(specs []projectSpec) []cfg.ProjectConfig {
+	projects := make([]cfg.ProjectConfig, 0, len(specs))
 	for _, coll := range specs {
 		pbs := make([]cfg.PlaybookConfig, 0, len(coll.Playbooks))
 		for _, pb := range coll.Playbooks {
 			pbs = append(pbs, cfg.PlaybookConfig{
-				Name:       pb.Name,
-				TargetName: coll.Name,
-				TargetPath: coll.Path,
-				Playbook:   pb.File,
-				Inventory:  pb.Inventory,
-				WorkingDir: coll.WorkingDir,
+				Name:        pb.Name,
+				ProjectName: coll.Name,
+				ProjectPath: coll.Path,
+				Playbook:    pb.File,
+				Inventory:   pb.Inventory,
+				WorkingDir:  coll.WorkingDir,
 			})
 		}
-		targets = append(targets, cfg.TargetConfig{
-			Name: coll.Name, Org: coll.Org, Path: coll.Path,
+		projects = append(projects, cfg.ProjectConfig{
+			Name: coll.Name, Path: coll.Path,
 			WorkingDir: coll.WorkingDir, Playbooks: pbs,
 		})
 	}
-	return targets
+	return projects
 }
 
 // generateRuns writes the seeded runs and returns the total, failed and
 // host-recap counts for the final log line.
-func generateRuns(ctx context.Context, d *store.DB, o options, specs []collectionSpec, rng *rand.Rand) (runs, failed, hostRunRows int, err error) {
+func generateRuns(ctx context.Context, d *store.DB, o options, specs []projectSpec, rng *rand.Rand) (runs, failed, hostRunRows int, err error) {
 	now := time.Now().UTC()
 	for collIdx, coll := range specs {
 		for pbIdx, pb := range coll.Playbooks {
@@ -389,8 +354,8 @@ func generateRuns(ctx context.Context, d *store.DB, o options, specs []collectio
 				// The newest run of each playbook sees every host, so every
 				// generated host has run history. Older runs see a subset.
 				runHosts := pickHosts(rng, coll.Hosts, runIdx == 0)
-				// Force one failing run per org, then apply the random rate.
-				fail := collIdx%o.Orgs == 0 && pbIdx == 0 && runIdx == 0 ||
+				// Force one failing run overall, then apply the random rate.
+				fail := collIdx == 0 && pbIdx == 0 && runIdx == 0 ||
 					rng.Float64() < o.FailureRate
 				started := now.Add(-time.Duration(runIdx)*24*time.Hour - time.Duration(rng.Intn(12))*time.Hour)
 				finished := started.Add(time.Duration(5+rng.Intn(120)) * time.Second)
@@ -408,11 +373,15 @@ func generateRuns(ctx context.Context, d *store.DB, o options, specs []collectio
 	return runs, failed, hostRunRows, nil
 }
 
-// seedUsers creates the UI accounts and their collection grants. Once any
+// seedUsers creates the UI accounts and their project grants. Once any
 // membership exists, the API restricts every user to explicit grants, so the
-// all-orgs account needs a grant for every seeded collection.
-func seedUsers(ctx context.Context, d *store.DB, orgs []string, specs []collectionSpec) error {
-	for _, u := range usersFor(orgs) {
+// admin account needs a grant for every seeded project.
+func seedUsers(ctx context.Context, d *store.DB, specs []projectSpec) error {
+	names := make([]string, 0, len(specs))
+	for _, coll := range specs {
+		names = append(names, coll.Name)
+	}
+	for _, u := range usersFor(names) {
 		hash, err := auth.HashPassword(u.Name) // password == login
 		if err != nil {
 			return fmt.Errorf("hash password for user %q: %w", u.Name, err)
@@ -421,11 +390,11 @@ func seedUsers(ctx context.Context, d *store.DB, orgs []string, specs []collecti
 			return fmt.Errorf("create user %q: %w", u.Name, err)
 		}
 		for _, coll := range specs {
-			if !inOrganizations(u.Orgs, coll.Org) {
+			if !inProjects(u.Projects, coll.Name) {
 				continue
 			}
-			if err := d.Access().Add(ctx, u.Name, coll.Org, coll.Name); err != nil {
-				return fmt.Errorf("grant %q access to %s/%s: %w", u.Name, coll.Org, coll.Name, err)
+			if err := d.Access().Add(ctx, u.Name, coll.Name); err != nil {
+				return fmt.Errorf("grant %q access to %s: %w", u.Name, coll.Name, err)
 			}
 		}
 	}
@@ -439,13 +408,6 @@ func requireEmpty(ctx context.Context, d *store.DB) error {
 	}
 	if users > 0 {
 		return fmt.Errorf("database already has %d users; use a fresh database or -reset with SQLite", users)
-	}
-	orgs, err := d.ListOrgs(ctx)
-	if err != nil {
-		return fmt.Errorf("list orgs: %w", err)
-	}
-	if len(orgs) != 1 || orgs[0].Name != cfg.DefaultOrg {
-		return fmt.Errorf("database already has orgs (%d); use a fresh database or -reset with SQLite", len(orgs))
 	}
 	runs, err := d.ListRuns(ctx, 1)
 	if err != nil {
@@ -484,7 +446,7 @@ func saveRun(
 	ctx context.Context,
 	d *store.DB,
 	rng *rand.Rand,
-	coll collectionSpec,
+	coll projectSpec,
 	pb playbookSpec,
 	collIdx int,
 	hosts []string,
@@ -510,7 +472,7 @@ func saveRun(
 			status = "failed"
 			counters.Failed = 1 + rng.Intn(3)
 			tasks = append(tasks, store.TaskStateRecord{
-				Target: coll.Name, Host: host, Task: "Apply configuration", Status: "failed",
+				Project: coll.Name, Host: host, Task: "Apply configuration", Status: "failed",
 				LastError: "task failed: see playbook output", LastRunAt: finished,
 			})
 		case rng.Float64() < 0.3:
@@ -524,12 +486,12 @@ func saveRun(
 				taskStatus, diff = "changed", "+ configuration updated"
 			}
 			tasks = append(tasks, store.TaskStateRecord{
-				Target: coll.Name, Host: host, Task: "Apply configuration",
+				Project: coll.Name, Host: host, Task: "Apply configuration",
 				Status: taskStatus, LastDiff: diff, LastRunAt: finished,
 			})
 		}
 		hostRuns = append(hostRuns, store.HostRunRecord{
-			Target: coll.Name, Host: host, Status: status, TaskCounters: counters,
+			Project: coll.Name, Host: host, Status: status, TaskCounters: counters,
 		})
 		if rng.Float64() < 0.3 {
 			family := "Debian"
@@ -548,7 +510,7 @@ func saveRun(
 		exitCode = 2
 	}
 	run := store.RunRecord{
-		Target: coll.Name, Playbook: pb.Name, Inventory: pb.Inventory,
+		Project: coll.Name, Playbook: pb.Name, Inventory: pb.Inventory,
 		StartedAt: started, FinishedAt: finished,
 		DurationMS: finished.Sub(started).Milliseconds(), ExitCode: exitCode,
 		Success: !fail, Hosts: len(hosts), ChangedHosts: changedHosts,
@@ -559,25 +521,24 @@ func saveRun(
 }
 
 // writeConfig emits the YAML files the server needs to see the seeded data.
-// Names and playbooks mirror the database rows exactly: SyncCollections (run
-// at server startup) treats collection.yml as authoritative and would delete
-// any seeded collection missing from it.
-func writeConfig(o options, specs []collectionSpec) error {
-	// Drop targets left by a previous generation, but leave anything else in
+// Names and playbooks mirror the database rows exactly: SyncProjects (run
+// at server startup) treats project.yml as authoritative and would delete
+// any seeded project missing from it.
+func writeConfig(o options, specs []projectSpec) error {
+	// Drop projects left by a previous generation, but leave anything else in
 	// the directory untouched.
-	if err := os.RemoveAll(filepath.Join(o.ConfigDir, "collections")); err != nil {
-		return fmt.Errorf("clear generated targets: %w", err)
+	if err := os.RemoveAll(filepath.Join(o.ConfigDir, "projects")); err != nil {
+		return fmt.Errorf("clear generated projects: %w", err)
 	}
 
 	var coll strings.Builder
 	coll.WriteString("# Generated by `go run ./tests/seed`; do not edit by hand.\n")
 	coll.WriteString("# Names mirror the rows seeded into the database.\n")
-	coll.WriteString("collections:\n")
+	coll.WriteString("projects:\n")
 	for _, c := range specs {
-		fmt.Fprintf(&coll, "  - name: %s\n    org: %s\n    path: collections/%s/%s\n",
-			c.Name, c.Org, c.Org, c.Name)
+		fmt.Fprintf(&coll, "  - name: %s\n    path: projects/%s\n", c.Name, c.Name)
 	}
-	if err := writeFile(filepath.Join(o.ConfigDir, "collection.yml"), coll.String()); err != nil {
+	if err := writeFile(filepath.Join(o.ConfigDir, "project.yml"), coll.String()); err != nil {
 		return err
 	}
 
@@ -596,23 +557,23 @@ func writeConfig(o options, specs []collectionSpec) error {
 	}
 
 	for _, c := range specs {
-		dir := filepath.Join(o.ConfigDir, "collections", c.Org, c.Name)
-		var target strings.Builder
-		target.WriteString("# Generated by `go run ./tests/seed`; do not edit by hand.\n")
-		target.WriteString("schedule: \"@every 87600h\"\n")
-		target.WriteString("playbooks:\n")
+		dir := filepath.Join(o.ConfigDir, "projects", c.Name)
+		var project strings.Builder
+		project.WriteString("# Generated by `go run ./tests/seed`; do not edit by hand.\n")
+		project.WriteString("schedule: \"@every 87600h\"\n")
+		project.WriteString("playbooks:\n")
 		for _, pb := range c.Playbooks {
-			fmt.Fprintf(&target, "  - name: %s\n    playbook: %s\n    inventory: %s\n",
+			fmt.Fprintf(&project, "  - name: %s\n    playbook: %s\n    inventory: %s\n",
 				pb.Name, pb.File, pb.Inventory)
 			playbook := "# Generated by `go run ./tests/seed`; no-op playbook.\n" +
 				"- hosts: all\n  gather_facts: false\n  tasks:\n" +
-				"    - name: seeded test collection\n      ansible.builtin.debug:\n" +
-				"        msg: seeded test collection\n"
+				"    - name: seeded test project\n      ansible.builtin.debug:\n" +
+				"        msg: seeded test project\n"
 			if err := writeFile(filepath.Join(dir, pb.File), playbook); err != nil {
 				return err
 			}
 		}
-		if err := writeFile(filepath.Join(dir, "strangle.yml"), target.String()); err != nil {
+		if err := writeFile(filepath.Join(dir, "strangle.yml"), project.String()); err != nil {
 			return err
 		}
 		var inv strings.Builder

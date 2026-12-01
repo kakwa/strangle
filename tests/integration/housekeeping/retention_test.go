@@ -12,10 +12,10 @@ import (
 	"go.uber.org/zap"
 )
 
-func seedRun(t *testing.T, st *store.DB, id uint64, target string, finished time.Time) {
+func seedRun(t *testing.T, st *store.DB, id uint64, project string, finished time.Time) {
 	t.Helper()
 	run := store.RunRecord{
-		ID: id, Target: target, Playbook: "site",
+		ID: id, Project: project, Playbook: "site",
 		StartedAt: finished.Add(-time.Minute), FinishedAt: finished,
 		State: store.RunStateCompleted, Success: true,
 	}
@@ -34,12 +34,12 @@ func TestRetentionPrunePolicies(t *testing.T) {
 	seedRun(t, st, 3, "edge", now.Add(-2*time.Hour))
 	seedRun(t, st, 4, "edge", now.Add(-time.Hour))
 
-	targets := []cfg.TargetConfig{
+	projects := []cfg.ProjectConfig{
 		{Name: "home"},
 		{Name: "edge", Retention: cfg.RetentionConfig{MaxCount: 1}},
 	}
 	m := housekeeping.NewRetention(st, cfg.RetentionConfig{MaxAge: 24 * time.Hour, Interval: time.Minute},
-		func() []cfg.TargetConfig { return targets }, zap.NewNop())
+		func() []cfg.ProjectConfig { return projects }, zap.NewNop())
 	if m == nil {
 		t.Fatal("housekeeping.NewRetention() = nil, want an enabled task")
 	}
@@ -62,8 +62,8 @@ func TestRetentionPrunePolicies(t *testing.T) {
 func TestRetentionDisabled(t *testing.T) {
 	st := testutil.OpenDB(t, "maintenance")
 	defer st.Close()
-	targets := []cfg.TargetConfig{{Name: "home"}}
-	if m := housekeeping.NewRetention(st, cfg.RetentionConfig{}, func() []cfg.TargetConfig { return targets }, zap.NewNop()); m != nil {
+	projects := []cfg.ProjectConfig{{Name: "home"}}
+	if m := housekeeping.NewRetention(st, cfg.RetentionConfig{}, func() []cfg.ProjectConfig { return projects }, zap.NewNop()); m != nil {
 		t.Fatal("housekeeping.NewRetention() enabled retention with no policy")
 	}
 	// A nil task is safe for callers that do not check the constructor result.

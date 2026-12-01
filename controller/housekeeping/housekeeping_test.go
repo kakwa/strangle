@@ -19,8 +19,8 @@ func TestMaintenance(t *testing.T) {
 }
 
 type cleanupCall struct {
-	target string
-	delay  time.Duration
+	project string
+	delay   time.Duration
 }
 
 type stubStore struct {
@@ -28,20 +28,20 @@ type stubStore struct {
 	calls []cleanupCall
 }
 
-func (s *stubStore) PruneHosts(_ context.Context, target string, delay time.Duration) (int64, error) {
-	s.calls = append(s.calls, cleanupCall{target: target, delay: delay})
+func (s *stubStore) PruneHosts(_ context.Context, project string, delay time.Duration) (int64, error) {
+	s.calls = append(s.calls, cleanupCall{project: project, delay: delay})
 	return 1, nil
 }
 
 var _ = Describe("HostCleanup", func() {
-	It("applies per-collection delay over the server default", func() {
+	It("applies per-project delay over the server default", func() {
 		st := &stubStore{}
-		targets := []cfg.TargetConfig{
+		projects := []cfg.ProjectConfig{
 			{Name: "home"},
 			{Name: "edge", HostCleanup: cfg.HostCleanupConfig{Delay: 6 * time.Hour}},
 		}
 		m := NewHostCleanup(st, cfg.HostCleanupConfig{Delay: 24 * time.Hour, Interval: time.Minute},
-			func() []cfg.TargetConfig { return targets }, zap.NewNop())
+			func() []cfg.ProjectConfig { return projects }, zap.NewNop())
 		Expect(m).NotTo(BeNil())
 		m.Once(context.Background())
 
@@ -52,8 +52,8 @@ var _ = Describe("HostCleanup", func() {
 
 	It("is disabled when no delay is configured", func() {
 		st := &stubStore{}
-		targets := []cfg.TargetConfig{{Name: "home"}}
-		Expect(NewHostCleanup(st, cfg.HostCleanupConfig{}, func() []cfg.TargetConfig { return targets }, zap.NewNop())).To(BeNil())
+		projects := []cfg.ProjectConfig{{Name: "home"}}
+		Expect(NewHostCleanup(st, cfg.HostCleanupConfig{}, func() []cfg.ProjectConfig { return projects }, zap.NewNop())).To(BeNil())
 
 		var m *Task
 		m.Once(context.Background())

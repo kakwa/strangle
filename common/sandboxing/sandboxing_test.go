@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	helperManifestEnv   = "STRANGLE_SANDBOX_TEST_MANIFEST"
-	helperCollectionEnv = "STRANGLE_SANDBOX_TEST_COLLECTION"
-	helperNeighborEnv   = "STRANGLE_SANDBOX_TEST_NEIGHBOR"
-	helperScratchEnv    = "STRANGLE_SANDBOX_TEST_SCRATCH"
+	helperManifestEnv = "STRANGLE_SANDBOX_TEST_MANIFEST"
+	helperProjectEnv  = "STRANGLE_SANDBOX_TEST_COLLECTION"
+	helperNeighborEnv = "STRANGLE_SANDBOX_TEST_NEIGHBOR"
+	helperScratchEnv  = "STRANGLE_SANDBOX_TEST_SCRATCH"
 )
 
 // TestSandboxHelperProcess is run as a child process by TestLandlockIsolation.
@@ -34,20 +34,20 @@ func TestSandboxHelperProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	collection := os.Getenv(helperCollectionEnv)
+	project := os.Getenv(helperProjectEnv)
 	neighbor := os.Getenv(helperNeighborEnv)
 	scratch := os.Getenv(helperScratchEnv)
 
-	if _, err := os.ReadFile(filepath.Join(collection, "own.txt")); err != nil {
-		fmt.Println("cannot read own collection:", err)
+	if _, err := os.ReadFile(filepath.Join(project, "own.txt")); err != nil {
+		fmt.Println("cannot read own project:", err)
 		return
 	}
 	if _, err := os.ReadFile(neighbor); err == nil {
-		fmt.Println("can read another collection's secret")
+		fmt.Println("can read another project's secret")
 		return
 	}
-	if err := os.WriteFile(filepath.Join(collection, "new.txt"), []byte("x"), 0o600); err == nil {
-		fmt.Println("can write to the collection")
+	if err := os.WriteFile(filepath.Join(project, "new.txt"), []byte("x"), 0o600); err == nil {
+		fmt.Println("can write to the project")
 		return
 	}
 	if err := os.WriteFile(filepath.Join(scratch, "new.txt"), []byte("x"), 0o600); err != nil {
@@ -64,18 +64,18 @@ func TestLandlockIsolation(t *testing.T) {
 		t.Skip("kernel does not support Landlock")
 	}
 	root := t.TempDir()
-	collection := filepath.Join(root, "collection")
+	project := filepath.Join(root, "project")
 	neighborDir := filepath.Join(root, "neighbor")
 	scratch := filepath.Join(root, "scratch")
-	for _, dir := range []string{collection, neighborDir, scratch} {
+	for _, dir := range []string{project, neighborDir, scratch} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	neighbor := filepath.Join(neighborDir, "secret.txt")
 	for path, data := range map[string]string{
-		filepath.Join(collection, "own.txt"): "mine",
-		neighbor:                             "theirs",
+		filepath.Join(project, "own.txt"): "mine",
+		neighbor:                          "theirs",
 	} {
 		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 			t.Fatal(err)
@@ -83,14 +83,14 @@ func TestLandlockIsolation(t *testing.T) {
 	}
 
 	server := filepath.Join(root, "server.yml")
-	collCfg := filepath.Join(root, "collection.yml")
+	collCfg := filepath.Join(root, "project.yml")
 	for _, p := range []string{server, collCfg} {
 		if err := os.WriteFile(p, []byte(""), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	manifests, err := Build(cfg.SandboxConfig{Enabled: true}, []cfg.TargetConfig{{
-		Name: "test", Path: collection, WorkingDir: collection,
+	manifests, err := Build(cfg.SandboxConfig{Enabled: true}, []cfg.ProjectConfig{{
+		Name: "test", Path: project, WorkingDir: project,
 	}}, server, collCfg)
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestLandlockIsolation(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestSandboxHelperProcess$")
 	cmd.Env = append(os.Environ(),
 		helperManifestEnv+"="+mPath,
-		helperCollectionEnv+"="+collection,
+		helperProjectEnv+"="+project,
 		helperNeighborEnv+"="+neighbor,
 		helperScratchEnv+"="+scratch,
 	)
@@ -143,8 +143,8 @@ func TestBuildAllowsCertificateSecretsReadOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	target := cfg.TargetConfig{
-		Name: "home", Path: filepath.Join(root, "collection"), WorkingDir: filepath.Join(root, "collection"),
+	project := cfg.ProjectConfig{
+		Name: "home", Path: filepath.Join(root, "project"), WorkingDir: filepath.Join(root, "project"),
 		Playbooks: []cfg.PlaybookConfig{{
 			Name: "site",
 			Options: cfg.PlaybookOptions{SSH: cfg.SSHConfig{
@@ -162,8 +162,8 @@ func TestBuildAllowsCertificateSecretsReadOnly(t *testing.T) {
 			}},
 		}},
 	}
-	manifests, err := Build(cfg.SandboxConfig{Enabled: true}, []cfg.TargetConfig{target},
-		filepath.Join(root, "server.yml"), filepath.Join(root, "collection.yml"))
+	manifests, err := Build(cfg.SandboxConfig{Enabled: true}, []cfg.ProjectConfig{project},
+		filepath.Join(root, "server.yml"), filepath.Join(root, "project.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,14 +178,14 @@ func TestBuildAllowsCertificateSecretsReadOnly(t *testing.T) {
 	}
 }
 
-func TestBuildKeepsCollectionsReadOnly(t *testing.T) {
+func TestBuildKeepsProjectsReadOnly(t *testing.T) {
 	root := t.TempDir()
-	collDir := filepath.Join(root, "collection")
+	collDir := filepath.Join(root, "project")
 	if err := os.MkdirAll(collDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	keyFile := filepath.Join(collDir, "site.auto.json")
-	target := cfg.TargetConfig{
+	project := cfg.ProjectConfig{
 		Name: "home", Path: collDir, WorkingDir: collDir,
 		Playbooks: []cfg.PlaybookConfig{{
 			Name: "site",
@@ -197,7 +197,7 @@ func TestBuildKeepsCollectionsReadOnly(t *testing.T) {
 	manifests, err := Build(cfg.SandboxConfig{
 		Enabled:  true,
 		Writable: []string{collDir},
-	}, []cfg.TargetConfig{target}, filepath.Join(root, "server.yml"), filepath.Join(root, "collection.yml"))
+	}, []cfg.ProjectConfig{project}, filepath.Join(root, "server.yml"), filepath.Join(root, "project.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,12 +209,12 @@ func TestBuildKeepsCollectionsReadOnly(t *testing.T) {
 	for _, r := range m.Rules {
 		if r.Path == collDir {
 			if r.Mode != ModeRO {
-				t.Errorf("collection rule mode = %q, want %q", r.Mode, ModeRO)
+				t.Errorf("project rule mode = %q, want %q", r.Mode, ModeRO)
 			}
 			continue
 		}
 		if r.Mode == ModeRW && strings.HasPrefix(r.Path, collDir+string(filepath.Separator)) {
-			t.Errorf("unexpected writable path inside collection: %q", r.Path)
+			t.Errorf("unexpected writable path inside project: %q", r.Path)
 		}
 	}
 }

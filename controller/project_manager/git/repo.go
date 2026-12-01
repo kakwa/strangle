@@ -51,7 +51,7 @@ func (r *Repo) Dir() string { return r.dir }
 func (r *Repo) Ref() string { return r.ref }
 
 // SetRef changes the tracked ref, e.g. when a sync request switches the
-// target to another branch.
+// project to another branch.
 func (r *Repo) SetRef(ref string) { r.ref = ref }
 
 // IsCloned reports whether dir holds a git checkout.
@@ -268,7 +268,7 @@ func (r *Repo) checkoutDetached(repo *git.Repository, h plumbing.Hash) error {
 }
 
 // checkout force-checks-out opts, discarding any local drift so the working
-// tree matches the target exactly.
+// tree matches the project exactly.
 func (r *Repo) checkout(repo *git.Repository, opts *git.CheckoutOptions) error {
 	wt, err := repo.Worktree()
 	if err != nil {

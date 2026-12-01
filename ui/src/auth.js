@@ -39,31 +39,31 @@ export async function logout() {
   }
 }
 
-// --- API tokens (collection-scoped self-service) ---------------------------
+// --- API tokens (project-scoped self-service) ------------------------------
 //
-// A token belongs to one org/collection pair, so every URL carries that
-// scope. The raw value is returned exactly once, at creation; only a display
-// prefix is stored.
+// A token belongs to one project, so every URL carries that scope. The raw
+// value is returned exactly once, at creation; only a display prefix is
+// stored.
 
-function tokenPath(org, collection, suffix = '') {
-  return `${V1}/orgs/${encodeURIComponent(org)}/collections/${encodeURIComponent(collection)}/tokens${suffix}`
+function tokenPath(project, suffix = '') {
+  return `${V1}/projects/${encodeURIComponent(project)}/tokens${suffix}`
 }
 
 function apiError(res) {
   return res.json().catch(() => ({})).then((body) => body.error || `HTTP ${res.status}`)
 }
 
-// fetchTokens lists the caller's tokens for one collection. Throws with the
+// fetchTokens lists the caller's tokens for one project. Throws with the
 // server's message on 403/503 (no user account / no database).
-export async function fetchTokens(org, collection) {
-  const res = await fetch(tokenPath(org, collection))
+export async function fetchTokens(project) {
+  const res = await fetch(tokenPath(project))
   if (!res.ok) throw new Error(await apiError(res))
   return res.json()
 }
 
 // createToken returns { raw, token }; raw is the bearer value, shown once.
-export async function createToken(org, collection, name, ttlHours) {
-  const res = await fetch(tokenPath(org, collection), {
+export async function createToken(project, name, ttlHours) {
+  const res = await fetch(tokenPath(project), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, ttl_hours: ttlHours || 0 }),
@@ -73,8 +73,8 @@ export async function createToken(org, collection, name, ttlHours) {
 }
 
 // removeToken revokes one by name; a 404 (already gone) is not an error.
-export async function removeToken(org, collection, name) {
-  const res = await fetch(tokenPath(org, collection, `/${encodeURIComponent(name)}`), {
+export async function removeToken(project, name) {
+  const res = await fetch(tokenPath(project, `/${encodeURIComponent(name)}`), {
     method: 'DELETE',
   })
   if (!res.ok && res.status !== 404) throw new Error(await apiError(res))

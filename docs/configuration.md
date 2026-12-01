@@ -3,13 +3,13 @@
 Configuration is file-only: three YAML kinds, no environment variables.
 
 ```sh
-strangle-server serve [-s config/server.yml] [-c config/collection.yml]
+strangle-server serve [-s config/server.yml] [-c config/project.yml]
 ```
 
 | Flag   | File             | Default                   |
 | ------ | ---------------- | ------------------------- |
 | `-s`   | process settings | `./config/server.yml`     |
-| `-c`   | target list      | `./config/collection.yml` |
+| `-c`   | project list      | `./config/project.yml` |
 
 Decoding is strict: unknown keys and the old flat `strangle.yml` format are
 rejected.
@@ -28,9 +28,9 @@ rejected.
 | `auth_disable`                    | `false`      | Force UI authentication off even when accounts exist                                                                                        |
 | `auth.token`                      | —            | Static hook-only token (`Bearer` or `X-Strangle-Token`)                                                                                     |
 | `auth.cli_token`                  | —            | User token used by the CLI; override with `--token`                                                                                         |
-| `sandbox.enabled`                 | `false`      | Landlock isolation, one worker set per collection                                                                                           |
+| `sandbox.enabled`                 | `false`      | Landlock isolation, one worker set per project                                                                                           |
 | `retention.interval`              | `1h`         | Prune cadence when `max_age`/`max_count` is set                                                                                             |
-| `retention.max_age` / `max_count` | —            | Delete finished runs older than the duration / beyond the newest N per collection                                                           |
+| `retention.max_age` / `max_count` | —            | Delete finished runs older than the duration / beyond the newest N per project                                                           |
 | `host_cleanup.interval`           | `1h`         | Stale-host cleanup cadence when `delay` is set                                                                                              |
 | `host_cleanup.delay`              | —            | Remove hosts absent from the inventory snapshot and unseen for this duration                                                                |
 | `tls.cert_file` / `tls.key_file`  | —            | Serve API and UI over HTTPS; both required, otherwise plain HTTP                                                                            |
@@ -45,18 +45,18 @@ queries (over 200ms) are logged; `debug` logs every statement. The store's own
 lifecycle entries (connection, migration) still follow `log_level`.
 
 Retention and host cleanup are off until a limit is set; both accept
-per-collection overrides in `collection.yml`. Only finished runs are pruned, so
+per-project overrides in `project.yml`. Only finished runs are pruned, so
 an in-flight job cannot recreate a deleted record. The cleanup scope is the
-collection, so same-named hosts elsewhere are unaffected. With TLS, both files
+project, so same-named hosts elsewhere are unaffected. With TLS, both files
 are read at startup and a partial configuration is rejected.
 
-### Collection sandboxing
+### Project sandboxing
 
-With `sandbox.enabled: true`, each collection gets dedicated workers: its
+With `sandbox.enabled: true`, each project gets dedicated workers: its
 checkout is read-only, Ansible writes go to a private scratch directory, and
-playbooks cannot read another collection's credentials. The policy is
+playbooks cannot read another project's credentials. The policy is
 best-effort Landlock — kernels without support log a warning and run without
-isolation. The [validation collection](../tests/sandbox/validate/README.md)
+isolation. The [validation project](../tests/sandbox/validate/README.md)
 checks it from inside a worker.
 
 ## UI authentication
@@ -71,23 +71,23 @@ with `strangle-cli user …` (see [CLI](cli.md)).
 
 ## API tokens
 
-Bearer tokens are scoped to one org/collection pair; a token used on another
-pair is rejected. A session or user token owns the tokens it manages; requests
-without a user identity manage ownerless tokens, so no user account is required.
+Bearer tokens are scoped to one project; a token used on another project is
+rejected. A session or user token owns the tokens it manages; requests
+without a user identity manage ownerless tokens, so no user account is
+required.
 Create tokens in the UI under *Tokens* or with `strangle-cli token …` (see
 [CLI](cli.md)). Only the SHA-256 digest is stored, and the raw `st_…` value is
 printed once. Send it as `Authorization: Bearer st_…` or
 `X-Strangle-Token: st_…`. The static `auth.token` is separate: it only opens the
-collection `hook` route and is not a user account.
+project `hook` route and is not a user account.
 
-## collection.yml
+## project.yml
 
-The inventory of Ansible projects (targets) strangle applies:
+The inventory of Ansible projects strangle applies:
 
 ```yaml
-collections:
-  - name: home                    # collection identifier
-    org: lab                      # optional API group, defaults to "default"
+projects:
+  - name: home                    # project identifier
     path: /path/to/ansible        # project directory, contains strangle.yml
     git:                          # optional upstream: strangle owns the checkout
       url: https://example.com/repo.git
@@ -100,35 +100,35 @@ collections:
       delay: 720h
 ```
 
-Relative `path` values resolve against the directory of `collection.yml`. A
-`git` block makes the target git-backed; see
-[git-backed collections](git-collections.md).
+Relative `path` values resolve against the directory of `project.yml`. A
+`git` block makes the project git-backed; see
+[git-backed projects](git-projects.md).
 
 ## strangle.yml
 
-One per target, at its root. Each `playbooks` entry is a named job:
+One per project, at its root. Each `playbooks` entry is a named job:
 
 ```yaml
-schedule: "*/5 * * * *"          # optional target default
+schedule: "*/5 * * * *"          # optional project default
 options:                         # optional defaults for all jobs
   become: true
 playbooks:
   - name: hypervisors
     playbook: hypervisor.yml
     inventory: inventory
-    schedule: "0 3 * * 1"        # job schedule wins over target, then server
+    schedule: "0 3 * * 1"        # job schedule wins over project, then server
     options:
       user: kakwa
-      become: false              # explicit override of the target default
+      become: false              # explicit override of the project default
 ```
 
-`playbook` and `inventory` resolve against `working_dir` (default: the target
+`playbook` and `inventory` resolve against `working_dir` (default: the project
 path); names must match `[A-Za-z0-9._-]`. Jobs wait for their first cron tick;
-there is no startup run. Schedule precedence is **job → target → server**, with
+there is no startup run. Schedule precedence is **job → project → server**, with
 five-field cron expressions and `@every`/`@hourly`/`@daily`/… descriptors.
 
-In git-backed targets, `working_dir`, `playbook`, `inventory` and `schedule`
-are Go templates with `{{ .Branch }}` (tracked ref) and `{{ .Name }}` (target
+In git-backed projects, `working_dir`, `playbook`, `inventory` and `schedule`
+are Go templates with `{{ .Branch }}` (tracked ref) and `{{ .Name }}` (project
 name), e.g. `inventory: inventories/{{ .Branch }}.ini`.
 
 Run options: `user`, `become`, `become_method`, `become_user`,

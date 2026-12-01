@@ -31,17 +31,17 @@ func TestPlaybookWorkerWork(t *testing.T) {
 	var gotRunID uint64
 	var gotCheck bool
 	w := &jobqueue.PlaybookWorker{
-		Run: func(_ context.Context, target, playbook string) error {
-			gotTarget, gotPlaybook = target, playbook
+		Run: func(_ context.Context, project, playbook string) error {
+			gotTarget, gotPlaybook = project, playbook
 			return nil
 		},
-		RunWithID: func(_ context.Context, target, playbook string, runID uint64, check bool) error {
-			gotTarget, gotPlaybook, gotRunID, gotCheck = target, playbook, runID, check
+		RunWithID: func(_ context.Context, project, playbook string, runID uint64, check bool) error {
+			gotTarget, gotPlaybook, gotRunID, gotCheck = project, playbook, runID, check
 			return nil
 		},
 	}
 	job := &river.Job[jobqueue.PlaybookRunArgs]{Args: jobqueue.PlaybookRunArgs{
-		Target: "home", Playbook: "site.yml", RunID: 7, Check: true,
+		Project: "home", Playbook: "site.yml", RunID: 7, Check: true,
 	}}
 	if err := w.Work(context.Background(), job); err != nil {
 		t.Fatalf("Work() error: %v", err)
@@ -67,7 +67,7 @@ func TestPlaybookWorkerWork(t *testing.T) {
 
 // openTestClient opens the queue against a private, freshly created database
 // so the test never contends with (or steals jobs from) another River client.
-func openTestClient(t *testing.T, workers int, run func(ctx context.Context, target, playbook string, runID uint64, check bool) error) *jobqueue.Client {
+func openTestClient(t *testing.T, workers int, run func(ctx context.Context, project, playbook string, runID uint64, check bool) error) *jobqueue.Client {
 	t.Helper()
 	dsn := testutil.TestDSN(t, "river")
 	c, err := jobqueue.Open(context.Background(), dsn, workers, run, zap.NewNop())
@@ -84,8 +84,8 @@ func TestClientEndToEnd(t *testing.T) {
 	ctx := context.Background()
 
 	calls := make(chan [2]string, 16)
-	c := openTestClient(t, 2, func(_ context.Context, target, playbook string, _ uint64, _ bool) error {
-		calls <- [2]string{target, playbook}
+	c := openTestClient(t, 2, func(_ context.Context, project, playbook string, _ uint64, _ bool) error {
+		calls <- [2]string{project, playbook}
 		return nil
 	})
 

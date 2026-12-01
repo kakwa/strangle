@@ -23,18 +23,14 @@ type recordedAPIRequest struct {
 	auth   string
 }
 
-func apiTestConfigs(t *testing.T) (string, string) {
+func apiTestConfigs(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	serverPath := filepath.Join(dir, "server.yml")
-	collectionPath := filepath.Join(dir, "collection.yml")
 	if err := os.WriteFile(serverPath, []byte("listen_addr: 127.0.0.1:1\ndatabase:\n  dsn: postgres://postgres@localhost/strangle\nauth:\n  cli_token: st_testtoken\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(collectionPath, []byte("collections:\n  - name: demo\n    org: lab\n    path: .\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return serverPath, collectionPath
+	return serverPath
 }
 
 func executeAPICommand(t *testing.T, args ...string) (string, error) {
@@ -74,10 +70,9 @@ func apiServer(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *[]rec
 	return server, requests
 }
 
-func apiFlags(serverPath, collectionPath, base string) []string {
+func apiFlags(serverPath, base string) []string {
 	return []string{
 		"--server-config", serverPath,
-		"--collection-config", collectionPath,
 		"--url", base,
 	}
 }
@@ -87,12 +82,12 @@ func appendArgs(base []string, extra ...string) []string {
 }
 
 func TestHostsCommandUsesScopedPath(t *testing.T) {
-	serverPath, collectionPath := apiTestConfigs(t)
+	serverPath := apiTestConfigs(t)
 	server, requests := apiServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"data":[{"name":"web1","ip":"10.0.0.1","last_status":"ok"}],"_links":{"limit":50,"has_more":false}}`)
 	})
 
-	out, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, collectionPath, server.URL), "hosts", "demo")...)
+	out, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, server.URL), "hosts", "demo")...)
 	if err != nil {
 		t.Fatalf("hosts: %v (output %q)", err, out)
 	}
@@ -100,7 +95,7 @@ func TestHostsCommandUsesScopedPath(t *testing.T) {
 		t.Fatalf("requests = %d, want 1", len(*requests))
 	}
 	got := (*requests)[0]
-	if got.method != http.MethodGet || got.path != "/api/v1/orgs/lab/collections/demo/hosts" {
+	if got.method != http.MethodGet || got.path != "/api/v1/projects/demo/hosts" {
 		t.Errorf("hosts request = %s %s, want GET canonical hosts path", got.method, got.path)
 	}
 	if got.auth != "Bearer st_testtoken" {
@@ -112,12 +107,12 @@ func TestHostsCommandUsesScopedPath(t *testing.T) {
 }
 
 func TestHostCommandUsesPlaybookScopedRuns(t *testing.T) {
-	serverPath, collectionPath := apiTestConfigs(t)
+	serverPath := apiTestConfigs(t)
 	server, requests := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v1/orgs/lab/collections/demo/hosts":
+		case "/api/v1/projects/demo/hosts":
 			_, _ = io.WriteString(w, `{"data":[{"name":"web1","ip":"10.0.0.1","last_status":"ok"}],"_links":{"limit":50,"has_more":false}}`)
-		case "/api/v1/orgs/lab/collections/demo/playbooks/site/hosts/web1/runs":
+		case "/api/v1/projects/demo/playbooks/site/hosts/web1/runs":
 			_, _ = io.WriteString(w, `{"data":[{"run_id":7,"playbook":"site","success":true}],"_links":{"limit":10,"has_more":false}}`)
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
@@ -125,7 +120,7 @@ func TestHostCommandUsesPlaybookScopedRuns(t *testing.T) {
 		}
 	})
 
-	out, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, collectionPath, server.URL),
+	out, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, server.URL),
 		"host", "web1", "demo", "--playbook", "site", "--limit", "5")...)
 	if err != nil {
 		t.Fatalf("host: %v (output %q)", err, out)
@@ -134,8 +129,8 @@ func TestHostCommandUsesPlaybookScopedRuns(t *testing.T) {
 		t.Fatalf("requests = %d, want 2 (no changes endpoint)", len(*requests))
 	}
 	wantPaths := []string{
-		"/api/v1/orgs/lab/collections/demo/hosts",
-		"/api/v1/orgs/lab/collections/demo/playbooks/site/hosts/web1/runs?limit=5",
+		"/api/v1/projects/demo/hosts",
+		"/api/v1/projects/demo/playbooks/site/hosts/web1/runs?limit=5",
 	}
 	for i, want := range wantPaths {
 		if (*requests)[i].method != http.MethodGet {
@@ -156,47 +151,24 @@ func TestHostCommandUsesPlaybookScopedRuns(t *testing.T) {
 }
 
 func TestHostCommandRequiresPlaybook(t *testing.T) {
-	serverPath, collectionPath := apiTestConfigs(t)
-	_, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, collectionPath, "http://127.0.0.1:1"),
+	serverPath := apiTestConfigs(t)
+	_, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, "http://127.0.0.1:1"),
 		"host", "web1", "demo")...)
 	if err == nil || !strings.Contains(err.Error(), "playbook") {
 		t.Errorf("host without --playbook: err = %v, want a playbook error", err)
 	}
 }
 
-func TestHostCommandOrgOverrideSkipsCollectionLookup(t *testing.T) {
-	serverPath, _ := apiTestConfigs(t)
-	server, requests := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/hosts") {
-			_, _ = io.WriteString(w, `[{"name":"web1"}]`)
-			return
-		}
-		_, _ = io.WriteString(w, `[]`)
-	})
-
-	out, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, filepath.Join(t.TempDir(), "missing.yml"), server.URL),
-		"host", "web1", "demo", "--org", "other", "--playbook", "site")...)
-	if err != nil {
-		t.Fatalf("host with --org: %v (output %q)", err, out)
-	}
-	if got := (*requests)[0].path; got != "/api/v1/orgs/other/collections/demo/hosts" {
-		t.Errorf("first request path = %s, want the --org override", got)
-	}
-	if got := (*requests)[1].path; got != "/api/v1/orgs/other/collections/demo/playbooks/site/hosts/web1/runs" {
-		t.Errorf("second request path = %s, want the --org override", got)
-	}
-}
-
 func TestRunCommandTriggersPlaybookRun(t *testing.T) {
-	serverPath, collectionPath := apiTestConfigs(t)
+	serverPath := apiTestConfigs(t)
 	server, requests := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Errorf("method = %s, want POST", r.Method)
 		}
-		_, _ = io.WriteString(w, `{"status":"queued","run_id":42,"target":"demo","playbook":"site","check":true,"comment":"deploy","limit":"web1"}`)
+		_, _ = io.WriteString(w, `{"status":"queued","run_id":42,"project":"demo","playbook":"site","check":true,"comment":"deploy","limit":"web1"}`)
 	})
 
-	out, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, collectionPath, server.URL),
+	out, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, server.URL),
 		"run", "demo/site", "--comment", "deploy", "--check", "--limit", "web1")...)
 	if err != nil {
 		t.Fatalf("run: %v (output %q)", err, out)
@@ -205,7 +177,7 @@ func TestRunCommandTriggersPlaybookRun(t *testing.T) {
 		t.Fatalf("requests = %d, want 1", len(*requests))
 	}
 	got := (*requests)[0]
-	wantPath := "/api/v1/orgs/lab/collections/demo/playbooks/site/runs"
+	wantPath := "/api/v1/projects/demo/playbooks/site/runs"
 	if got.method != http.MethodPost || got.path != wantPath {
 		t.Errorf("request = %s %s, want POST %s", got.method, got.path, wantPath)
 	}
@@ -228,16 +200,16 @@ func TestRunsCommandIsRemoved(t *testing.T) {
 }
 
 func TestHostkeysListUsesPlaybookScopedPath(t *testing.T) {
-	serverPath, collectionPath := apiTestConfigs(t)
+	serverPath := apiTestConfigs(t)
 	server, requests := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/orgs/lab/collections/demo/playbooks/site/hosts/web1/hostkeys" {
+		if r.URL.Path != "/api/v1/projects/demo/playbooks/site/hosts/web1/hostkeys" {
 			t.Errorf("unexpected path %s", r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = io.WriteString(w, `[{"target":"demo/site","host":"web1","fingerprint":"SHA256:abc","status":"pending"}]`)
+		_, _ = io.WriteString(w, `[{"project":"demo/site","host":"web1","fingerprint":"SHA256:abc","status":"pending"}]`)
 	})
-	flags := apiFlags(serverPath, collectionPath, server.URL)
+	flags := apiFlags(serverPath, server.URL)
 
 	out, err := executeAPICommand(t, appendArgs(flags, "hostkeys", "list", "demo", "web1", "--playbook", "site")...)
 	if err != nil {
@@ -253,7 +225,7 @@ func TestHostkeysListUsesPlaybookScopedPath(t *testing.T) {
 		if request.method != http.MethodGet {
 			t.Errorf("request %d method = %s, want GET", i, request.method)
 		}
-		if request.path != "/api/v1/orgs/lab/collections/demo/playbooks/site/hosts/web1/hostkeys" {
+		if request.path != "/api/v1/projects/demo/playbooks/site/hosts/web1/hostkeys" {
 			t.Errorf("request %d path = %s", i, request.path)
 		}
 	}
@@ -266,17 +238,17 @@ type patchOp struct {
 }
 
 func TestHostkeysApproveRejectUseJSONPatch(t *testing.T) {
-	serverPath, collectionPath := apiTestConfigs(t)
+	serverPath := apiTestConfigs(t)
 	server, requests := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPatch {
 			t.Errorf("method = %s, want PATCH", r.Method)
 		}
-		if r.URL.Path != "/api/v1/orgs/lab/collections/demo/playbooks/site/hosts/web1" {
+		if r.URL.Path != "/api/v1/projects/demo/playbooks/site/hosts/web1" {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
 		_, _ = io.WriteString(w, `{"host":"web1"}`)
 	})
-	flags := apiFlags(serverPath, collectionPath, server.URL)
+	flags := apiFlags(serverPath, server.URL)
 
 	for _, tc := range []struct {
 		name string
@@ -302,7 +274,7 @@ func TestHostkeysApproveRejectUseJSONPatch(t *testing.T) {
 		t.Fatalf("requests = %d, want 3", len(*requests))
 	}
 	for i, request := range *requests {
-		if request.method != http.MethodPatch || request.path != "/api/v1/orgs/lab/collections/demo/playbooks/site/hosts/web1" {
+		if request.method != http.MethodPatch || request.path != "/api/v1/projects/demo/playbooks/site/hosts/web1" {
 			t.Errorf("request %d = %s %s", i, request.method, request.path)
 		}
 	}
@@ -327,17 +299,17 @@ func TestHostkeysApproveRejectUseJSONPatch(t *testing.T) {
 }
 
 func TestAPICommandReportsHTTPErrors(t *testing.T) {
-	serverPath, collectionPath := apiTestConfigs(t)
+	serverPath := apiTestConfigs(t)
 	server, _ := apiServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = io.WriteString(w, `{"error":"boom"}`)
 	})
 
-	_, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, collectionPath, server.URL), "hosts", "demo")...)
+	_, err := executeAPICommand(t, appendArgs(apiFlags(serverPath, server.URL), "hosts", "demo")...)
 	if err == nil {
 		t.Fatal("hosts succeeded, want an API error")
 	}
-	if !strings.Contains(err.Error(), "boom") || !strings.Contains(err.Error(), "/api/v1/orgs/lab/collections/demo/hosts") {
+	if !strings.Contains(err.Error(), "boom") || !strings.Contains(err.Error(), "/api/v1/projects/demo/hosts") {
 		t.Errorf("error = %q, want the API message and scoped path", err)
 	}
 }
@@ -364,9 +336,9 @@ func configForAddr(addr string) cfg.ServerConfig {
 }
 
 func TestScopePathEscapesSegments(t *testing.T) {
-	got := scopePath(apiScope{org: "my org", collection: "demo"},
+	got := scopePath(apiScope{project: "my coll"},
 		"playbooks", "site", "hosts", "web 1", "runs")
-	want := "/api/v1/orgs/my%20org/collections/demo/playbooks/site/hosts/web%201/runs"
+	want := "/api/v1/projects/my%20coll/playbooks/site/hosts/web%201/runs"
 	if got != want {
 		t.Errorf("scopePath = %q, want %q", got, want)
 	}

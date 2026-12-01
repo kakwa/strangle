@@ -8,7 +8,7 @@ embedded CPython interpreter ([cpy/v3](https://pkg.go.dev/go.nhat.io/cpy/v3));
 no `ansible-playbook` process is spawned.
 
 Every run is persisted with its per-host recap and per-task status, diff and
-error. Targets can be git-backed and re-synced through a webhook, and SSH
+error. Projects can be git-backed and re-synced through a webhook, and SSH
 connections can be handled by Go instead of the `ssh` binary.
 
 Full documentation: [docs/](docs/README.md).
@@ -38,13 +38,13 @@ document.
 
 ## Run (demo)
 
-The included SQLite configuration needs no database server. The demo target in
+The included SQLite configuration needs no database server. The demo project in
 `tests/demo` applies a dummy debug playbook to `localhost`:
 
 ```sh
 ./bin/strangle-server serve \
   -s config/server.sqlite.yml \
-  -c config/collection.demo.yml
+  -c config/project.demo.yml
 ```
 
 Open <http://localhost:8080> for the web UI; the API reference is the embedded
@@ -54,7 +54,7 @@ Swagger UI at <http://localhost:8080/api/docs> (OpenAPI JSON at
 ```sh
 ./bin/strangle-cli hosts demo \
   -s config/server.sqlite.yml \
-  -c config/collection.demo.yml
+  -c config/project.demo.yml
 ```
 
 Jobs wait for their first cron tick — 30 seconds with the demo config; there is
@@ -82,8 +82,8 @@ go run ./tests/seed \
 # Start server with the generated SQLite config
 go run ./cmd/strangle-server serve \
   -s /tmp/strangle-seed/server.yml \
-  -c /tmp/strangle-seed/collection.yml
+  -c /tmp/strangle-seed/project.yml
 ```
 
 Always start with the generated config: server startup removes database
-collections that are absent from `collection.yml`.
+projects that are absent from `project.yml`.

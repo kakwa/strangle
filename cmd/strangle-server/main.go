@@ -22,11 +22,11 @@ import (
 	"github.com/kakwa/strangle/common/sandboxing"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/controller/collection_manager"
 	"github.com/kakwa/strangle/controller/housekeeping"
 	"github.com/kakwa/strangle/controller/jobmanager"
 	"github.com/kakwa/strangle/controller/jobqueue"
 	"github.com/kakwa/strangle/controller/jobworker"
+	"github.com/kakwa/strangle/controller/project_manager"
 	"github.com/kakwa/strangle/controller/ssh"
 	"github.com/kakwa/strangle/model"
 	"github.com/spf13/cobra"
@@ -34,12 +34,12 @@ import (
 )
 
 var (
-	serverConfigPath     string
-	collectionConfigPath string
-	socketPath           string
-	sandboxManifestPath  string
-	runtimeDir           string
-	workerID             int
+	serverConfigPath    string
+	projectConfigPath   string
+	socketPath          string
+	sandboxManifestPath string
+	runtimeDir          string
+	workerID            int
 )
 
 func main() {
@@ -49,13 +49,13 @@ func main() {
 		// The error is printed by main; keep cobra from printing it too.
 		SilenceErrors: true,
 		SilenceUsage:  true,
-		Long: "strangle-server applies Ansible playbooks from a collection of targets " +
+		Long: "strangle-server applies Ansible playbooks from a project of projects " +
 			"on a schedule and reports on the results through an HTTP API and web UI.\n\n" +
 			"It reads two configuration files: a server file with process-level " +
-			"settings and a collection file listing the Ansible targets to apply. " +
-			"Each target directory must contain its own strangle.yml.\n\n" +
+			"settings and a project file listing the Ansible projects to apply. " +
+			"Each project directory must contain its own strangle.yml.\n\n" +
 			"Run \"strangle-server serve\" to start the master process. Operator " +
-			"commands (user, token, collection, run, hosts, ...) are in strangle-cli.",
+			"commands (user, token, project, run, hosts, ...) are in strangle-cli.",
 	}
 
 	root.AddCommand(serveCmd())
@@ -76,7 +76,7 @@ func serveCmd() *cobra.Command {
 		RunE:  run,
 	}
 	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "config/server.yml", "path to the server configuration file")
-	cmd.Flags().StringVarP(&collectionConfigPath, "collection-config", "c", "config/collection.yml", "path to the collection configuration file")
+	cmd.Flags().StringVarP(&projectConfigPath, "project-config", "c", "config/project.yml", "path to the project configuration file")
 	return cmd
 }
 
@@ -91,16 +91,16 @@ func workerCmd() *cobra.Command {
 	cmd.Flags().StringVar(&socketPath, "socket", "", "unix socket path to serve the worker JSON-RPC API on (required)")
 	cmd.Flags().IntVar(&workerID, "worker-id", -1, "stable id of the worker slot assigned by the master (required)")
 	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "config/server.yml", "path to the server configuration file")
-	cmd.Flags().StringVarP(&collectionConfigPath, "collection-config", "c", "config/collection.yml", "path to the collection configuration file")
+	cmd.Flags().StringVarP(&projectConfigPath, "project-config", "c", "config/project.yml", "path to the project configuration file")
 	cmd.Flags().StringVar(&sandboxManifestPath, "sandbox", "", "Landlock manifest written by the master (internal use)")
-	cmd.Flags().StringVar(&runtimeDir, "runtime-dir", "", "per-collection runtime directory for this worker's Ansible plugins and SSH bridge lock (internal use)")
+	cmd.Flags().StringVar(&runtimeDir, "runtime-dir", "", "per-project runtime directory for this worker's Ansible plugins and SSH bridge lock (internal use)")
 	_ = cmd.MarkFlagRequired("socket")
 	_ = cmd.MarkFlagRequired("worker-id")
 	return cmd
 }
 
 func run(cmd *cobra.Command, args []string) error {
-	conf, err := cfg.Load(serverConfigPath, collectionConfigPath)
+	conf, err := cfg.Load(serverConfigPath, projectConfigPath)
 	if err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
@@ -137,13 +137,13 @@ func run(cmd *cobra.Command, args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
-	// Git-backed targets are cloned into their configured path and pinned
-	// to their tracked ref. A failure is reported, not fatal: the target
-	// can be synced later through the collection hook endpoint.
-	collMgr := collection_manager.New(conf.Targets, apiLG.Desugar())
+	// Git-backed projects are cloned into their configured path and pinned
+	// to their tracked ref. A failure is reported, not fatal: the project
+	// can be synced later through the project hook endpoint.
+	collMgr := project_manager.New(conf.Projects, apiLG.Desugar())
 	if collMgr.HasGit() {
 		if err := collMgr.InitialSync(ctx); err != nil {
-			apiLG.Errorw("collection sync failed at startup", "error", err)
+			apiLG.Errorw("project sync failed at startup", "error", err)
 		}
 	}
 
@@ -152,7 +152,7 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("resolve executable path: %w", err)
 	}
-	workerOpts, err := workerOptions(conf, collMgr.Targets(), lg)
+	workerOpts, err := workerOptions(conf, collMgr.Projects(), lg)
 	if err != nil {
 		return err
 	}
@@ -160,7 +160,7 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("resolve workdir: %w", err)
 	}
-	mgr, err := jobmanager.NewManager(ctx, binPath, serverConfigPath, collectionConfigPath, conf.Server.Workers, lg, append(workerOpts, jobmanager.WithWorkdir(workdir))...)
+	mgr, err := jobmanager.NewManager(ctx, binPath, serverConfigPath, projectConfigPath, conf.Server.Workers, lg, append(workerOpts, jobmanager.WithWorkdir(workdir))...)
 	if err != nil {
 		return fmt.Errorf("failed to start workers: %w", err)
 	}
@@ -196,21 +196,21 @@ func run(cmd *cobra.Command, args []string) error {
 		return fail("failed to open database: %w", err)
 	}
 
-	// collection.yml (including any git checkout refreshed above) is the
-	// source of truth for collections. Replace their database rows at startup
+	// project.yml (including any git checkout refreshed above) is the
+	// source of truth for projects. Replace their database rows at startup
 	// so IDs, options and playbooks match the live configuration.
 	dctx, cancel = context.WithTimeout(ctx, 15*time.Second)
-	err = d.SyncCollections(dctx, collMgr.Targets())
+	err = d.SyncProjects(dctx, collMgr.Projects())
 	cancel()
 	if err != nil {
-		return fail("failed to load collections into database: %w", err)
+		return fail("failed to load projects into database: %w", err)
 	}
 
 	// The master keeps its own SSH multi for the host-key approval API. It
 	// needs the store because trust decisions now live in the database, so it
-	// is built after the database and collection sync. The master never dials,
+	// is built after the database and project sync. The master never dials,
 	// hence no signer provider.
-	multi, err := ssh.BuildMulti(collMgr.Targets(), nil, d)
+	multi, err := ssh.BuildMulti(collMgr.Projects(), nil, d)
 	if err != nil {
 		return fail("failed to initialize SSH transport: %w", err)
 	}
@@ -219,16 +219,16 @@ func run(cmd *cobra.Command, args []string) error {
 	var st store.Store = d
 	var users auth.UserStore = d.Users()
 	var tokens auth.TokenStore = d.Tokens()
-	var access auth.CollectionAccess = d.Access()
+	var access auth.ProjectAccess = d.Access()
 
-	apr := ansible_playbook_wrapper.NewAnsible(collMgr.Targets(), mgr, st, lg)
+	apr := ansible_playbook_wrapper.NewAnsible(collMgr.Projects(), mgr, st, lg)
 
 	// Playbook runs flow through a postgres-backed River queue and a River
 	// client in this process dispatches them to the worker pool. The
-	// scheduler below decides when each individual (target, playbook) pair
+	// scheduler below decides when each individual (project, playbook) pair
 	// runs.
-	jobQueue, err = jobqueue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, target, playbook string, runID uint64, check bool) error {
-		return apr.Trigger(ansible_playbook_wrapper.WithCheck(ansible_playbook_wrapper.WithRunID(ctx, runID), check), target, playbook)
+	jobQueue, err = jobqueue.Open(ctx, conf.Server.Database.DSN, conf.Server.Workers, func(ctx context.Context, project, playbook string, runID uint64, check bool) error {
+		return apr.Trigger(ansible_playbook_wrapper.WithCheck(ansible_playbook_wrapper.WithRunID(ctx, runID), check), project, playbook)
 	}, riverLG)
 	if err != nil {
 		return fail("failed to initialize job queue: %w", err)
@@ -242,7 +242,7 @@ func run(cmd *cobra.Command, args []string) error {
 		syncer = collMgr
 	}
 	srv := api.New(conf.Server.ListenAddr, apr, st, multi, enqueue, syncer, users, tokens, conf.Server.Auth.Token, lg,
-		api.WithCollectionAccess(access),
+		api.WithProjectAccess(access),
 		api.WithAuthDisabledIf(conf.Server.AuthDisable),
 		api.WithTLS(conf.Server.TLS.CertFile, conf.Server.TLS.KeyFile))
 
@@ -253,9 +253,9 @@ func run(cmd *cobra.Command, args []string) error {
 	}()
 
 	retentionDone := housekeeping.Start(ctx,
-		housekeeping.NewRetention(st, conf.Server.Retention, collMgr.Targets, dbLG.Desugar()))
+		housekeeping.NewRetention(st, conf.Server.Retention, collMgr.Projects, dbLG.Desugar()))
 	cleanupDone := housekeeping.Start(ctx,
-		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, collMgr.Targets, dbLG.Desugar()))
+		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, collMgr.Projects, dbLG.Desugar()))
 
 	// The queue runs on its own context, not the signal context: a SIGTERM
 	// must not hard-cancel in-flight runs; Stop drains them.
@@ -271,7 +271,7 @@ func run(cmd *cobra.Command, args []string) error {
 		"scheduled_jobs", len(jobProvider()),
 		"workers", conf.Server.Workers,
 		"queue", "river",
-		"targets", apr.TargetNames(),
+		"projects", apr.ProjectNames(),
 	)
 	if err := srv.ListenAndServe(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		apiLG.Errorw("server failed", "error", err)
@@ -284,22 +284,22 @@ func run(cmd *cobra.Command, args []string) error {
 }
 
 // workerOptions builds the manager options: workers are always pinned to
-// collections, and when sandboxing is enabled a Landlock manifest is applied
+// projects, and when sandboxing is enabled a Landlock manifest is applied
 // to each worker process.
-func workerOptions(conf cfg.Config, targets []cfg.TargetConfig, lg *zap.Logger) ([]jobmanager.ManagerOption, error) {
-	names := make([]string, 0, len(targets))
-	for _, t := range targets {
+func workerOptions(conf cfg.Config, projects []cfg.ProjectConfig, lg *zap.Logger) ([]jobmanager.ManagerOption, error) {
+	names := make([]string, 0, len(projects))
+	for _, t := range projects {
 		names = append(names, t.Name)
 	}
-	opts := []jobmanager.ManagerOption{jobmanager.WithCollections(names)}
+	opts := []jobmanager.ManagerOption{jobmanager.WithProjects(names)}
 	if !conf.Server.Sandbox.Enabled {
 		return opts, nil
 	}
 	if !sandboxing.KernelSupported() {
 		logging.WithComponent(lg, logging.ComponentWorkerManager).
-			Warnw("Landlock is not supported by this kernel: collection sandboxing will not be enforced")
+			Warnw("Landlock is not supported by this kernel: project sandboxing will not be enforced")
 	}
-	manifests, err := sandboxing.Build(conf.Server.Sandbox, targets, serverConfigPath, collectionConfigPath)
+	manifests, err := sandboxing.Build(conf.Server.Sandbox, projects, serverConfigPath, projectConfigPath)
 	if err != nil {
 		return nil, fmt.Errorf("build sandbox policies: %w", err)
 	}
@@ -307,43 +307,37 @@ func workerOptions(conf cfg.Config, targets []cfg.TargetConfig, lg *zap.Logger) 
 }
 
 // scheduleCallbacks returns the job provider and callback for the scheduler.
-// The provider reads the live target list on every reconcile: git-backed
-// targets gain (or change) their playbooks and schedules only after a sync.
-func scheduleCallbacks(collMgr *collection_manager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) (func() []jobqueue.Job, func(context.Context, string, string) error) {
+// The provider reads the live project list on every reconcile: git-backed
+// projects gain (or change) their playbooks and schedules only after a sync.
+func scheduleCallbacks(collMgr *project_manager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) (func() []jobqueue.Job, func(context.Context, string, string) error) {
 	provider := func() []jobqueue.Job {
 		var jobs []jobqueue.Job
-		for _, t := range collMgr.Targets() {
+		for _, t := range collMgr.Projects() {
 			for _, pb := range t.Playbooks {
-				jobs = append(jobs, jobqueue.Job{Target: t.Name, Playbook: pb.Name, Schedule: pb.Schedule})
+				jobs = append(jobs, jobqueue.Job{Project: t.Name, Playbook: pb.Name, Schedule: pb.Schedule})
 			}
 		}
 		return jobs
 	}
-	runScheduled := func(ctx context.Context, target, playbook string) error {
+	runScheduled := func(ctx context.Context, project, playbook string) error {
 		// A failed SSH connection cannot be fixed by another scheduled run a
 		// minute later. Manual triggers bypass this check.
-		if !jobQueue.ScheduledRunAllowed(target, playbook) {
+		if !jobQueue.ScheduledRunAllowed(project, playbook) {
 			logging.WithComponent(lg, logging.ComponentRiverQueue).Debugw(
 				"skipping scheduled run during ssh backoff",
-				"target", target, "playbook", playbook)
+				"project", project, "playbook", playbook)
 			return nil
 		}
-		record := store.RunRecord{Target: target, Playbook: playbook, State: store.RunStateQueued}
-		// Link the run to its collection row so deleting the collection
-		// removes the run history. The provider reads the same target list,
-		// so the org is known; a missing row falls back to CreateRun.
-		for _, t := range collMgr.Targets() {
-			if t.Name == target {
-				if id, err := st.CollectionID(ctx, t.Org, target); err == nil {
-					record.CollectionID = &id
-				}
-				break
-			}
+		record := store.RunRecord{Project: project, Playbook: playbook, State: store.RunStateQueued}
+		// Link the run to its project row so deleting the project
+		// removes the run history. A missing row falls back to CreateRun.
+		if id, err := st.ProjectID(ctx, project); err == nil {
+			record.ProjectID = &id
 		}
 		if err := st.CreateRun(ctx, &record); err != nil {
 			return err
 		}
-		jobID, err := jobQueue.EnqueueRun(ctx, target, playbook, record.ID, false)
+		jobID, err := jobQueue.EnqueueRun(ctx, project, playbook, record.ID, false)
 		if err != nil {
 			return err
 		}
@@ -366,9 +360,9 @@ func runWorker(cmd *cobra.Command, args []string) error {
 		return errors.New("--worker-id is required and must be non-negative")
 	}
 
-	// A sandboxed worker is pinned to one collection. Read and apply its
+	// A sandboxed worker is pinned to one project. Read and apply its
 	// manifest before any SSH manager or embedded interpreter is created,
-	// so no sibling collection's credentials enter this process.
+	// so no sibling project's credentials enter this process.
 	var manifest sandboxing.Manifest
 	if sandboxManifestPath != "" {
 		var err error
@@ -379,21 +373,21 @@ func runWorker(cmd *cobra.Command, args []string) error {
 		sandboxing.SetEnv(manifest.Env)
 	}
 
-	conf, err := cfg.Load(serverConfigPath, collectionConfigPath)
+	conf, err := cfg.Load(serverConfigPath, projectConfigPath)
 	if err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
-	if manifest.Collection != "" {
-		owned := make([]cfg.TargetConfig, 0, 1)
-		for _, t := range conf.Targets {
-			if t.Name == manifest.Collection {
+	if manifest.Project != "" {
+		owned := make([]cfg.ProjectConfig, 0, 1)
+		for _, t := range conf.Projects {
+			if t.Name == manifest.Project {
 				owned = append(owned, t)
 			}
 		}
 		if len(owned) != 1 {
-			return fmt.Errorf("sandbox manifest names unknown collection %q", manifest.Collection)
+			return fmt.Errorf("sandbox manifest names unknown project %q", manifest.Project)
 		}
-		conf.Targets = owned
+		conf.Projects = owned
 	}
 
 	lg, err := logging.New(conf.Server.LogLevel)
@@ -427,16 +421,16 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	}
 
 	// The worker shares the master's checkouts: resolve the playbooks of
-	// git-backed targets from disk so its SSH managers match what the
+	// git-backed projects from disk so its SSH managers match what the
 	// master will dispatch. Reload does not touch git.
-	collMgr := collection_manager.New(conf.Targets, workerBase)
+	collMgr := project_manager.New(conf.Projects, workerBase)
 	if err := collMgr.Reload(); err != nil {
-		workerLG.Errorw("failed to fully resolve collection for worker", "error", err)
+		workerLG.Errorw("failed to fully resolve project for worker", "error", err)
 	}
 
-	// The worker's managers consult the collection's stored private keys on
+	// The worker's managers consult the project's stored private keys on
 	// every dial, so the store is opened before the transport is built. The
-	// collection rows themselves are resolved lazily per dial: the master's
+	// project rows themselves are resolved lazily per dial: the master's
 	// startup sync can still be in flight when this process opens.
 	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	keyStore, err := store.Open(sctx, conf.Server.Database.DSN, store.WithLogger(workerBase), store.WithQueryLogger(workerQueryLG))
@@ -447,23 +441,19 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	defer keyStore.Close()
 
 	providers := map[string]ssh.SignerProvider{}
-	for _, t := range collMgr.Targets() {
-		org := t.Org
-		if org == "" {
-			org = cfg.DefaultOrg
-		}
+	for _, t := range collMgr.Projects() {
 		for _, pb := range t.Playbooks {
-			providers[pb.SSHKey()] = ssh.NewStoredKeyProvider(keyStore, org, t.Name)
+			providers[pb.SSHKey()] = ssh.NewStoredKeyProvider(keyStore, t.Name)
 		}
 	}
-	multi, err := ssh.BuildMulti(collMgr.Targets(), providers, keyStore)
+	multi, err := ssh.BuildMulti(collMgr.Projects(), providers, keyStore)
 	if err != nil {
 		return fmt.Errorf("failed to initialize SSH transport: %w", err)
 	}
 	defer multi.Close()
 
 	// The worker's runtime files (embedded plugins, SSH bridge lock) go to
-	// its per-collection runtime directory when the master assigned one
+	// its per-project runtime directory when the master assigned one
 	// (always, for pinned workers); the directory is inside the worker's
 	// Landlock write set when sandboxed. Without an assignment they fall
 	// back to its private scratch directory when sandboxed, otherwise to

@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-func paginationRequest(target string) *http.Request {
-	r := httptest.NewRequest(http.MethodGet, target, nil)
+func paginationRequest(project string) *http.Request {
+	r := httptest.NewRequest(http.MethodGet, project, nil)
 	r.Host = "api.example.com"
 	return r
 }
@@ -81,19 +81,19 @@ func TestPaginateFirstNextPrev(t *testing.T) {
 
 func TestPaginateRejectsBadQuery(t *testing.T) {
 	key := numericKey
-	for _, target := range []string{
+	for _, project := range []string{
 		"/api/v1/articles?limit=abc",
 		"/api/v1/articles?limit=0",
 		"/api/v1/articles?cursor=not-a-cursor",
 	} {
-		_, err := paginate(paginationRequest(target), []uint64{1}, 10, key)
+		_, err := paginate(paginationRequest(project), []uint64{1}, 10, key)
 		if err == nil {
-			t.Errorf("paginate(%s) succeeded, want a 400 error", target)
+			t.Errorf("paginate(%s) succeeded, want a 400 error", project)
 			continue
 		}
 		se, ok := err.(*statusError)
 		if !ok || se.code != http.StatusBadRequest {
-			t.Errorf("paginate(%s) error = %v, want status 400", target, err)
+			t.Errorf("paginate(%s) error = %v, want status 400", project, err)
 		}
 	}
 }

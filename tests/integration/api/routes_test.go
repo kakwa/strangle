@@ -13,16 +13,16 @@ import (
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/controller/collection_manager"
+	"github.com/kakwa/strangle/controller/project_manager"
 	"github.com/kakwa/strangle/controller/ssh"
 	store "github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
 	"go.uber.org/zap"
 )
 
-// testTargets is the configuration used by most route tests: one target with
+// testTargets is the configuration used by most route tests: one project with
 // two playbooks.
-var testTargets = []cfg.TargetConfig{{
+var testTargets = []cfg.ProjectConfig{{
 	Name: "home",
 	Playbooks: []cfg.PlaybookConfig{
 		{Name: "site", Playbook: "site.yml", Inventory: "inventory.ini"},
@@ -30,25 +30,25 @@ var testTargets = []cfg.TargetConfig{{
 	},
 }}
 
-// fakeSyncer is a canned Syncer for the collection hook tests.
+// fakeSyncer is a canned Syncer for the project hook tests.
 type fakeSyncer struct {
-	targets []cfg.TargetConfig
-	called  int
-	lastTgt string
-	lastBr  string
-	rev     string
-	changed bool
-	syncErr error
+	projects []cfg.ProjectConfig
+	called   int
+	lastTgt  string
+	lastBr   string
+	rev      string
+	changed  bool
+	syncErr  error
 }
 
-func (f *fakeSyncer) Sync(_ context.Context, target, branch string) (string, bool, error) {
+func (f *fakeSyncer) Sync(_ context.Context, project, branch string) (string, bool, error) {
 	f.called++
-	f.lastTgt = target
+	f.lastTgt = project
 	f.lastBr = branch
 	return f.rev, f.changed, f.syncErr
 }
 
-func (f *fakeSyncer) Targets() []cfg.TargetConfig { return f.targets }
+func (f *fakeSyncer) Projects() []cfg.ProjectConfig { return f.projects }
 
 func newSyncTestServer(t *testing.T, syncer api.Syncer, token string) (*api.Server, *ansible_playbook_wrapper.Ansible) {
 	t.Helper()
@@ -63,18 +63,18 @@ func postHook(t *testing.T, s *api.Server, path, body string, headers map[string
 	return postJSON(t, s, path, body, headers)
 }
 
-const homeHook = "/api/v1/orgs/default/collections/home/hook"
+const homeHook = "/api/v1/projects/home/hook"
 
 func TestHookSuccess(t *testing.T) {
-	// The syncer reports a refreshed playbook list for the collection.
-	refreshed := []cfg.TargetConfig{{
+	// The syncer reports a refreshed playbook list for the project.
+	refreshed := []cfg.ProjectConfig{{
 		Name: "home",
 		Playbooks: []cfg.PlaybookConfig{
 			{Name: "site", Playbook: "site.yml", Inventory: "inventory.ini"},
 			{Name: "newjob", Playbook: "newjob.yml", Inventory: "inventory.ini"},
 		},
 	}}
-	fake := &fakeSyncer{targets: refreshed, rev: "abc123", changed: true}
+	fake := &fakeSyncer{projects: refreshed, rev: "abc123", changed: true}
 	s, apr := newSyncTestServer(t, fake, "")
 
 	if got := apr.Playbooks("home"); len(got) != 2 || got[1] != "other" {
@@ -86,14 +86,14 @@ func TestHookSuccess(t *testing.T) {
 		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
 	var out struct {
-		Target  string `json:"target"`
+		Project string `json:"project"`
 		Rev     string `json:"rev"`
 		Changed bool   `json:"changed"`
 	}
 	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if out.Target != "home" || out.Rev != "abc123" || !out.Changed {
+	if out.Project != "home" || out.Rev != "abc123" || !out.Changed {
 		t.Errorf("response = %+v, want home/abc123/true", out)
 	}
 	if fake.called != 1 || fake.lastTgt != "home" || fake.lastBr != "develop" {
@@ -105,7 +105,7 @@ func TestHookSuccess(t *testing.T) {
 }
 
 func TestHookErrors(t *testing.T) {
-	errs := &fakeSyncer{syncErr: fmt.Errorf("%w: %q", collection_manager.ErrUnknownTarget, "ghost")}
+	errs := &fakeSyncer{syncErr: fmt.Errorf("%w: %q", project_manager.ErrUnknownTarget, "ghost")}
 	s, _ := newSyncTestServer(t, errs, "")
 
 	for _, tc := range []struct {
@@ -114,17 +114,16 @@ func TestHookErrors(t *testing.T) {
 		body string
 		code int
 	}{
-		{"unknown collection", "/api/v1/orgs/default/collections/nope/hook", `{}`, http.StatusNotFound},
-		{"wrong org", "/api/v1/orgs/lab/collections/home/hook", `{}`, http.StatusNotFound},
+		{"unknown project", "/api/v1/projects/nope/hook", `{}`, http.StatusNotFound},
 		{"malformed body", homeHook, `{`, http.StatusBadRequest},
-		{"unknown target", homeHook, `{}`, http.StatusNotFound},
+		{"unknown project", homeHook, `{}`, http.StatusNotFound},
 	} {
 		if rec := postHook(t, s, tc.path, tc.body, nil); rec.Code != tc.code {
 			t.Errorf("%s: status = %d, want %d (body %s)", tc.name, rec.Code, tc.code, rec.Body.String())
 		}
 	}
 
-	errs.syncErr = fmt.Errorf("%w: %q", collection_manager.ErrNotGit, "local")
+	errs.syncErr = fmt.Errorf("%w: %q", project_manager.ErrNotGit, "local")
 	if rec := postHook(t, s, homeHook, `{}`, nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("not git: status = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
@@ -141,7 +140,7 @@ func TestHookErrors(t *testing.T) {
 }
 
 func TestHookStaticTokenWithoutUsers(t *testing.T) {
-	fake := &fakeSyncer{targets: testTargets, rev: "abc123"}
+	fake := &fakeSyncer{projects: testTargets, rev: "abc123"}
 	s, _ := newSyncTestServer(t, fake, "sekrit")
 
 	// The configured machine token is required even when there are no users.
@@ -171,18 +170,18 @@ func newSSHServerWithStore(t *testing.T, st *store.DB, pool *ssh.Multi) *api.Ser
 	return api.New("test", apr, st, pool, nil, nil, nil, nil, "", zap.NewNop())
 }
 
-// hostKeysPath is the collection-scoped list of keys awaiting a decision.
+// hostKeysPath is the project-scoped list of keys awaiting a decision.
 func hostKeysPath() string {
-	return "/api/v1/orgs/default/collections/home/hostkeys"
+	return "/api/v1/projects/home/hostkeys"
 }
 
-// hostKeyPath is the collection-scoped target of the approve/reject patch.
+// hostKeyPath is the project-scoped target of the approve/reject patch.
 func hostKeyPath(host string) string {
-	return "/api/v1/orgs/default/collections/home/hosts/" + host
+	return "/api/v1/projects/home/hosts/" + host
 }
 
 // hostKeyServer builds a server with a live SSH pool and the seeded pending
-// host keys of the home collection.
+// host keys of the home project.
 func hostKeyServer(t *testing.T, st *store.DB) *api.Server {
 	t.Helper()
 	conf := cfg.SSHConfig{
@@ -190,7 +189,7 @@ func hostKeyServer(t *testing.T, st *store.DB) *api.Server {
 		Password:      "secret",
 		HostKeyPolicy: cfg.PolicyAPI,
 	}
-	mgr, err := ssh.New(conf, ssh.WithHostKeys(st, cfg.DefaultOrg, "home"))
+	mgr, err := ssh.New(conf, ssh.WithHostKeys(st, "home"))
 	if err != nil {
 		t.Fatalf("ssh.New: %v", err)
 	}
@@ -203,14 +202,14 @@ func hostKeyServer(t *testing.T, st *store.DB) *api.Server {
 }
 
 func TestHostKeysWithoutSSH(t *testing.T) {
-	// No SSH pool; the collection row still exists, as it does after a
+	// No SSH pool; the project row still exists, as it does after a
 	// server start.
 	ctx := context.Background()
 	st := testutil.OpenDB(t, "hostkeynossh")
-	if err := st.SyncCollections(ctx, []cfg.TargetConfig{{
-		Name: "home", Org: cfg.DefaultOrg, Path: "/tmp/home",
+	if err := st.SyncProjects(ctx, []cfg.ProjectConfig{{
+		Name: "home", Path: "/tmp/home",
 	}}); err != nil {
-		t.Fatalf("SyncCollections: %v", err)
+		t.Fatalf("SyncProjects: %v", err)
 	}
 	s := newSSHServerWithStore(t, st, nil)
 
@@ -232,18 +231,18 @@ func TestHostKeysWithoutSSH(t *testing.T) {
 func TestHostKeyApprovalViaNewAPI(t *testing.T) {
 	ctx := context.Background()
 	st := testutil.OpenDB(t, "hostkeys")
-	if err := st.SyncCollections(ctx, []cfg.TargetConfig{{
-		Name: "home", Org: cfg.DefaultOrg, Path: "/tmp/home",
+	if err := st.SyncProjects(ctx, []cfg.ProjectConfig{{
+		Name: "home", Path: "/tmp/home",
 	}}); err != nil {
-		t.Fatalf("SyncCollections: %v", err)
+		t.Fatalf("SyncProjects: %v", err)
 	}
-	collectionID, err := st.CollectionID(ctx, cfg.DefaultOrg, "home")
+	projectID, err := st.ProjectID(ctx, "home")
 	if err != nil {
-		t.Fatalf("CollectionID: %v", err)
+		t.Fatalf("ProjectID: %v", err)
 	}
 	for _, key := range []store.HostKeyRecord{
-		{CollectionID: collectionID, Host: "10.0.0.9", Fingerprint: "SHA256:abc", PublicKey: "ssh-ed25519 AAAA", Status: store.HostKeyPending, FirstSeen: time.Now().UTC()},
-		{CollectionID: collectionID, Host: "10.0.0.10", Fingerprint: "SHA256:def", PublicKey: "ssh-ed25519 BBBB", Status: store.HostKeyPending, FirstSeen: time.Now().UTC()},
+		{ProjectID: projectID, Host: "10.0.0.9", Fingerprint: "SHA256:abc", PublicKey: "ssh-ed25519 AAAA", Status: store.HostKeyPending, FirstSeen: time.Now().UTC()},
+		{ProjectID: projectID, Host: "10.0.0.10", Fingerprint: "SHA256:def", PublicKey: "ssh-ed25519 BBBB", Status: store.HostKeyPending, FirstSeen: time.Now().UTC()},
 	} {
 		if err := st.SaveHostKey(ctx, key); err != nil {
 			t.Fatalf("SaveHostKey: %v", err)
@@ -251,7 +250,7 @@ func TestHostKeyApprovalViaNewAPI(t *testing.T) {
 	}
 	s := hostKeyServer(t, st)
 
-	// The list is collection-scoped: every key awaiting a decision, in host
+	// The list is project-scoped: every key awaiting a decision, in host
 	// order ("10.0.0.10" sorts before "10.0.0.9" as a string).
 	rec := doGet(t, s, hostKeysPath())
 	if rec.Code != http.StatusOK {
@@ -304,7 +303,7 @@ func TestHostKeyApprovalViaNewAPI(t *testing.T) {
 }
 
 func TestHostKeyPatchValidation(t *testing.T) {
-	// A live pool so the 404 checks reach the collection lookup instead of
+	// A live pool so the 404 checks reach the project lookup instead of
 	// the "SSH approval is not enabled" 400.
 	st := testutil.OpenDB(t, "hostkeypatch")
 	s := hostKeyServer(t, st)
@@ -323,12 +322,8 @@ func TestHostKeyPatchValidation(t *testing.T) {
 
 	for _, unknown := range []struct{ patch, list string }{
 		{
-			patch: "/api/v1/orgs/default/collections/nope/hosts/web1",
-			list:  "/api/v1/orgs/default/collections/nope/hostkeys",
-		},
-		{
-			patch: "/api/v1/orgs/lab/collections/home/hosts/web1",
-			list:  "/api/v1/orgs/lab/collections/home/hostkeys",
+			patch: "/api/v1/projects/nope/hosts/web1",
+			list:  "/api/v1/projects/nope/hostkeys",
 		},
 	} {
 		if rec := patchJSON(t, s, unknown.patch, `[{"op":"replace","path":"/status","value":"approved"}]`, nil); rec.Code != http.StatusNotFound {

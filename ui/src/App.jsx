@@ -59,39 +59,35 @@ const ApiScreen = lazy(() => import('./ApiScreen.jsx'))
 const V1 = '/api/v1'
 const PAGE_SIZE = 50
 
-// The only API layout is the versioned, org/collection-scoped one. There are
-// no flat aliases and no global hosts/runs/stats/playbooks endpoints.
-function orgPath(org) {
-  return `${V1}/orgs/${encodeURIComponent(org)}`
-}
-
-function collectionPath(org, collection, resource = '') {
-  const base = `${orgPath(org)}/collections/${encodeURIComponent(collection)}`
+// The only API layout is the versioned, project-scoped one. There are no flat
+// aliases and no global hosts/runs/stats/playbooks endpoints.
+function projectPath(project, resource = '') {
+  const base = `${V1}/projects/${encodeURIComponent(project)}`
   return resource ? `${base}/${resource}` : base
 }
 
-function playbookPath(org, collection, playbook, resource = '') {
-  const base = `${collectionPath(org, collection)}/playbooks/${encodeURIComponent(playbook)}`
+function playbookPath(project, playbook, resource = '') {
+  const base = `${projectPath(project)}/playbooks/${encodeURIComponent(playbook)}`
   return resource ? `${base}/${resource}` : base
 }
 
-function playbookHostPath(org, collection, playbook, host, resource = '') {
-  const base = `${playbookPath(org, collection, playbook)}/hosts/${encodeURIComponent(host)}`
+function playbookHostPath(project, playbook, host, resource = '') {
+  const base = `${playbookPath(project, playbook)}/hosts/${encodeURIComponent(host)}`
   return resource ? `${base}/${resource}` : base
 }
 
-function playbookFilePath(org, collection, playbook, kind) {
-  return `${playbookPath(org, collection, playbook)}/files/${encodeURIComponent(kind)}`
+function playbookFilePath(project, playbook, kind) {
+  return `${playbookPath(project, playbook)}/files/${encodeURIComponent(kind)}`
 }
 
 // Run details are always scoped by playbook, and optionally by host. The host
 // form also works for a queued manual run because that run stores the host as
 // its Ansible limit.
-function runApiPath(org, collection, playbook, host, run) {
+function runApiPath(project, playbook, host, run) {
   const suffix = `runs/${encodeURIComponent(run)}`
   return host
-    ? playbookHostPath(org, collection, playbook, host, suffix)
-    : playbookPath(org, collection, playbook, suffix)
+    ? playbookHostPath(project, playbook, host, suffix)
+    : playbookPath(project, playbook, suffix)
 }
 
 // Run IDs are uint64 nanosecond timestamps (about 1.8e18), far beyond
@@ -179,7 +175,7 @@ function normalizeHosts(value) {
   const byName = new Map()
   for (const h of asArray(value)) {
     if (!h?.name) continue
-    // Hosts are scoped to one collection now, but keep the last record of a
+    // Hosts are scoped to one project now, but keep the last record of a
     // duplicate name instead of rendering two identical rows.
     byName.set(h.name, h)
   }
@@ -211,10 +207,10 @@ function normalizePlaybooks(value) {
   })
 }
 
-// usePagedList walks a collection list endpoint with the cursors advertised by
+// usePagedList walks a project list endpoint with the cursors advertised by
 // the API. `match` is sent to the server so filtering happens before paging;
 // local state keeps every page loaded so far until the scope or filter changes.
-function usePagedList(resource, org, collection, match) {
+function usePagedList(resource, project, match) {
   const [items, setItems] = useState([])
   const [links, setLinks] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -227,7 +223,7 @@ function usePagedList(resource, org, collection, match) {
     setItems([])
     setLinks(null)
     setError(null)
-    if (!org || !collection) {
+    if (!project) {
       setLoading(false)
       return undefined
     }
@@ -238,7 +234,7 @@ function usePagedList(resource, org, collection, match) {
     if (needle) qs.set('match', needle)
     ;(async () => {
       try {
-        const res = await fetch(`${collectionPath(org, collection, resource)}?${qs}`)
+        const res = await fetch(`${projectPath(project, resource)}?${qs}`)
         if (!res.ok) throw await requestError(res)
         const page = await readJSON(res)
         if (!active) return
@@ -252,7 +248,7 @@ function usePagedList(resource, org, collection, match) {
       }
     })()
     return () => { active = false }
-  }, [resource, org, collection, match, reloadKey])
+  }, [resource, project, match, reloadKey])
 
   const loadMore = useCallback(async () => {
     // The ref guards against repeated scroll events racing the state update;
@@ -522,7 +518,7 @@ function parseFacts(facts) {
 }
 
 // The dashboard has no stats endpoint to call: every number is counted from
-// the collection detail plus that collection's hosts and playbooks lists.
+// the project detail plus that project's hosts and playbooks lists.
 function Dashboard({ data }) {
   const entries = data || []
   const allHosts = entries.flatMap((e) => e.hosts || [])
@@ -545,9 +541,9 @@ function Dashboard({ data }) {
           <Stat label="Playbooks" value={allPlaybooks.length} icon={IconBook}>
             <Text size="xs" c="dimmed" mt="xs">{names.join(', ') || '—'}</Text>
           </Stat>
-          <Stat label="Collections" value={entries.length} icon={IconServer}>
+          <Stat label="Projects" value={entries.length} icon={IconServer}>
             <Text size="xs" c="dimmed" mt="xs">
-              {[...new Set(entries.map((e) => e.org))].join(', ') || '—'}
+              {entries.map((e) => e.project).join(', ') || '—'}
             </Text>
           </Stat>
           <Stat label="Failed playbooks" value={failed} icon={IconActivity}>
@@ -558,13 +554,12 @@ function Dashboard({ data }) {
         </SimpleGrid>
       </div>
 
-      <Card withBorder id="dash-collections">
-        <Title order={4} mb="sm">Collections</Title>
+      <Card withBorder id="dash-projects">
+        <Title order={4} mb="sm">Projects</Title>
         <Table>
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>Organization</Table.Th>
-              <Table.Th>Collection</Table.Th>
+              <Table.Th>Project</Table.Th>
               <Table.Th>Hosts</Table.Th>
               <Table.Th>Playbooks</Table.Th>
               <Table.Th>Configured playbooks</Table.Th>
@@ -572,9 +567,8 @@ function Dashboard({ data }) {
           </Table.Thead>
           <Table.Tbody>
             {entries.map((e) => (
-              <Table.Tr key={`${e.org}/${e.collection}`}>
-                <Table.Td>{e.org}</Table.Td>
-                <Table.Td>{e.collection}</Table.Td>
+              <Table.Tr key={e.project}>
+                <Table.Td>{e.project}</Table.Td>
                 <Table.Td>{(e.hosts || []).length}</Table.Td>
                 <Table.Td>{(e.playbooks || []).length}</Table.Td>
                 <Table.Td>{namesOf(e).join(', ') || '—'}</Table.Td>
@@ -582,7 +576,7 @@ function Dashboard({ data }) {
             ))}
             {entries.length === 0 && (
               <Table.Tr>
-                <Table.Td colSpan={5}>No collections configured</Table.Td>
+                <Table.Td colSpan={4}>No projects configured</Table.Td>
               </Table.Tr>
             )}
           </Table.Tbody>
@@ -684,7 +678,7 @@ function HostsTable({
                 {loading
                 ? 'Loading hosts…'
                 : options.length === 0
-                  ? 'No playbooks configured for this collection'
+                  ? 'No playbooks configured for this project'
                   : search.trim()
                     ? `No hosts matching “${search.trim()}”`
                     : `No hosts have runs in ${playbook || 'this playbook'} yet`}
@@ -710,7 +704,7 @@ function HostsTable({
 }
 
 function PlaybooksView({
-  org, collection, playbooks, loading, hostHrefForPlaybook, runHref, onNavigate,
+  project, playbooks, loading, hostHrefForPlaybook, runHref, onNavigate,
   match, onMatchChange, loadMore, hasMore, loadingMore, listError, onRefresh,
 }) {
   const [selection, setSelection] = useState(null)
@@ -735,14 +729,14 @@ function PlaybooksView({
     setComment('')
     setActionError(null)
     setNotice(null)
-  }, [org, collection])
+  }, [project])
 
   const runPlaybook = async (playbook) => {
     setBusy(playbook)
     setActionError(null)
     setNotice(null)
     try {
-      const result = await triggerRun(playbookPath(org, collection, playbook, 'runs'), comment.trim())
+      const result = await triggerRun(playbookPath(project, playbook, 'runs'), comment.trim())
       setNotice(`Run #${result.run_id} queued for ${playbook}`)
       onRefresh()
     } catch (err) {
@@ -755,7 +749,7 @@ function PlaybooksView({
   useEffect(() => {
     setFile(null)
     setFileError(null)
-    if (!selection || !org || !collection) {
+    if (!selection || !project) {
       setFileLoading(false)
       return undefined
     }
@@ -764,7 +758,7 @@ function PlaybooksView({
     ;(async () => {
       try {
         const res = await fetch(
-          playbookFilePath(org, collection, selection.playbook, selection.kind),
+          playbookFilePath(project, selection.playbook, selection.kind),
         )
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const payload = await readJSON(res)
@@ -780,7 +774,7 @@ function PlaybooksView({
       }
     })()
     return () => { active = false }
-  }, [org, collection, selection?.playbook, selection?.kind])
+  }, [project, selection?.playbook, selection?.kind])
 
   const fileLink = (playbook, kind, label) => (
     <UnstyledButton onClick={() => openFile(playbook, kind, label)}>
@@ -922,7 +916,7 @@ function PlaybooksView({
                   ? 'Loading playbooks…'
                   : search.trim()
                     ? `No playbooks matching “${search.trim()}”`
-                    : 'No playbooks configured for this collection'}
+                    : 'No playbooks configured for this project'}
               </Table.Td>
             </Table.Tr>
           )}
@@ -974,7 +968,7 @@ function PlaybooksView({
 // when the initial playbook has no runs we probe the other playbooks once and
 // switch to the first one that has runs for this host. Per-task results live on
 // the run detail screen linked from each row.
-function HostDetail({ host, record, org, collection, playbooks, runHref, onBack }) {
+function HostDetail({ host, record, project, playbooks, runHref, onBack }) {
   const [playbook, setPlaybook] = useState('')
   const [runs, setRuns] = useState([])
   const [error, setError] = useState(null)
@@ -995,7 +989,7 @@ function HostDetail({ host, record, org, collection, playbooks, runHref, onBack 
     setComment('')
     setActionError(null)
     setNotice(null)
-  }, [org, collection, host])
+  }, [project, host])
 
   const runOnHost = async () => {
     setBusy(true)
@@ -1003,7 +997,7 @@ function HostDetail({ host, record, org, collection, playbooks, runHref, onBack 
     setNotice(null)
     try {
       const result = await triggerRun(
-        playbookHostPath(org, collection, playbook, host, 'runs'), comment.trim(),
+        playbookHostPath(project, playbook, host, 'runs'), comment.trim(),
       )
       setNotice(`Run #${result.run_id} queued on ${host}`)
       setRuns((current) => [{
@@ -1025,7 +1019,7 @@ function HostDetail({ host, record, org, collection, playbooks, runHref, onBack 
   useEffect(() => {
     setRuns([])
     setError(null)
-    if (!org || !collection || !playbook) return undefined
+    if (!project || !playbook) return undefined
     let active = true
     const hasRuns = (name) => Boolean(
       record?.last_runs?.[name] || record?.last_run?.playbook === name,
@@ -1033,7 +1027,7 @@ function HostDetail({ host, record, org, collection, playbooks, runHref, onBack 
     const refresh = async () => {
       try {
         const res = await fetch(
-          playbookHostPath(org, collection, playbook, host, `runs?limit=10`),
+          playbookHostPath(project, playbook, host, `runs?limit=10`),
         )
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = asArray(await readJSON(res))
@@ -1063,7 +1057,7 @@ function HostDetail({ host, record, org, collection, playbooks, runHref, onBack 
     }
     refresh()
     return () => { active = false }
-  }, [org, collection, playbook, host, manualPlaybook, autoChecked, optionsKey, refreshKey])
+  }, [project, playbook, host, manualPlaybook, autoChecked, optionsKey, refreshKey])
 
   const facts = parseFacts(record?.facts)
   const factsEmpty = facts === null
@@ -1076,7 +1070,7 @@ function HostDetail({ host, record, org, collection, playbooks, runHref, onBack 
         <Group justify="space-between">
           <Group gap="sm" align="center">
             <Text fw="bold">{host}</Text>
-            <Text size="xs" c="dimmed">{org}/{collection}</Text>
+            <Text size="xs" c="dimmed">{project}</Text>
             {runs[0] && (
               <>
                 <StatusBadge status={runs[0].status} />
@@ -1186,7 +1180,7 @@ function HostDetail({ host, record, org, collection, playbooks, runHref, onBack 
                   <Table.Tr>
                     <Table.Td colSpan={8}>
                       {options.length === 0
-                        ? 'No playbooks configured for this collection'
+                        ? 'No playbooks configured for this project'
                         : `No runs recorded for this host in ${playbook || 'this playbook'} yet`}
                     </Table.Td>
                   </Table.Tr>
@@ -1215,7 +1209,7 @@ function HostDetail({ host, record, org, collection, playbooks, runHref, onBack 
 // embedded in the run detail response. Tasks are filterable by status and
 // expand in place to show their captured diff/error. The same screen handles
 // playbook and host links; the host variant uses the host-scoped URLs.
-function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) {
+function RunDetail({ runID, project, playbook, host, loading, onBack }) {
   const [run, setRun] = useState(null)
   const [tasks, setTasks] = useState([])
   const [error, setError] = useState(null)
@@ -1231,7 +1225,7 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
     setError(null)
     setStatusFilter(defaultTaskStatuses())
     setExpandedID(null)
-    if (loading || !org || !collection || !scope || !runID) return undefined
+    if (loading || !project || !scope || !runID) return undefined
     let active = true
 
     const readRunResponse = async (res) => {
@@ -1244,7 +1238,7 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
         // The detail endpoint carries every task result for the run (already
         // scoped to the host in host URLs), so there is no paged task list or
         // "load more" step here.
-        const detail = await readRunResponse(await fetch(runApiPath(org, collection, scope, host, runID)))
+        const detail = await readRunResponse(await fetch(runApiPath(project, scope, host, runID)))
         if (!active) return
         if (detail?.missing) {
           setError('Run not found')
@@ -1265,7 +1259,7 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
     }
     refresh()
     return () => { active = false }
-  }, [org, collection, scope, host, runID, loading])
+  }, [project, scope, host, runID, loading])
 
   if (loading) return <Center py="xl"><Loader /></Center>
   if (error && !run) {
@@ -1456,11 +1450,11 @@ function RunDetail({ runID, org, collection, playbook, host, loading, onBack }) 
   )
 }
 
-// SSHView is collection-scoped and has two tabs: the private keys used to
-// dial the collection's hosts (stored and deleted here), and the host keys
+// SSHView is project-scoped and has two tabs: the private keys used to
+// dial the project's hosts (stored and deleted here), and the host keys
 // awaiting an approve/reject decision (listed here, decided with a JSON Patch
 // on /hosts/:host).
-function SSHView({ org, collection }) {
+function SSHView({ project }) {
   return (
     <Stack gap="md">
       <Card withBorder>
@@ -1472,11 +1466,11 @@ function SSHView({ org, collection }) {
             <Title order={4}>SSH</Title>
           </Group>
           <Text size="xs" c="dimmed">
-            {org}/{collection}
+            {project}
           </Text>
         </Group>
         <Text size="xs" c="dimmed" mt="xs">
-          The private keys used to dial this collection's hosts, and the host
+          The private keys used to dial this project's hosts, and the host
           keys still awaiting an approve/reject decision.
         </Text>
       </Card>
@@ -1491,19 +1485,19 @@ function SSHView({ org, collection }) {
           <Tabs.Tab value="hostkeys">Host keys</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="keys" pt="md">
-          <SSHKeysTab org={org} collection={collection} />
+          <SSHKeysTab project={project} />
         </Tabs.Panel>
         <Tabs.Panel value="hostkeys" pt="md">
-          <HostKeysTab org={org} collection={collection} />
+          <HostKeysTab project={project} />
         </Tabs.Panel>
       </Tabs>
     </Stack>
   )
 }
 
-// SSHKeysTab stores and deletes the collection's private SSH keys. The API
+// SSHKeysTab stores and deletes the project's private SSH keys. The API
 // returns names and fingerprints only; the key material is never sent back.
-function SSHKeysTab({ org, collection }) {
+function SSHKeysTab({ project }) {
   const [keys, setKeys] = useState(null)
   const [error, setError] = useState(null)
   const [name, setName] = useState('')
@@ -1516,11 +1510,11 @@ function SSHKeysTab({ org, collection }) {
   useEffect(() => {
     setKeys(null)
     setError(null)
-    if (!org || !collection) return undefined
+    if (!project) return undefined
     let active = true
     const load = async () => {
       try {
-        const res = await fetch(collectionPath(org, collection, 'ssh-keys'))
+        const res = await fetch(projectPath(project, 'ssh-keys'))
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         if (active) {
           setKeys(asArray(await readJSON(res)))
@@ -1532,7 +1526,7 @@ function SSHKeysTab({ org, collection }) {
     }
     load()
     return () => { active = false }
-  }, [org, collection, refresh])
+  }, [project, refresh])
 
   const create = async (event) => {
     event.preventDefault()
@@ -1541,7 +1535,7 @@ function SSHKeysTab({ org, collection }) {
     try {
       const body = { name: name.trim(), private_key: material }
       if (passphrase) body.passphrase = passphrase
-      const res = await fetch(collectionPath(org, collection, 'ssh-keys'), {
+      const res = await fetch(projectPath(project, 'ssh-keys'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -1563,7 +1557,7 @@ function SSHKeysTab({ org, collection }) {
     setBusy(keyName)
     try {
       const res = await fetch(
-        collectionPath(org, collection, `ssh-keys/${encodeURIComponent(keyName)}`),
+        projectPath(project, `ssh-keys/${encodeURIComponent(keyName)}`),
         { method: 'DELETE' },
       )
       if (!res.ok) throw await requestError(res)
@@ -1618,7 +1612,7 @@ function SSHKeysTab({ org, collection }) {
             {keys !== null && keys.length === 0 && !error && (
               <Table.Tr>
                 <Table.Td colSpan={3}>
-                  No SSH private keys stored for this collection.
+                  No SSH private keys stored for this project.
                 </Table.Td>
               </Table.Tr>
             )}
@@ -1669,11 +1663,11 @@ function SSHKeysTab({ org, collection }) {
   )
 }
 
-// HostKeysTab lists the collection's host keys that still await a trust
+// HostKeysTab lists the project's host keys that still await a trust
 // decision and approves or rejects them. A decided key leaves the list:
 // approved keys are trusted, rejected ones are discarded, so the tab reloads
 // the list after every decision instead of patching the row in place.
-function HostKeysTab({ org, collection }) {
+function HostKeysTab({ project }) {
   const [keys, setKeys] = useState(null)
   const [error, setError] = useState(null)
   const [actionError, setActionError] = useState(null)
@@ -1683,11 +1677,11 @@ function HostKeysTab({ org, collection }) {
   useEffect(() => {
     setKeys(null)
     setError(null)
-    if (!org || !collection) return undefined
+    if (!project) return undefined
     let active = true
     const load = async () => {
       try {
-        const res = await fetch(collectionPath(org, collection, 'hostkeys'))
+        const res = await fetch(projectPath(project, 'hostkeys'))
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         if (active) {
           setKeys(asArray(await readJSON(res)))
@@ -1699,7 +1693,7 @@ function HostKeysTab({ org, collection }) {
     }
     load()
     return () => { active = false }
-  }, [org, collection, refresh])
+  }, [project, refresh])
 
   const decide = async (status, key) => {
     setActionError(null)
@@ -1710,7 +1704,7 @@ function HostKeysTab({ org, collection }) {
         patch.push({ op: 'replace', path: '/fingerprint', value: key.fingerprint })
       }
       const res = await fetch(
-        collectionPath(org, collection, `hosts/${encodeURIComponent(key.host)}`),
+        projectPath(project, `hosts/${encodeURIComponent(key.host)}`),
         {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
@@ -1734,7 +1728,7 @@ function HostKeysTab({ org, collection }) {
       </Group>
       <Text size="xs" c="dimmed" mb="sm">
         Unknown or changed SSH host keys are held here until you approve or
-        reject them for this collection.
+        reject them for this project.
       </Text>
       {error && <Alert color="red" title="API unavailable">{error}</Alert>}
       {actionError && <Alert color="red" title="Could not update the host key">{actionError}</Alert>}
@@ -1798,7 +1792,7 @@ function HostKeysTab({ org, collection }) {
           {keys !== null && keys.length === 0 && !error && (
             <Table.Tr>
               <Table.Td colSpan={5}>
-                No host keys awaiting a decision for this collection.
+                No host keys awaiting a decision for this project.
               </Table.Td>
             </Table.Tr>
           )}
@@ -1808,8 +1802,8 @@ function HostKeysTab({ org, collection }) {
   )
 }
 
-// TokensView is collection-scoped: there is no global token list anymore.
-function TokensView({ org, collection }) {
+// TokensView is project-scoped: there is no global token list anymore.
+function TokensView({ project }) {
   const [tokens, setTokens] = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [name, setName] = useState('')
@@ -1819,14 +1813,14 @@ function TokensView({ org, collection }) {
   const [created, setCreated] = useState(null)
 
   const refresh = useCallback(async () => {
-    if (!org || !collection) return
+    if (!project) return
     try {
-      setTokens(asArray(await fetchTokens(org, collection)))
+      setTokens(asArray(await fetchTokens(project)))
       setLoadError(null)
     } catch (err) {
       setLoadError(err.message)
     }
-  }, [org, collection])
+  }, [project])
 
   useEffect(() => {
     setTokens(null)
@@ -1841,7 +1835,7 @@ function TokensView({ org, collection }) {
     setBusy(true)
     setError(null)
     try {
-      setCreated(await createToken(org, collection, trimmed, Number(ttlHours) || 0))
+      setCreated(await createToken(project, trimmed, Number(ttlHours) || 0))
       setName('')
       setTtlHours('')
       await refresh()
@@ -1855,7 +1849,7 @@ function TokensView({ org, collection }) {
   const remove = async (t) => {
     setError(null)
     try {
-      await removeToken(org, collection, t.name)
+      await removeToken(project, t.name)
       if (created && created.token && created.token.name === t.name) setCreated(null)
       await refresh()
     } catch (err) {
@@ -1863,10 +1857,10 @@ function TokensView({ org, collection }) {
     }
   }
 
-  if (!org || !collection) {
+  if (!project) {
     return (
-      <Alert color="gray" title="No collection selected">
-        Select an organization and a collection to manage its API tokens.
+      <Alert color="gray" title="No project selected">
+        Select a project to manage its API tokens.
       </Alert>
     )
   }
@@ -1884,11 +1878,11 @@ function TokensView({ org, collection }) {
       <Card withBorder>
         <Group justify="space-between" mb="xs">
           <Title order={4}>Your API tokens</Title>
-          <Text size="xs" c="dimmed">{org}/{collection}</Text>
+          <Text size="xs" c="dimmed">{project}</Text>
         </Group>
         <Text size="sm" c="dimmed" mb="md">
           A token authenticates <Code>/api/v1</Code> requests as your account
-          for this collection. Send it as <Code>Authorization: Bearer st_…</Code>
+          for this project. Send it as <Code>Authorization: Bearer st_…</Code>
           {' '}or as an <Code>X-Strangle-Token</Code> header.
         </Text>
         <form onSubmit={create}>
@@ -1998,8 +1992,8 @@ function ColorSchemeToggle() {
   )
 }
 
-// Maps a URL path to the section and (optionally) the selected host. Org and
-// collection are query parameters so every scoped screen is bookmarkable.
+// Maps a URL path to the section and (optionally) the selected host. The
+// project is a query parameter so every scoped screen is bookmarkable.
 function sectionFromPath(pathname) {
   const safeDecode = (s) => {
     try {
@@ -2025,7 +2019,7 @@ function sectionFromPath(pathname) {
   return { section: 'Dashboard', selectedHost: null }
 }
 
-function HostDetailRoute({ hosts, org, collection, playbooks, runHref, loading, onBack }) {
+function HostDetailRoute({ hosts, project, playbooks, runHref, loading, onBack }) {
   const { host } = useParams()
   if (loading) {
     return <Center py="xl"><Loader /></Center>
@@ -2042,8 +2036,7 @@ function HostDetailRoute({ hosts, org, collection, playbooks, runHref, loading, 
     <HostDetail
       host={host}
       record={record}
-      org={org}
-      collection={collection}
+      project={project}
       playbooks={playbooks}
       runHref={runHref}
       onBack={onBack}
@@ -2051,7 +2044,7 @@ function HostDetailRoute({ hosts, org, collection, playbooks, runHref, loading, 
   )
 }
 
-function RunDetailRoute({ org, collection, playbooks, loading, onBack }) {
+function RunDetailRoute({ project, playbooks, loading, onBack }) {
   const { run } = useParams()
   const [params] = useSearchParams()
   const host = params.get('host') || ''
@@ -2059,8 +2052,7 @@ function RunDetailRoute({ org, collection, playbooks, loading, onBack }) {
   return (
     <RunDetail
       runID={run}
-      org={org}
-      collection={collection}
+      project={project}
       playbook={playbook}
       host={host}
       loading={loading}
@@ -2116,8 +2108,8 @@ export default function App() {
 }
 
 function AppInner({ onLogout }) {
-  const [orgs, setOrgs] = useState(null)
-  const [collectionData, setCollectionData] = useState({})
+  const [projects, setProjects] = useState(null)
+  const [projectData, setProjectData] = useState({})
   const [error, setError] = useState(null)
   const [mobileOpened, { toggle: toggleMobile, close: closeMobile }] =
     useDisclosure(false)
@@ -2127,38 +2119,33 @@ function AppInner({ onLogout }) {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const { section, selectedHost } = sectionFromPath(location.pathname)
-  const selectedOrg = params.get('org') || ''
-  const selectedCollection = params.get('collection') || ''
-  const scopeKey = `${selectedOrg}/${selectedCollection}`
-  const current = collectionData[scopeKey]
+  const selectedProject = params.get('project') || ''
+  const current = projectData[selectedProject]
   const scopeLoaded = Boolean(current)
   const match = params.get('match') || ''
   const [debouncedMatch] = useDebouncedValue(match, 250)
   // The search input is the URL's `match` parameter. Keep it scoped to the
-  // list page so selectors on other screens still see the whole collection.
+  // list page so selectors on other screens still see the whole project.
   const hostsPage = usePagedList(
-    'hosts', selectedOrg, selectedCollection,
+    'hosts', selectedProject,
     location.pathname === '/hosts' ? debouncedMatch : '',
   )
   const playbooksPage = usePagedList(
-    'playbooks', selectedOrg, selectedCollection,
+    'playbooks', selectedProject,
     location.pathname === '/playbooks' ? debouncedMatch : '',
   )
   const hosts = hostsPage.items
   const playbooks = playbooksPage.items
 
-  // /api/v1/orgs is the single discovery read; it already carries each org's
-  // collections. No stats endpoint and no extra per-org collection listing is
-  // needed to discover the scope.
-  const refreshOrgs = useCallback(async () => {
+  // /api/v1/projects is the single discovery read; it returns the flat list of
+  // projects. No stats endpoint and no extra per-project listing is needed to
+  // discover the scope.
+  const refreshProjects = useCallback(async () => {
     try {
-      const res = await fetch(`${V1}/orgs`)
+      const res = await fetch(`${V1}/projects`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const raw = asArray(await readJSON(res))
-      setOrgs(raw.map((org) => ({
-        ...org,
-        collections: asArray(org?.collections),
-      })))
+      setProjects(raw.filter((p) => p?.name))
       setError(null)
     } catch (err) {
       setError(err.message)
@@ -2166,59 +2153,47 @@ function AppInner({ onLogout }) {
   }, [])
 
   useEffect(() => {
-    refreshOrgs()
-  }, [refreshOrgs])
+    refreshProjects()
+  }, [refreshProjects])
 
-  // Fill the URL with a valid scope once orgs are known, and repair stale
-  // deep links (an org/collection that no longer exists).
+  // Fill the URL with a valid project once the list is known, and repair stale
+  // deep links (a project that no longer exists).
   useEffect(() => {
-    if (!orgs || orgs.length === 0) return
-    const pick = (current, list) => list.some((x) => x.name === current)
-      ? current
-      : list[0]?.name || ''
-    const org = pick(selectedOrg, orgs)
-    const collections = orgs.find((o) => o.name === org)?.collections || []
-    const collection = pick(selectedCollection, collections)
-    if (org === selectedOrg && collection === selectedCollection) return
+    if (!projects || projects.length === 0) return
+    const valid = projects.some((p) => p.name === selectedProject)
+    const project = valid ? selectedProject : projects[0].name
+    if (project === selectedProject) return
     const next = new URLSearchParams(params)
-    if (org) next.set('org', org)
-    else next.delete('org')
-    if (collection) next.set('collection', collection)
-    else next.delete('collection')
+    if (project) next.set('project', project)
+    else next.delete('project')
     setParams(next, { replace: true })
-  }, [orgs, params, selectedOrg, selectedCollection, setParams])
+  }, [projects, params, selectedProject, setParams])
 
-  // Per-collection data: detail, hosts and playbooks. These are also the
-  // source of every dashboard count; there is no stats endpoint at all.
+  // Per-project data: detail, hosts and playbooks. These are also the source
+  // of every dashboard count; there is no stats endpoint at all.
   useEffect(() => {
-    if (!orgs) return undefined
+    if (!projects) return undefined
     let active = true
     ;(async () => {
       try {
-        const pairs = orgs.flatMap((org) =>
-          asArray(org.collections)
-            .filter((coll) => coll?.name)
-            .map((coll) => [org.name, coll.name]),
-        )
-        const entries = await Promise.all(pairs.map(async ([org, collection]) => {
+        const entries = await Promise.all(projects.map(async (project) => {
           const [detailRes, hostsRes, playbooksRes] = await Promise.all([
-            fetch(collectionPath(org, collection)),
-            fetch(collectionPath(org, collection, 'hosts')),
-            fetch(collectionPath(org, collection, 'playbooks')),
+            fetch(projectPath(project.name)),
+            fetch(projectPath(project.name, 'hosts')),
+            fetch(projectPath(project.name, 'playbooks')),
           ])
           if (!detailRes.ok || !hostsRes.ok || !playbooksRes.ok) {
             throw new Error(`HTTP ${detailRes.status}/${hostsRes.status}/${playbooksRes.status}`)
           }
-          return [`${org}/${collection}`, {
-            org,
-            collection,
+          return [project.name, {
+            project: project.name,
             detail: asObject(await detailRes.json()),
             hosts: normalizeHosts(await hostsRes.json()),
             playbooks: normalizePlaybooks(await playbooksRes.json()),
           }]
         }))
         if (active) {
-          setCollectionData(Object.fromEntries(entries))
+          setProjectData(Object.fromEntries(entries))
           setError(null)
         }
       } catch (err) {
@@ -2226,14 +2201,12 @@ function AppInner({ onLogout }) {
       }
     })()
     return () => { active = false }
-  }, [orgs])
+  }, [projects])
 
-  const setScope = (org, collection) => {
+  const setScope = (project) => {
     const next = new URLSearchParams(params)
-    if (org) next.set('org', org)
-    else next.delete('org')
-    if (collection) next.set('collection', collection)
-    else next.delete('collection')
+    if (project) next.set('project', project)
+    else next.delete('project')
     next.delete('playbook')
     next.delete('host')
     next.delete('match')
@@ -2257,20 +2230,18 @@ function AppInner({ onLogout }) {
   }, [setParams])
 
   // Navigation keeps the current scope so switching sections does not lose
-  // the selected collection.
+  // the selected project.
   const withScope = (path) => `${path}${location.search || ''}`
   const hostHrefForPlaybook = (name) => {
     const next = new URLSearchParams()
-    if (selectedOrg) next.set('org', selectedOrg)
-    if (selectedCollection) next.set('collection', selectedCollection)
+    if (selectedProject) next.set('project', selectedProject)
     if (name) next.set('playbook', name)
     const query = next.toString()
     return `/hosts${query ? `?${query}` : ''}`
   }
   const runHref = (run, { playbook: pb = '', host: h = '' } = {}) => {
     const next = new URLSearchParams()
-    if (selectedOrg) next.set('org', selectedOrg)
-    if (selectedCollection) next.set('collection', selectedCollection)
+    if (selectedProject) next.set('project', selectedProject)
     if (pb) next.set('playbook', pb)
     if (h) next.set('host', h)
     const query = next.toString()
@@ -2295,7 +2266,7 @@ function AppInner({ onLogout }) {
     else navigate(target('/'))
   }
 
-  if (orgs === null && !error) {
+  if (projects === null && !error) {
     return (
       <Center h="100vh">
         <Loader />
@@ -2348,9 +2319,8 @@ function AppInner({ onLogout }) {
         <NavbarSegmented
           active={section}
           onSection={goSection}
-          orgs={orgs || []}
-          selectedOrg={selectedOrg}
-          selectedCollection={selectedCollection}
+          projects={projects || []}
+          selectedProject={selectedProject}
           onScopeChange={setScope}
           onLogout={onLogout}
           collapsed={navCollapsed}
@@ -2364,7 +2334,7 @@ function AppInner({ onLogout }) {
           )}
 
           <Routes>
-            <Route path="/" element={<Dashboard data={Object.values(collectionData)} />} />
+            <Route path="/" element={<Dashboard data={Object.values(projectData)} />} />
             <Route
               path="/hosts"
               element={
@@ -2389,8 +2359,7 @@ function AppInner({ onLogout }) {
               element={
                 <HostDetailRoute
                   hosts={hosts}
-                  org={selectedOrg}
-                  collection={selectedCollection}
+                  project={selectedProject}
                   playbooks={playbooks}
                   runHref={runHref}
                   loading={hostsPage.loading || !scopeLoaded}
@@ -2402,8 +2371,7 @@ function AppInner({ onLogout }) {
               path="/playbooks"
               element={
                 <PlaybooksView
-                  org={selectedOrg}
-                  collection={selectedCollection}
+                  project={selectedProject}
                   playbooks={playbooks}
                   loading={!scopeLoaded}
                   hostHrefForPlaybook={hostHrefForPlaybook}
@@ -2424,8 +2392,7 @@ function AppInner({ onLogout }) {
               path="/runs/:run"
               element={
                 <RunDetailRoute
-                  org={selectedOrg}
-                  collection={selectedCollection}
+                  project={selectedProject}
                   playbooks={playbooks}
                   loading={playbooksPage.loading || !scopeLoaded}
                   onBack={() => navigate(params.get('host')
@@ -2438,16 +2405,15 @@ function AppInner({ onLogout }) {
               path="/ssh"
               element={
                 <SSHView
-                  key={scopeKey}
-                  org={selectedOrg}
-                  collection={selectedCollection}
+                  key={selectedProject}
+                  project={selectedProject}
                 />
               }
             />
             <Route
               path="/tokens"
               element={
-                <TokensView org={selectedOrg} collection={selectedCollection} />
+                <TokensView project={selectedProject} />
               }
             />
 

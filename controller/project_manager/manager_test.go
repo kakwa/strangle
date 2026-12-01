@@ -1,4 +1,4 @@
-package collection_manager
+package project_manager
 
 import (
 	"context"
@@ -110,26 +110,25 @@ func newOrigin(t *testing.T) (string, map[string]string) {
 	return origin, map[string]string{"main": mainHead, "feature": featureHead}
 }
 
-// newFixture builds the origin plus a Manager for a git-backed target "one"
+// newFixture builds the origin plus a Manager for a git-backed project "one"
 // checked out next to the origin. It returns the manager, the origin path
 // and the branch heads.
 func newFixture(t *testing.T) (*Manager, string, map[string]string) {
 	t.Helper()
 	origin, revs := newOrigin(t)
 	checkoutDir := filepath.Join(t.TempDir(), "checkout")
-	targets := []cfg.TargetConfig{{
+	projects := []cfg.ProjectConfig{{
 		Name:       "one",
-		Org:        "lab",
 		Path:       checkoutDir,
 		Git:        cfg.GitConfig{URL: origin, Branch: "main"},
 		WorkingDir: checkoutDir,
 	}}
-	m := New(targets, zap.NewNop())
+	m := New(projects, zap.NewNop())
 	return m, origin, revs
 }
 
 func TestNewAndTargets(t *testing.T) {
-	m := New([]cfg.TargetConfig{
+	m := New([]cfg.ProjectConfig{
 		{Name: "b", Path: "/b"},
 		{Name: "a", Path: "/a", Git: cfg.GitConfig{URL: "https://example.com/a.git"}},
 	}, zap.NewNop())
@@ -137,49 +136,46 @@ func TestNewAndTargets(t *testing.T) {
 	if !m.HasGit() {
 		t.Error("HasGit() = false, want true")
 	}
-	got := m.Targets()
+	got := m.Projects()
 	if len(got) != 2 || got[0].Name != "a" || got[1].Name != "b" {
-		t.Errorf("Targets() = %+v, want sorted [a b]", got)
+		t.Errorf("Projects() = %+v, want sorted [a b]", got)
 	}
-	if _, ok := m.Target("b"); !ok {
-		t.Error("Target(b) = not found")
+	if _, ok := m.Project("b"); !ok {
+		t.Error("Project(b) = not found")
 	}
-	if _, ok := m.Target("nope"); ok {
-		t.Error("Target(nope) = found, want not found")
+	if _, ok := m.Project("nope"); ok {
+		t.Error("Project(nope) = found, want not found")
 	}
 
-	plain := New([]cfg.TargetConfig{{Name: "a", Path: "/a"}}, zap.NewNop())
+	plain := New([]cfg.ProjectConfig{{Name: "a", Path: "/a"}}, zap.NewNop())
 	if plain.HasGit() {
-		t.Error("HasGit() = true for a non-git target")
+		t.Error("HasGit() = true for a non-git project")
 	}
 }
 
 func TestInitialSync(t *testing.T) {
 	m, origin, revs := newFixture(t)
-	// A second git target whose repository does not exist.
-	extra := []cfg.TargetConfig{
+	// A second git project whose repository does not exist.
+	extra := []cfg.ProjectConfig{
 		{Name: "bad", Path: filepath.Join(t.TempDir(), "checkout"), Git: cfg.GitConfig{URL: filepath.Join(t.TempDir(), "missing.git"), Branch: "main"}, WorkingDir: t.TempDir()},
 	}
-	m = New(append(m.Targets(), extra...), zap.NewNop())
+	m = New(append(m.Projects(), extra...), zap.NewNop())
 
 	err := m.InitialSync(context.Background())
 	if err == nil {
-		t.Fatal("InitialSync() error = nil, want the bad target's failure")
+		t.Fatal("InitialSync() error = nil, want the bad project's failure")
 	}
 	if !strings.Contains(err.Error(), "bad") {
-		t.Errorf("InitialSync() error = %v, want it to name the failing target", err)
+		t.Errorf("InitialSync() error = %v, want it to name the failing project", err)
 	}
 
-	// The good target was loaded despite the other failing.
-	tgt, ok := m.Target("one")
+	// The good project was loaded despite the other failing.
+	tgt, ok := m.Project("one")
 	if !ok {
-		t.Fatal("Target(one) = not found")
+		t.Fatal("Project(one) = not found")
 	}
 	if len(tgt.Playbooks) != 1 || tgt.Playbooks[0].Name != "site" {
-		t.Errorf("good target playbooks = %+v, want [site]", tgt.Playbooks)
-	}
-	if tgt.Org != "lab" {
-		t.Errorf("Org = %q, want lab (preserved across sync)", tgt.Org)
+		t.Errorf("good project playbooks = %+v, want [site]", tgt.Playbooks)
 	}
 
 	st, ok := m.GitStatus("one")
@@ -190,7 +186,7 @@ func TestInitialSync(t *testing.T) {
 
 func TestSyncUnknownAndNotGit(t *testing.T) {
 	m, _, _ := newFixture(t)
-	plain := New(append(m.Targets(), cfg.TargetConfig{Name: "local", Path: t.TempDir()}), zap.NewNop())
+	plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: t.TempDir()}), zap.NewNop())
 
 	_, _, err := plain.Sync(context.Background(), "ghost", "")
 	if !errors.Is(err, ErrUnknownTarget) {
@@ -217,7 +213,7 @@ func TestSyncBranchSwitch(t *testing.T) {
 		t.Errorf("Sync(feature) = %q %v, want %q true", rev, changed, revs["feature"])
 	}
 
-	tgt, _ := m.Target("one")
+	tgt, _ := m.Project("one")
 	if len(tgt.Playbooks) != 1 || tgt.Playbooks[0].Name != "feature" {
 		t.Fatalf("playbooks after switch = %+v, want [feature]", tgt.Playbooks)
 	}
@@ -285,7 +281,7 @@ func TestSyncReloadFailureKeepsOldPlaybooks(t *testing.T) {
 		t.Fatal("Sync(broken) error = nil, want the strangle.yml load failure")
 	}
 
-	tgt, _ := m.Target("one")
+	tgt, _ := m.Project("one")
 	if len(tgt.Playbooks) != 1 || tgt.Playbooks[0].Name != "site" {
 		t.Errorf("playbooks after failed reload = %+v, want the old [site]", tgt.Playbooks)
 	}
@@ -321,14 +317,14 @@ playbooks:
     playbook: extra.yml
     inventory: inventory.ini
 `
-	tgt, _ := m.Target("one")
+	tgt, _ := m.Project("one")
 	if err := os.WriteFile(filepath.Join(tgt.Path, "strangle.yml"), []byte(alt), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Reload(); err != nil {
 		t.Fatalf("Reload() error: %v", err)
 	}
-	tgt, _ = m.Target("one")
+	tgt, _ = m.Project("one")
 	if len(tgt.Playbooks) != 2 || tgt.Playbooks[1].Name != "extra" {
 		t.Errorf("playbooks after reload = %+v, want [site extra]", tgt.Playbooks)
 	}
@@ -340,14 +336,14 @@ func TestReloadFailureKeepsOldPlaybooks(t *testing.T) {
 		t.Fatalf("InitialSync() error: %v", err)
 	}
 
-	tgt, _ := m.Target("one")
+	tgt, _ := m.Project("one")
 	if err := os.WriteFile(filepath.Join(tgt.Path, "strangle.yml"), []byte("working_dir: x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Reload(); err == nil {
 		t.Fatal("Reload() error = nil, want the load failure")
 	}
-	tgt, _ = m.Target("one")
+	tgt, _ = m.Project("one")
 	if len(tgt.Playbooks) != 1 || tgt.Playbooks[0].Name != "site" {
 		t.Errorf("playbooks after failed reload = %+v, want the old [site]", tgt.Playbooks)
 	}

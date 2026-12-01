@@ -39,28 +39,27 @@ func sshKeyFingerprint(priv, passphrase string) string {
 
 // ListSSHKeys godoc
 //
-// @ID      get_orgs_org_collections_collection_ssh_keys
-// @Summary List the SSH private keys stored for a collection
+// @ID      get_projects_project_ssh_keys
+// @Summary List the SSH private keys stored for a project
 // @Tags    ssh_keys
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
 // @Success 200 {object} sshKeyListResponse "Stored keys (material is never returned)"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/ssh-keys [get]
+// @Failure 404 {object} apiError "unknown project"
+// @Router  /api/v1/projects/{project}/ssh-keys [get]
 func (a *API) ListSSHKeys(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireCollection(c); err != nil {
+	if _, err := a.requireProject(c); err != nil {
 		return err
 	}
-	id, err := a.Store.CollectionID(r.Context(), c.Param("org"), c.Param("collection"))
+	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -88,25 +87,24 @@ func (a *API) ListSSHKeys(c *echo.Context) error {
 
 // CreateSSHKey godoc
 //
-// @ID      post_orgs_org_collections_collection_ssh_keys
-// @Summary Store an SSH private key for a collection
+// @ID      post_projects_project_ssh_keys
+// @Summary Store an SSH private key for a project
 // @Tags    ssh_keys
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   request body sshKeyCreateRequest true "key details"
 // @Success 201 {object} sshKeyInfo "Created"
 // @Failure 400 {object} apiError "invalid request or unparseable key"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection"
+// @Failure 404 {object} apiError "unknown project"
 // @Failure 409 {object} apiError "key name already exists"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/ssh-keys [post]
+// @Router  /api/v1/projects/{project}/ssh-keys [post]
 func (a *API) CreateSSHKey(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireCollection(c); err != nil {
+	if _, err := a.requireProject(c); err != nil {
 		return err
 	}
 	var req sshKeyCreateRequest
@@ -117,19 +115,19 @@ func (a *API) CreateSSHKey(c *echo.Context) error {
 		return apiStatus(http.StatusBadRequest, errors.New("name and private_key are required"))
 	}
 	// Reject material the workers could not use, so a bad key never sits in
-	// the store turning every dial of the collection into a failure.
+	// the store turning every dial of the project into a failure.
 	fingerprint := sshKeyFingerprint(req.PrivateKey, req.Passphrase)
 	if fingerprint == "" {
 		return apiStatus(http.StatusBadRequest, errors.New("private_key is not a parseable SSH private key"))
 	}
-	id, err := a.Store.CollectionID(r.Context(), c.Param("org"), c.Param("collection"))
+	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	key := store.SSHKeyRecord{CollectionID: id, Name: req.Name, PrivateKey: req.PrivateKey, Passphrase: req.Passphrase}
+	key := store.SSHKeyRecord{ProjectID: id, Name: req.Name, PrivateKey: req.PrivateKey, Passphrase: req.Passphrase}
 	if err := a.Store.AddSSHKey(r.Context(), key); err != nil {
 		if errors.Is(err, store.ErrSSHKeyExists) {
 			return apiStatus(http.StatusConflict, err)
@@ -138,33 +136,32 @@ func (a *API) CreateSSHKey(c *echo.Context) error {
 	}
 	if a.AuthLogger != nil {
 		a.AuthLogger.Infow("SSH key stored",
-			"org", c.Param("org"), "collection", c.Param("collection"), "key", req.Name)
+			"project", c.Param("project"), "key", req.Name)
 	}
 	return c.JSON(http.StatusCreated, sshKeyInfo{Name: req.Name, Fingerprint: fingerprint})
 }
 
 // DeleteSSHKey godoc
 //
-// @ID      delete_orgs_org_collections_collection_ssh_keys_name
-// @Summary Remove a stored SSH private key from a collection
+// @ID      delete_projects_project_ssh_keys_name
+// @Summary Remove a stored SSH private key from a project
 // @Tags    ssh_keys
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   name path string true "Key name"
 // @Success 204 {string} string "Removed"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection or key"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/ssh-keys/{name} [delete]
+// @Failure 404 {object} apiError "unknown project or key"
+// @Router  /api/v1/projects/{project}/ssh-keys/{name} [delete]
 func (a *API) DeleteSSHKey(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireCollection(c); err != nil {
+	if _, err := a.requireProject(c); err != nil {
 		return err
 	}
-	id, err := a.Store.CollectionID(r.Context(), c.Param("org"), c.Param("collection"))
+	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)

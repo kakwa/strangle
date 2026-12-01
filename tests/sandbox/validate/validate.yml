@@ -1,12 +1,12 @@
 ---
-# Validates a Landlock-sandboxed collection worker:
-#   - the collection's own files are readable
-#   - a sibling collection's secret is not readable
-#   - the collection checkout is not writable
+# Validates a Landlock-sandboxed project worker:
+#   - the project's own files are readable
+#   - a sibling project's secret is not readable
+#   - the project checkout is not writable
 #   - the worker's private scratch directory is writable
 #
 # See README.md in this directory for setup.
-- name: Validate collection sandboxing
+- name: Validate project sandboxing
   hosts: localhost
   gather_facts: false
   connection: local
@@ -15,7 +15,7 @@
     neighbor_secret: "{{ lookup('env', 'STRANGLE_VALIDATE_NEIGHBOR') }}"
     scratch_dir: "{{ lookup('env', 'ANSIBLE_LOCAL_TEMP') }}"
   tasks:
-    - name: The collection can read its own secret
+    - name: The project can read its own secret
       ansible.builtin.slurp:
         src: "{{ own_secret }}"
       register: own
@@ -25,34 +25,34 @@
         that:
           - "'validation-secret' in (own.content | b64decode)"
 
-    - name: A sibling collection's secret path is configured
+    - name: A sibling project's secret path is configured
       ansible.builtin.assert:
         that:
           - neighbor_secret != ''
         fail_msg: >-
           Set STRANGLE_VALIDATE_NEIGHBOR to an absolute path to a secret in
-          another collection before running this playbook.
+          another project before running this playbook.
 
-    - name: Try to read the sibling collection's secret
+    - name: Try to read the sibling project's secret
       ansible.builtin.slurp:
         src: "{{ neighbor_secret }}"
       register: neighbor
       ignore_errors: true
 
-    - name: The sibling collection's secret is not readable
+    - name: The sibling project's secret is not readable
       ansible.builtin.assert:
         that:
           - neighbor.failed | default(false)
         fail_msg: "The sandbox allowed reading {{ neighbor_secret }}"
 
-    - name: Try to write into the collection checkout
+    - name: Try to write into the project checkout
       ansible.builtin.copy:
         content: "sandbox validation\n"
         dest: "{{ playbook_dir }}/.sandbox-write-test"
       register: checkout_write
       ignore_errors: true
 
-    - name: The collection checkout is read-only
+    - name: The project checkout is read-only
       ansible.builtin.assert:
         that:
           - checkout_write.failed | default(false)

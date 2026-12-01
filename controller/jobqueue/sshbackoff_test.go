@@ -19,8 +19,8 @@ type stubBackend struct {
 	staleCall int
 }
 
-func (b *stubBackend) EnqueueRun(_ context.Context, target, playbook string, _ uint64, _ bool) (string, error) {
-	b.enqueued = append(b.enqueued, target+"/"+playbook)
+func (b *stubBackend) EnqueueRun(_ context.Context, project, playbook string, _ uint64, _ bool) (string, error) {
+	b.enqueued = append(b.enqueued, project+"/"+playbook)
 	return "1", nil
 }
 
@@ -50,7 +50,7 @@ func TestScheduledRunAllowedUsesSSHBackoff(t *testing.T) {
 		t.Fatal("scheduled run should be paused after an SSH failure")
 	}
 	if !c.ScheduledRunAllowed("other", "bootstrap") {
-		t.Fatal("backoff must be scoped to one target/playbook pair")
+		t.Fatal("backoff must be scoped to one project/playbook pair")
 	}
 
 	c.clearSSHBackoff("demo", "bootstrap")

@@ -45,7 +45,7 @@ func TestResultsUseGormTables(t *testing.T) {
 	sqlDB := testutil.SQLDB(t, dsn)
 
 	apr := ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{testTarget(t.TempDir())},
+		[]cfg.ProjectConfig{testTarget(t.TempDir())},
 		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
 			return result, nil
 		}),
@@ -56,7 +56,7 @@ func TestResultsUseGormTables(t *testing.T) {
 	}
 
 	var runID uint64
-	if err := sqlDB.QueryRowContext(ctx, `SELECT id FROM runs WHERE target = $1 AND playbook = $2`, "prod", "site").Scan(&runID); err != nil {
+	if err := sqlDB.QueryRowContext(ctx, `SELECT id FROM runs WHERE project = $1 AND playbook = $2`, "prod", "site").Scan(&runID); err != nil {
 		t.Fatalf("read run: %v", err)
 	}
 	for _, tc := range []struct {

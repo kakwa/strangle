@@ -1,6 +1,6 @@
 // The playbook job queue uses River. PostgreSQL is the production backend;
 // SQLite (experimental in River) is supported for local runs and demos. The
-// scheduler enqueues one job per (target, playbook) pair; a River client in the
+// scheduler enqueues one job per (project, playbook) pair; a River client in the
 // master process consumes them and dispatches each run to the worker pool,
 // with at most as many concurrent runs as there are worker processes.
 package jobqueue
@@ -48,7 +48,7 @@ const (
 	// regardless, so this only bounds immediate re-runs.
 	maxAttempts = 3
 
-	// SSH failures pause scheduled runs of the same target/playbook instead of
+	// SSH failures pause scheduled runs of the same project/playbook instead of
 	// retrying a host that is still unreachable. The delay doubles on each
 	// consecutive failure and is capped at sshBackoffMax.
 	sshBackoffBase = time.Minute
@@ -63,9 +63,9 @@ const (
 
 // PlaybookRunArgs is the payload of one playbook run job.
 type PlaybookRunArgs struct {
-	// Target is the collection target name.
-	Target string `json:"target"`
-	// Playbook is the job name within the target (strangle.yml name).
+	// Project is the project project name.
+	Project string `json:"project"`
+	// Playbook is the job name within the project (strangle.yml name).
 	Playbook string `json:"playbook"`
 	// RunID is the store run this job executes. Empty for legacy callers.
 	RunID uint64 `json:"run_id,omitempty"`
@@ -79,24 +79,24 @@ func (PlaybookRunArgs) Kind() string { return jobKind }
 // PlaybookWorker works playbook run jobs.
 type PlaybookWorker struct {
 	river.WorkerDefaults[PlaybookRunArgs]
-	// Run executes the named playbook of the named target and records its
+	// Run executes the named playbook of the named project and records its
 	// result. In production it is the applier's Trigger.
-	Run func(ctx context.Context, target, playbook string) error
+	Run func(ctx context.Context, project, playbook string) error
 	// RunWithID is the production variant: it receives the store run ID and
 	// the check-mode flag so the applier updates the record created at
 	// enqueue time and builds the right ansible-playbook arguments.
-	RunWithID func(ctx context.Context, target, playbook string, runID uint64, check bool) error
+	RunWithID func(ctx context.Context, project, playbook string, runID uint64, check bool) error
 }
 
 // Work implements river.Worker.
 func (w *PlaybookWorker) Work(ctx context.Context, job *river.Job[PlaybookRunArgs]) error {
 	if w.RunWithID != nil {
-		return w.RunWithID(ctx, job.Args.Target, job.Args.Playbook, job.Args.RunID, job.Args.Check)
+		return w.RunWithID(ctx, job.Args.Project, job.Args.Playbook, job.Args.RunID, job.Args.Check)
 	}
 	if w.Run == nil {
 		return fmt.Errorf("riverqueue: worker has no run function")
 	}
-	return w.Run(ctx, job.Args.Target, job.Args.Playbook)
+	return w.Run(ctx, job.Args.Project, job.Args.Playbook)
 }
 
 // backend is the common surface of the PostgreSQL and SQLite River clients.
@@ -109,7 +109,7 @@ type backend interface {
 	Close()
 }
 
-// sshFailureState is the backoff attached to one target/playbook pair.
+// sshFailureState is the backoff attached to one project/playbook pair.
 type sshFailureState struct {
 	count int
 	until time.Time
@@ -129,7 +129,7 @@ type Client struct {
 // A postgres:// DSN selects PostgreSQL; anything else selects SQLite. The
 // logger is dedicated to River's own logs and may use a different level from
 // strangle's main logger.
-func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Context, target, playbook string, runID uint64, check bool) error, riverLogger *zap.Logger) (*Client, error) {
+func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Context, project, playbook string, runID uint64, check bool) error, riverLogger *zap.Logger) (*Client, error) {
 	// River logs through slog; the adapter writes to a zap core that already
 	// carries the component field, so every River entry is tagged too.
 	sugared := logging.WithComponent(riverLogger, logging.ComponentRiverQueue)
@@ -142,24 +142,24 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 	}
 
 	var queue *Client
-	runWithResult := func(ctx context.Context, target, playbook string, runID uint64, check bool) error {
-		err := run(ctx, target, playbook, runID, check)
+	runWithResult := func(ctx context.Context, project, playbook string, runID uint64, check bool) error {
+		err := run(ctx, project, playbook, runID, check)
 		if queue == nil {
 			return err
 		}
 		switch {
 		case err == nil:
-			queue.clearSSHBackoff(target, playbook)
+			queue.clearSSHBackoff(project, playbook)
 		case errors.Is(err, ansible_playbook_wrapper.ErrSSHConnection):
-			queue.recordSSHFailure(target, playbook)
+			queue.recordSSHFailure(project, playbook)
 		}
 		return err
 	}
 
 	riverWorkers := river.NewWorkers()
-	river.AddWorker(riverWorkers, &PlaybookWorker{RunWithID: func(ctx context.Context, target, playbook string, runID uint64, check bool) error {
+	river.AddWorker(riverWorkers, &PlaybookWorker{RunWithID: func(ctx context.Context, project, playbook string, runID uint64, check bool) error {
 		ctx = ansible_playbook_wrapper.WithCheck(ansible_playbook_wrapper.WithRunID(ctx, runID), check)
-		return runWithResult(ctx, target, playbook, runID, check)
+		return runWithResult(ctx, project, playbook, runID, check)
 	}})
 	conf := &river.Config{
 		JobTimeout:   jobTimeout,
@@ -249,10 +249,10 @@ func (c *Client) CancelStaleRuns(ctx context.Context, maxAge time.Duration) (int
 
 // ScheduledRunAllowed reports whether the scheduler may enqueue a run now.
 // Manual runs bypass this check; only periodic runs observe the SSH backoff.
-func (c *Client) ScheduledRunAllowed(target, playbook string) bool {
+func (c *Client) ScheduledRunAllowed(project, playbook string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	state, ok := c.sshFailures[runKey(target, playbook)]
+	state, ok := c.sshFailures[runKey(project, playbook)]
 	if !ok || state.until.IsZero() {
 		return true
 	}
@@ -260,8 +260,8 @@ func (c *Client) ScheduledRunAllowed(target, playbook string) bool {
 }
 
 // recordSSHFailure grows the pause before the next scheduled attempt.
-func (c *Client) recordSSHFailure(target, playbook string) {
-	key := runKey(target, playbook)
+func (c *Client) recordSSHFailure(project, playbook string) {
+	key := runKey(project, playbook)
 	c.mu.Lock()
 	state := c.sshFailures[key]
 	state.count++
@@ -271,13 +271,13 @@ func (c *Client) recordSSHFailure(target, playbook string) {
 	c.mu.Unlock()
 
 	c.logger.Warnw("ssh connection failed, pausing scheduled runs",
-		"target", target, "playbook", playbook,
+		"project", project, "playbook", playbook,
 		"consecutive_failures", state.count, "backoff", delay.String())
 }
 
 // clearSSHBackoff resumes the normal schedule after a successful run.
-func (c *Client) clearSSHBackoff(target, playbook string) {
-	key := runKey(target, playbook)
+func (c *Client) clearSSHBackoff(project, playbook string) {
+	key := runKey(project, playbook)
 	c.mu.Lock()
 	_, ok := c.sshFailures[key]
 	delete(c.sshFailures, key)
@@ -285,7 +285,7 @@ func (c *Client) clearSSHBackoff(target, playbook string) {
 
 	if ok {
 		c.logger.Infow("ssh connection recovered, resuming scheduled runs",
-			"target", target, "playbook", playbook)
+			"project", project, "playbook", playbook)
 	}
 }
 
@@ -303,10 +303,10 @@ func sshBackoffDuration(failures int) time.Duration {
 	return delay
 }
 
-// runKey length-prefixes the target so a target name containing '/' cannot
-// collide with a different target/playbook pair.
-func runKey(target, playbook string) string {
-	return strconv.Itoa(len(target)) + ":" + target + "/" + playbook
+// runKey length-prefixes the project so a project name containing '/' cannot
+// collide with a different project/playbook pair.
+func runKey(project, playbook string) string {
+	return strconv.Itoa(len(project)) + ":" + project + "/" + playbook
 }
 
 // openClient applies River's migrations and creates a client for either driver.
@@ -421,9 +421,9 @@ type pgBackend struct {
 	pool   *pgxpool.Pool
 }
 
-func (b *pgBackend) EnqueueRun(ctx context.Context, target, playbook string, runID uint64, check bool) (string, error) {
+func (b *pgBackend) EnqueueRun(ctx context.Context, project, playbook string, runID uint64, check bool) (string, error) {
 	res, err := b.client.Insert(ctx, PlaybookRunArgs{
-		Target: target, Playbook: playbook, RunID: runID, Check: check,
+		Project: project, Playbook: playbook, RunID: runID, Check: check,
 	}, &river.InsertOpts{Queue: QueueName})
 	if err != nil {
 		return "", err
@@ -463,9 +463,9 @@ type sqliteBackend struct {
 	db     *sql.DB
 }
 
-func (b *sqliteBackend) EnqueueRun(ctx context.Context, target, playbook string, runID uint64, check bool) (string, error) {
+func (b *sqliteBackend) EnqueueRun(ctx context.Context, project, playbook string, runID uint64, check bool) (string, error) {
 	res, err := b.client.Insert(ctx, PlaybookRunArgs{
-		Target: target, Playbook: playbook, RunID: runID, Check: check,
+		Project: project, Playbook: playbook, RunID: runID, Check: check,
 	}, &river.InsertOpts{Queue: QueueName})
 	if err != nil {
 		return "", err
@@ -499,11 +499,11 @@ func (b *sqliteBackend) Start(ctx context.Context) error { return b.client.Start
 func (b *sqliteBackend) Stop(ctx context.Context) error  { return b.client.Stop(ctx) }
 func (b *sqliteBackend) Close()                          { b.db.Close() }
 
-// EnqueueRun adds a job that runs the named playbook of the named target. It
+// EnqueueRun adds a job that runs the named playbook of the named project. It
 // returns the River job ID, and carries runID in the payload so the worker can
 // mark that run record as running.
-func (c *Client) EnqueueRun(ctx context.Context, target, playbook string, runID uint64, check bool) (string, error) {
-	return c.backend.EnqueueRun(ctx, target, playbook, runID, check)
+func (c *Client) EnqueueRun(ctx context.Context, project, playbook string, runID uint64, check bool) (string, error) {
+	return c.backend.EnqueueRun(ctx, project, playbook, runID, check)
 }
 
 // CancelRun marks a queued or running job as canceled. River cancels the

@@ -16,9 +16,10 @@ import (
 	"go.uber.org/zap"
 )
 
-// orgTargets has two configured collections: "home" in the default org and
-// "edge" in "lab". Several tests check that they cannot leak into each other.
-var orgTargets = []cfg.TargetConfig{
+// testProjects is the standard test configuration: two server-global
+// projects, "home" and "edge". Several tests check that their data does not
+// leak into each other.
+var testProjects = []cfg.ProjectConfig{
 	{
 		Name: "home",
 		Playbooks: []cfg.PlaybookConfig{
@@ -28,24 +29,24 @@ var orgTargets = []cfg.TargetConfig{
 	},
 	{
 		Name: "edge",
-		Org:  "lab",
 		Playbooks: []cfg.PlaybookConfig{
 			{Name: "site", Playbook: "site.yml", Inventory: "inventory.ini"},
 		},
 	},
 }
 
-func newOrgServer(st store.Store) *api.Server {
-	apr := ansible_playbook_wrapper.NewAnsible(orgTargets, stubExecutor{}, st, zap.NewNop())
+// newProjectServer builds a server with both test projects over the store.
+func newProjectServer(st store.Store) *api.Server {
+	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
 	return api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop())
 }
 
-// seedRunAt persists one successful run for a collection/playbook/host triple.
-func seedRunAt(t *testing.T, st store.Store, target, playbook, host string, started time.Time) {
+// seedRunAt persists one successful run for a project/playbook/host triple.
+func seedRunAt(t *testing.T, st store.Store, project, playbook, host string, started time.Time) {
 	t.Helper()
 	if err := st.SaveRun(context.Background(), store.RunInput{
 		Run: store.RunRecord{
-			Target: target, Playbook: playbook, StartedAt: started,
+			Project: project, Playbook: playbook, StartedAt: started,
 			FinishedAt: started.Add(time.Second), Success: true, Hosts: 1,
 		},
 		Hosts: []store.HostRunRecord{{Host: host, Status: "ok", Ok: 1}},
@@ -72,26 +73,29 @@ func TestVersionedRoutesAndFlatAliases(t *testing.T) {
 		t.Fatalf("GET /api/v1/openapi.json: status = %d, body %s", rec.Code, rec.Body.String())
 	}
 
-	// Every flat alias of a versioned endpoint, and every removed endpoint,
-	// must fall through to the SPA instead of answering as an API route.
+	// Every flat alias of a versioned endpoint, every org-era route and
+	// every removed endpoint must fall through to the SPA instead of
+	// answering as an API route.
 	for _, path := range []string{
 		"/api/health", "/api/me", "/api/login", "/api/logout",
 		"/api/runs", "/api/v1/runs", "/api/run", "/api/v1/run",
 		"/api/stats", "/api/v1/stats", "/api/hosts", "/api/v1/hosts",
 		"/api/playbooks", "/api/workers", "/api/sync", "/api/v1/sync",
 		"/api/hostkeys", "/api/v1/hostkeys", "/api/ssh/stats", "/api/hostkeys/accept",
-		"/api/v1/orgs/default/collections/home/runs",
-		"/api/v1/orgs/default/collections/home/stats",
-		"/api/v1/orgs/default/collections/home/ssh/stats",
+		"/api/v1/orgs",
+		"/api/v1/orgs/default/projects/home/runs",
+		"/api/v1/orgs/default/projects/home/stats",
+		"/api/v1/orgs/default/projects/home/ssh/stats",
 	} {
 		assertAPIGone(t, doGet(t, s, path), "GET "+path)
 	}
 	for _, path := range []string{
 		"/api/run", "/api/v1/run", "/api/sync", "/api/v1/sync",
-		"/api/v1/orgs/default/collections/home/run",
-		"/api/v1/orgs/default/collections/home/sync",
-		"/api/v1/orgs/default/collections/home/hostkeys/accept",
-		"/api/v1/orgs/default/collections/home/hostkeys/reject",
+		"/api/v1/orgs",
+		"/api/v1/orgs/default/projects/home/run",
+		"/api/v1/orgs/default/projects/home/sync",
+		"/api/v1/orgs/default/projects/home/hostkeys/accept",
+		"/api/v1/orgs/default/projects/home/hostkeys/reject",
 	} {
 		assertAPIGone(t, postJSON(t, s, path, `{}`, nil), "POST "+path)
 	}
@@ -118,107 +122,72 @@ func TestOpenAPISpecIsVersionedOnly(t *testing.T) {
 		t.Errorf("openapi = %q, want an OpenAPI 3 document", doc.OpenAPI)
 	}
 	for _, path := range []string{
-		"/api/v1/health", "/api/v1/login", "/api/v1/orgs",
-		"/api/v1/orgs/{org}/collections/{collection}/hook",
+		"/api/v1/health", "/api/v1/login",
+		"/api/v1/projects", "/api/v1/projects/{project}",
+		"/api/v1/projects/{project}/hook",
 	} {
 		if _, ok := doc.Paths[path]; !ok {
 			t.Errorf("spec is missing %s", path)
 		}
 	}
-	for _, path := range []string{"/api/health", "/api/runs", "/api/stats"} {
+	for _, path := range []string{"/api/health", "/api/runs", "/api/stats", "/api/v1/orgs"} {
 		if _, ok := doc.Paths[path]; ok {
 			t.Errorf("spec still advertises removed path %s", path)
 		}
 	}
 }
 
-func TestOrgAndCollectionResources(t *testing.T) {
+func TestProjectResources(t *testing.T) {
 	st := testutil.OpenDB(t, "server")
-	s := newOrgServer(st)
+	s := newProjectServer(st)
 
-	rec := doGet(t, s, "/api/v1/orgs")
+	// Both projects are server-global: one flat list, in name order.
+	rec := doGet(t, s, "/api/v1/projects")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/orgs: status = %d, body %s", rec.Code, rec.Body.String())
+		t.Fatalf("GET /api/v1/projects: status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	orgs, _ := decodeList[orgInfo](t, rec.Body.Bytes())
-	if len(orgs) != 2 || orgs[0].Name != cfg.DefaultOrg || orgs[1].Name != "lab" {
-		t.Fatalf("orgs = %+v, want default and lab in order", orgs)
+	projects, _ := decodeList[projectInfo](t, rec.Body.Bytes())
+	if len(projects) != 2 || projects[0].Name != "edge" || projects[1].Name != "home" {
+		t.Fatalf("projects = %+v, want edge and home in order", projects)
 	}
-	if len(orgs[0].Collections) != 1 || orgs[0].Collections[0].Name != "home" {
-		t.Errorf("default collections = %+v, want home", orgs[0].Collections)
-	}
-	if len(orgs[1].Collections) != 1 || orgs[1].Collections[0].Name != "edge" {
-		t.Errorf("lab collections = %+v, want edge", orgs[1].Collections)
+	if len(projects[1].Playbooks) != 2 {
+		t.Errorf("home playbooks = %+v, want two", projects[1].Playbooks)
 	}
 
-	// Creating an org is idempotent-safe: the second request conflicts.
-	rec = postJSON(t, s, "/api/v1/orgs", `{"name":"newco"}`, nil)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("POST org: status = %d, body %s", rec.Code, rec.Body.String())
-	}
-	var created orgInfo
-	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Name != "newco" || len(created.Collections) != 0 {
-		t.Fatalf("created org = %+v (%v), want newco with no collections", created, err)
-	}
-	if rec = postJSON(t, s, "/api/v1/orgs", `{"name":"newco"}`, nil); rec.Code != http.StatusConflict {
-		t.Errorf("duplicate POST org: status = %d, want %d", rec.Code, http.StatusConflict)
-	}
-	for _, body := range []string{`{"name":"bad name"}`, `{}`, `not json`} {
-		if rec = postJSON(t, s, "/api/v1/orgs", body, nil); rec.Code != http.StatusBadRequest {
-			t.Errorf("POST org %s: status = %d, want %d", body, rec.Code, http.StatusBadRequest)
-		}
-	}
-
-	rec = doGet(t, s, "/api/v1/orgs/newco")
+	// The project detail carries its playbooks and its sub-resource links.
+	rec = doGet(t, s, "/api/v1/projects/edge")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET new org: status = %d, body %s", rec.Code, rec.Body.String())
+		t.Fatalf("GET project: status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	rec = doGet(t, s, "/api/v1/orgs/newco/collections")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET new org collections: status = %d, body %s", rec.Code, rec.Body.String())
-	}
-	colls, _ := decodeList[collectionInfo](t, rec.Body.Bytes())
-	if len(colls) != 0 {
-		t.Fatalf("new org collections = %s, want empty", rec.Body.String())
-	}
-
-	rec = doGet(t, s, "/api/v1/orgs/lab/collections/edge")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET collection: status = %d, body %s", rec.Code, rec.Body.String())
-	}
-	var coll struct {
-		Name      string            `json:"name"`
-		Org       string            `json:"org"`
-		Playbooks []playbookInfo    `json:"playbooks"`
+	var detail struct {
+		Name      string         `json:"name"`
+		Playbooks []playbookInfo `json:"playbooks"`
 		Links     map[string]string `json:"links"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &coll); err != nil {
-		t.Fatalf("decode collection: %v", err)
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatalf("decode project: %v", err)
 	}
-	if coll.Name != "edge" || coll.Org != "lab" || len(coll.Playbooks) != 1 {
-		t.Errorf("collection = %+v, want edge in lab with one playbook", coll)
+	if detail.Name != "edge" || len(detail.Playbooks) != 1 {
+		t.Errorf("project = %+v, want edge with one playbook", detail)
 	}
 	wantLinks := map[string]string{
-		"hosts":     "/api/v1/orgs/lab/collections/edge/hosts",
-		"playbooks": "/api/v1/orgs/lab/collections/edge/playbooks",
-		"tokens":    "/api/v1/orgs/lab/collections/edge/tokens",
-		"hook":      "/api/v1/orgs/lab/collections/edge/hook",
+		"hosts":     "/api/v1/projects/edge/hosts",
+		"playbooks": "/api/v1/projects/edge/playbooks",
+		"tokens":    "/api/v1/projects/edge/tokens",
+		"hook":      "/api/v1/projects/edge/hook",
 	}
-	if len(coll.Links) != len(wantLinks) {
-		t.Fatalf("links = %+v, want exactly %+v", coll.Links, wantLinks)
+	if len(detail.Links) != len(wantLinks) {
+		t.Fatalf("links = %+v, want exactly %+v", detail.Links, wantLinks)
 	}
 	for name, want := range wantLinks {
-		if coll.Links[name] != want {
-			t.Errorf("link %q = %q, want %q", name, coll.Links[name], want)
+		if detail.Links[name] != want {
+			t.Errorf("link %q = %q, want %q", name, detail.Links[name], want)
 		}
 	}
 
 	for _, path := range []string{
-		"/api/v1/orgs/nope",
-		"/api/v1/orgs/nope/collections",
-		"/api/v1/orgs/nope/collections/edge",
-		"/api/v1/orgs/default/collections/edge",
-		"/api/v1/orgs/lab/collections/nope",
+		"/api/v1/projects/nope",
+		"/api/v1/projects/nope/hosts",
 	} {
 		if rec := doGet(t, s, path); rec.Code != http.StatusNotFound {
 			t.Errorf("GET %s: status = %d, want 404 (body %s)", path, rec.Code, rec.Body.String())
@@ -226,17 +195,17 @@ func TestOrgAndCollectionResources(t *testing.T) {
 	}
 }
 
-func TestCollectionScopedResources(t *testing.T) {
+func TestProjectScopedResources(t *testing.T) {
 	st := testutil.OpenDB(t, "server")
 	base := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	seedRunAt(t, st, "edge", "site", "web1", base)
 	seedRunAt(t, st, "home", "site", "web1", base.Add(time.Hour))
 	seedRunAt(t, st, "home", "site", "web1", base.Add(2*time.Hour))
 	seedRunAt(t, st, "home", "other", "db1", base.Add(3*time.Hour))
-	// A newer run in a different collection must not consume the scoped
+	// A newer run in a different project must not consume the scoped
 	// endpoint's limit.
 	seedRunAt(t, st, "edge", "site", "web1", base.Add(4*time.Hour))
-	s := newOrgServer(st)
+	s := newProjectServer(st)
 
 	hostNames := func(path string) []string {
 		t.Helper()
@@ -247,30 +216,30 @@ func TestCollectionScopedResources(t *testing.T) {
 		hosts, _ := decodeList[store.HostRecord](t, rec.Body.Bytes())
 		names := make([]string, 0, len(hosts))
 		for _, h := range hosts {
-			if h.Target != "home" && h.Target != "edge" {
-				t.Errorf("host %+v has an unexpected target", h)
+			if h.Project != "home" && h.Project != "edge" {
+				t.Errorf("host %+v has an unexpected project", h)
 			}
-			names = append(names, h.Target+"/"+h.Name)
+			names = append(names, h.Project+"/"+h.Name)
 		}
 		return names
 	}
 
-	homeHosts := hostNames("/api/v1/orgs/default/collections/home/hosts")
+	homeHosts := hostNames("/api/v1/projects/home/hosts")
 	if len(homeHosts) != 2 {
 		t.Errorf("home hosts = %v, want web1 and db1", homeHosts)
 	}
-	edgeHosts := hostNames("/api/v1/orgs/lab/collections/edge/hosts")
+	edgeHosts := hostNames("/api/v1/projects/edge/hosts")
 	if len(edgeHosts) != 1 || edgeHosts[0] != "edge/web1" {
 		t.Errorf("edge hosts = %v, want only edge/web1", edgeHosts)
 	}
 
-	rec := doGet(t, s, "/api/v1/orgs/default/collections/home/playbooks")
+	rec := doGet(t, s, "/api/v1/projects/home/playbooks")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET playbooks: status = %d, body %s", rec.Code, rec.Body.String())
 	}
 	pbs, _ := decodeList[playbookInfo](t, rec.Body.Bytes())
 	if len(pbs) != 2 {
-		t.Fatalf("playbooks = %+v, want two home playbooks and no other collection", pbs)
+		t.Fatalf("playbooks = %+v, want two home playbooks and no other project", pbs)
 	}
 	byName := map[string]playbookInfo{}
 	for _, pb := range pbs {
@@ -295,35 +264,34 @@ func TestCollectionScopedResources(t *testing.T) {
 		runs, _ := decodeList[store.HostRunRecord](t, rec.Body.Bytes())
 		return runs
 	}
-	homeRuns := hostRuns("/api/v1/orgs/default/collections/home/playbooks/site/hosts/web1/runs")
+	homeRuns := hostRuns("/api/v1/projects/home/playbooks/site/hosts/web1/runs")
 	if len(homeRuns) != 2 {
 		t.Fatalf("home site/web1 runs = %+v, want two", homeRuns)
 	}
 	for _, run := range homeRuns {
-		if run.Target != "home" || run.Playbook != "site" || run.Host != "web1" {
+		if run.Project != "home" || run.Playbook != "site" || run.Host != "web1" {
 			t.Errorf("host run = %+v, want home/site/web1", run)
 		}
 	}
-	if got := hostRuns("/api/v1/orgs/default/collections/home/playbooks/site/hosts/web1/runs?limit=1"); len(got) != 1 {
+	if got := hostRuns("/api/v1/projects/home/playbooks/site/hosts/web1/runs?limit=1"); len(got) != 1 {
 		t.Errorf("limit=1: got %d runs, want 1", len(got))
 	}
-	if got := hostRuns("/api/v1/orgs/default/collections/home/playbooks/site/hosts/db1/runs"); len(got) != 0 {
+	if got := hostRuns("/api/v1/projects/home/playbooks/site/hosts/db1/runs"); len(got) != 0 {
 		t.Errorf("db1 under site = %+v, want no runs", got)
 	}
-	edgeRuns := hostRuns("/api/v1/orgs/lab/collections/edge/playbooks/site/hosts/web1/runs")
+	edgeRuns := hostRuns("/api/v1/projects/edge/playbooks/site/hosts/web1/runs")
 	if len(edgeRuns) != 2 {
 		t.Fatalf("edge site/web1 runs = %+v, want two", edgeRuns)
 	}
 	for _, run := range edgeRuns {
-		if run.Target != "edge" || run.Playbook != "site" || run.Host != "web1" {
+		if run.Project != "edge" || run.Playbook != "site" || run.Host != "web1" {
 			t.Errorf("edge host run = %+v, want edge/site/web1", run)
 		}
 	}
 
 	for _, path := range []string{
-		"/api/v1/orgs/default/collections/home/playbooks/nope/hosts/web1/runs",
-		"/api/v1/orgs/default/collections/nope/playbooks/site/hosts/web1/runs",
-		"/api/v1/orgs/lab/collections/home/playbooks/site/hosts/web1/runs",
+		"/api/v1/projects/home/playbooks/nope/hosts/web1/runs",
+		"/api/v1/projects/nope/playbooks/site/hosts/web1/runs",
 	} {
 		if rec := doGet(t, s, path); rec.Code != http.StatusNotFound {
 			t.Errorf("GET %s: status = %d, want 404 (body %s)", path, rec.Code, rec.Body.String())

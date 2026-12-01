@@ -19,7 +19,7 @@ import (
 
 func newPlaybookFileServer(t *testing.T, dir string) *api.Server {
 	t.Helper()
-	targets := []cfg.TargetConfig{{
+	projects := []cfg.ProjectConfig{{
 		Name: "home",
 		Playbooks: []cfg.PlaybookConfig{{
 			Name:       "site",
@@ -29,24 +29,24 @@ func newPlaybookFileServer(t *testing.T, dir string) *api.Server {
 		}},
 	}}
 	st := testutil.OpenDB(t, "playbook-files")
-	apr := ansible_playbook_wrapper.NewAnsible(targets, stubExecutor{}, st, zap.NewNop())
+	apr := ansible_playbook_wrapper.NewAnsible(projects, stubExecutor{}, st, zap.NewNop())
 	return api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop())
 }
 
-func TestCollectionPlaybooksHostCounts(t *testing.T) {
+func TestProjectPlaybooksHostCounts(t *testing.T) {
 	st := testutil.OpenDB(t, "playbook-host-counts")
 	finished := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	if err := st.SaveRun(context.Background(), store.RunInput{
 		Run: store.RunRecord{
-			Target: "home", Playbook: "site", StartedAt: finished.Add(-time.Minute),
+			Project: "home", Playbook: "site", StartedAt: finished.Add(-time.Minute),
 			FinishedAt: finished, Success: false, Hosts: 5, FailedHosts: 2,
 		},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s := newOrgServer(st)
+	s := newProjectServer(st)
 
-	rec := doGet(t, s, "/api/v1/orgs/default/collections/home/playbooks")
+	rec := doGet(t, s, "/api/v1/projects/home/playbooks")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET playbooks: status = %d, body %s", rec.Code, rec.Body.String())
 	}
@@ -73,7 +73,7 @@ func TestPlaybookFile(t *testing.T) {
 	}
 	s := newPlaybookFileServer(t, dir)
 
-	const base = "/api/v1/orgs/default/collections/home/playbooks/site/files/"
+	const base = "/api/v1/projects/home/playbooks/site/files/"
 	for _, tc := range []struct {
 		name, path, wantContent string
 	}{
@@ -115,7 +115,7 @@ func TestPlaybookFile(t *testing.T) {
 	})
 
 	t.Run("unknown playbook", func(t *testing.T) {
-		rec := doGet(t, s, "/api/v1/orgs/default/collections/home/playbooks/ghost/files/playbook")
+		rec := doGet(t, s, "/api/v1/projects/home/playbooks/ghost/files/playbook")
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("status = %d, want 404", rec.Code)
 		}

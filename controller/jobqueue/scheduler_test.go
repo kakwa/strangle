@@ -16,9 +16,9 @@ type callCounter struct {
 
 func newCallCounter() *callCounter { return &callCounter{calls: map[string]int{}} }
 
-func (c *callCounter) run(_ context.Context, target, playbook string) error {
+func (c *callCounter) run(_ context.Context, project, playbook string) error {
 	c.mu.Lock()
-	c.calls[target+"/"+playbook]++
+	c.calls[project+"/"+playbook]++
 	c.mu.Unlock()
 	return nil
 }
@@ -63,9 +63,9 @@ func TestExplicitSchedulesAreIndependent(t *testing.T) {
 	counter := newCallCounter()
 	s := New("@every 1h", func() []Job {
 		return []Job{
-			{Target: "fast", Playbook: "pb", Schedule: "@every 1s"},
-			{Target: "slow", Playbook: "pb", Schedule: "@every 1h"},
-			{Target: "fallback", Playbook: "pb"}, // inherits the 1h fallback
+			{Project: "fast", Playbook: "pb", Schedule: "@every 1s"},
+			{Project: "slow", Playbook: "pb", Schedule: "@every 1h"},
+			{Project: "fallback", Playbook: "pb"}, // inherits the 1h fallback
 		}
 	}, counter.run, zap.NewNop())
 	// Tests can inspect the unexported reconcile interval because they live
@@ -85,7 +85,7 @@ func TestExplicitSchedulesAreIndependent(t *testing.T) {
 func TestFallbackSchedule(t *testing.T) {
 	counter := newCallCounter()
 	s := New("@every 1s", func() []Job {
-		return []Job{{Target: "inherits", Playbook: "pb"}} // no explicit schedule
+		return []Job{{Project: "inherits", Playbook: "pb"}} // no explicit schedule
 	}, counter.run, zap.NewNop())
 	s.reconcileInterval = 10 * time.Millisecond
 	startScheduler(t, s)
@@ -96,7 +96,7 @@ func TestFallbackSchedule(t *testing.T) {
 func TestLiveJobListIsReconciled(t *testing.T) {
 	counter := newCallCounter()
 	var mu sync.Mutex
-	jobs := []Job{{Target: "old", Playbook: "pb", Schedule: "@every 1s"}}
+	jobs := []Job{{Project: "old", Playbook: "pb", Schedule: "@every 1s"}}
 	provider := func() []Job {
 		mu.Lock()
 		defer mu.Unlock()
@@ -113,7 +113,7 @@ func TestLiveJobListIsReconciled(t *testing.T) {
 	startScheduler(t, s)
 	waitFor(t, "the old job to run", func() bool { return counter.count("old/pb") >= 1 })
 
-	setJobs(Job{Target: "new", Playbook: "pb", Schedule: "@every 1s"})
+	setJobs(Job{Project: "new", Playbook: "pb", Schedule: "@every 1s"})
 	waitFor(t, "the new job to run", func() bool { return counter.count("new/pb") >= 1 })
 	oldAtSwitch := counter.count("old/pb")
 	time.Sleep(2 * time.Second)

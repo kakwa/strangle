@@ -28,45 +28,45 @@ var ErrNoPendingHostKey = errors.New("no pending host key")
 var ErrHostKeyFingerprintMismatch = errors.New("host key fingerprint mismatch")
 
 // HostKeyRecord is one SSH host key trusted (or awaiting trust) for a
-// collection. There is at most one row per collection and host: a changed key
+// project. There is at most one row per project and host: a changed key
 // replaces the previous record and must be approved again.
 type HostKeyRecord struct {
-	ID           uint64     `gorm:"primaryKey"`
-	CollectionID uint64     `gorm:"not null;index;uniqueIndex:idx_host_keys_collection_host,priority:1"`
-	Collection   Collection `gorm:"foreignKey:CollectionID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
-	Host         string     `gorm:"size:255;not null;uniqueIndex:idx_host_keys_collection_host,priority:2"`
-	Fingerprint  string     `gorm:"size:255;not null"`
-	PublicKey    string     `gorm:"type:text;not null"`
-	Status       string     `gorm:"size:16;not null"`
-	FirstSeen    time.Time
+	ID          uint64  `gorm:"primaryKey"`
+	ProjectID   uint64  `gorm:"not null;index;uniqueIndex:idx_host_keys_project_host,priority:1"`
+	Project     Project `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
+	Host        string  `gorm:"size:255;not null;uniqueIndex:idx_host_keys_project_host,priority:2"`
+	Fingerprint string  `gorm:"size:255;not null"`
+	PublicKey   string  `gorm:"type:text;not null"`
+	Status      string  `gorm:"size:16;not null"`
+	FirstSeen   time.Time
 }
 
 // TableName pins the table name; gorm's default for HostKeyRecord would be
 // host_key_records.
 func (HostKeyRecord) TableName() string { return "host_keys" }
 
-// ListHostKeys returns every host key of one collection, in host order.
-func (d *DB) ListHostKeys(ctx context.Context, collectionID uint64) ([]HostKeyRecord, error) {
+// ListHostKeys returns every host key of one project, in host order.
+func (d *DB) ListHostKeys(ctx context.Context, projectID uint64) ([]HostKeyRecord, error) {
 	var keys []HostKeyRecord
 	err := d.gdb.WithContext(ctx).
-		Where("collection_id = ?", collectionID).
+		Where("project_id = ?", projectID).
 		Order("host").
 		Find(&keys).Error
 	return keys, err
 }
 
-// SaveHostKey inserts or replaces the record of one host in a collection.
-// The conflict key is (collection_id, host), so a changed key supersedes the
+// SaveHostKey inserts or replaces the record of one host in a project.
+// The conflict key is (project_id, host), so a changed key supersedes the
 // previous trust decision.
 func (d *DB) SaveHostKey(ctx context.Context, key HostKeyRecord) error {
-	if key.CollectionID == 0 || key.Host == "" {
-		return errors.New("host key requires a collection and a host")
+	if key.ProjectID == 0 || key.Host == "" {
+		return errors.New("host key requires a project and a host")
 	}
 	if key.FirstSeen.IsZero() {
 		key.FirstSeen = time.Now().UTC()
 	}
 	err := d.gdb.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "collection_id"}, {Name: "host"}},
+		Columns: []clause.Column{{Name: "project_id"}, {Name: "host"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"fingerprint", "public_key", "status", "first_seen",
 		}),
@@ -79,10 +79,10 @@ func (d *DB) SaveHostKey(ctx context.Context, key HostKeyRecord) error {
 
 // ApproveHostKey moves an outstanding key of one host to approved. An empty
 // fingerprint skips the guard; a non-empty one must match exactly.
-func (d *DB) ApproveHostKey(ctx context.Context, collectionID uint64, host, fingerprint string) error {
+func (d *DB) ApproveHostKey(ctx context.Context, projectID uint64, host, fingerprint string) error {
 	var key HostKeyRecord
 	err := d.gdb.WithContext(ctx).
-		Where("collection_id = ? AND host = ? AND status <> ?", collectionID, host, HostKeyApproved).
+		Where("project_id = ? AND host = ? AND status <> ?", projectID, host, HostKeyApproved).
 		First(&key).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ErrNoPendingHostKey
@@ -108,9 +108,9 @@ func (d *DB) ApproveHostKey(ctx context.Context, collectionID uint64, host, fing
 
 // RejectHostKey removes an outstanding key of one host. Approved keys are
 // never removed here: an operator cannot reject a key already trusted.
-func (d *DB) RejectHostKey(ctx context.Context, collectionID uint64, host string) error {
+func (d *DB) RejectHostKey(ctx context.Context, projectID uint64, host string) error {
 	res := d.gdb.WithContext(ctx).
-		Where("collection_id = ? AND host = ? AND status <> ?", collectionID, host, HostKeyApproved).
+		Where("project_id = ? AND host = ? AND status <> ?", projectID, host, HostKeyApproved).
 		Delete(&HostKeyRecord{})
 	if res.Error != nil {
 		return fmt.Errorf("reject host key %q: %w", host, res.Error)

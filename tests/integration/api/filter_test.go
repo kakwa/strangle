@@ -19,10 +19,10 @@ func TestListMatchFilter(t *testing.T) {
 	seedRunAt(t, st, "home", "site", "web-01", base)
 	seedRunAt(t, st, "home", "site", "web-02", base.Add(time.Hour))
 	seedRunAt(t, st, "home", "other", "db-01", base.Add(2*time.Hour))
-	s := newOrgServer(st)
+	s := newProjectServer(st)
 
 	t.Run("hosts", func(t *testing.T) {
-		rec := doGet(t, s, "/api/v1/orgs/default/collections/home/hosts?limit=1&match=WEB")
+		rec := doGet(t, s, "/api/v1/projects/home/hosts?limit=1&match=WEB")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET hosts: status = %d, body %s", rec.Code, rec.Body.String())
 		}
@@ -41,7 +41,7 @@ func TestListMatchFilter(t *testing.T) {
 			t.Fatalf("links = %+v, want has_more with match preserved", links)
 		}
 
-		rec = doGet(t, s, "/api/v1/orgs/default/collections/home/hosts?match=DB-01")
+		rec = doGet(t, s, "/api/v1/projects/home/hosts?match=DB-01")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET hosts filtered: status = %d, body %s", rec.Code, rec.Body.String())
 		}
@@ -52,7 +52,7 @@ func TestListMatchFilter(t *testing.T) {
 	})
 
 	t.Run("playbooks", func(t *testing.T) {
-		rec := doGet(t, s, "/api/v1/orgs/default/collections/home/playbooks?match=SITE")
+		rec := doGet(t, s, "/api/v1/projects/home/playbooks?match=SITE")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET playbooks: status = %d, body %s", rec.Code, rec.Body.String())
 		}
@@ -72,16 +72,16 @@ func TestHostListIncludesQueuedRun(t *testing.T) {
 	seedRunAt(t, st, "home", "site", "web-01", time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC))
 	if err := st.SaveRun(context.Background(), store.RunInput{
 		Run: store.RunRecord{
-			Target: "home", Playbook: "adhoc", Limit: "web-01",
+			Project: "home", Playbook: "adhoc", Limit: "web-01",
 			StartedAt: time.Date(2026, 11, 24, 13, 0, 0, 0, time.UTC),
 			State:     store.RunStateQueued,
 		},
 	}); err != nil {
 		t.Fatalf("SaveRun(queued): %v", err)
 	}
-	s := newOrgServer(st)
+	s := newProjectServer(st)
 
-	rec := doGet(t, s, "/api/v1/orgs/default/collections/home/hosts?match=web-01")
+	rec := doGet(t, s, "/api/v1/projects/home/hosts?match=web-01")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET hosts: status = %d, body %s", rec.Code, rec.Body.String())
 	}

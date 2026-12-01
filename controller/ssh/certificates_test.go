@@ -237,7 +237,7 @@ func TestManagerExpiryAndEndpointNormalization(t *testing.T) {
 	host, port := startTestSSHServer(t)
 	signer, _ := testSignerFile(t, "id_ed25519")
 	provider := &fakeProvider{signers: []ssh.Signer{signer}, expires: time.Now().Add(time.Hour)}
-	hostKeys, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: cfg.PolicyInsecure}, nil, "", "")
+	hostKeys, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: cfg.PolicyInsecure}, nil, "")
 	if err != nil {
 		t.Fatalf("NewHostKeyStore: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestManagerExpiryAndEndpointNormalization(t *testing.T) {
 func TestExpiryKeepsInFlightClientAlive(t *testing.T) {
 	host, port := startTestSSHServer(t)
 	signer, _ := testSignerFile(t, "id_ed25519")
-	hostKeys, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: cfg.PolicyInsecure}, nil, "", "")
+	hostKeys, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: cfg.PolicyInsecure}, nil, "")
 	if err != nil {
 		t.Fatalf("NewHostKeyStore: %v", err)
 	}

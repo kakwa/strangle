@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kakwa/strangle/config"
 	"gorm.io/gorm"
 )
 
@@ -72,18 +73,14 @@ func TestSQLiteRoundTrip(t *testing.T) {
 	t3 := t2.Add(24 * time.Hour)
 
 	// Unique-constraint translation must hold on SQLite as on PostgreSQL.
-	if _, err := d.CreateOrg(ctx, "acme"); err != nil {
-		t.Fatalf("CreateOrg(acme): %v", err)
+	if err := d.SyncProjects(ctx, []cfg.ProjectConfig{{Name: "acme"}}); err != nil {
+		t.Fatalf("SyncProjects: %v", err)
 	}
-	if _, err := d.CreateOrg(ctx, "acme"); !errors.Is(err, gorm.ErrDuplicatedKey) {
-		t.Fatalf("CreateOrg(acme) again: want gorm.ErrDuplicatedKey, got %v", err)
+	if _, err := d.ProjectID(ctx, "acme"); err != nil {
+		t.Fatalf("ProjectID(acme): %v", err)
 	}
-	orgs, err := d.ListOrgs(ctx)
-	if err != nil {
-		t.Fatalf("ListOrgs: %v", err)
-	}
-	if len(orgs) != 2 {
-		t.Fatalf("ListOrgs: want default + acme, got %d orgs", len(orgs))
+	if err := d.gdb.WithContext(ctx).Create(&Project{Name: "acme"}).Error; !errors.Is(err, gorm.ErrDuplicatedKey) {
+		t.Fatalf("duplicate project: want gorm.ErrDuplicatedKey, got %v", err)
 	}
 
 	save := func(rec RunRecord, hosts []HostRunRecord, tasks []TaskStateRecord,
@@ -104,16 +101,16 @@ func TestSQLiteRoundTrip(t *testing.T) {
 
 	// Run 1: two hosts in one context.
 	r1, err := save(
-		RunRecord{Target: "home", Playbook: "site.yml", Inventory: "inv/one",
+		RunRecord{Project: "home", Playbook: "site.yml", Inventory: "inv/one",
 			FinishedAt: t1, DurationMS: 10000, ExitCode: 0, Success: true,
 			Hosts: 2, ChangedHosts: 1},
 		[]HostRunRecord{
-			{Target: "home", Host: "web1", Status: "changed", Ok: 10, Changed: 3},
-			{Target: "home", Host: "db1", Status: "ok", Ok: 10},
+			{Project: "home", Host: "web1", Status: "changed", Ok: 10, Changed: 3},
+			{Project: "home", Host: "db1", Status: "ok", Ok: 10},
 		},
 		[]TaskStateRecord{
-			{Target: "home", Host: "web1", Task: "install nginx", Status: "changed", LastRunAt: t1, LastDiff: "+nginx"},
-			{Target: "home", Host: "db1", Task: "start postgres", Status: "ok", LastRunAt: t1},
+			{Project: "home", Host: "web1", Task: "install nginx", Status: "changed", LastRunAt: t1, LastDiff: "+nginx"},
+			{Project: "home", Host: "db1", Task: "start postgres", Status: "ok", LastRunAt: t1},
 		},
 		map[string]json.RawMessage{"web1": json.RawMessage(`{"os":"linux"}`)},
 	)
@@ -123,9 +120,9 @@ func TestSQLiteRoundTrip(t *testing.T) {
 
 	// Run 2: same hostname, different playbook context, with refreshed facts.
 	r2, err := save(
-		RunRecord{Target: "home", Playbook: "site2.yml", Inventory: "inv/two",
+		RunRecord{Project: "home", Playbook: "site2.yml", Inventory: "inv/two",
 			FinishedAt: t2, DurationMS: 5000, ExitCode: 0, Success: true, Hosts: 1},
-		[]HostRunRecord{{Target: "home", Host: "web1", Status: "ok", Ok: 5}},
+		[]HostRunRecord{{Project: "home", Host: "web1", Status: "ok", Ok: 5}},
 		nil,
 		map[string]json.RawMessage{"web1": json.RawMessage(`{"os":"linux","kernel":"6.1"}`)},
 	)
@@ -136,12 +133,12 @@ func TestSQLiteRoundTrip(t *testing.T) {
 	// Run 3: back in run 1's context; only db1 answers the recap, so web1's
 	// state is left untouched.
 	r3, err := save(
-		RunRecord{Target: "home", Playbook: "site.yml", Inventory: "inv/one",
+		RunRecord{Project: "home", Playbook: "site.yml", Inventory: "inv/one",
 			FinishedAt: t3, DurationMS: 7000, ExitCode: 2, Success: false,
 			Hosts: 1, FailedHosts: 1},
-		[]HostRunRecord{{Target: "home", Host: "db1", Status: "failed", Ok: 4, Failed: 1}},
+		[]HostRunRecord{{Project: "home", Host: "db1", Status: "failed", Ok: 4, Failed: 1}},
 		[]TaskStateRecord{
-			{Target: "home", Host: "db1", Task: "migrate schema", Status: "failed", LastRunAt: t3, LastError: "boom"},
+			{Project: "home", Host: "db1", Task: "migrate schema", Status: "failed", LastRunAt: t3, LastError: "boom"},
 		},
 		nil,
 	)
@@ -166,12 +163,12 @@ func TestSQLiteRoundTrip(t *testing.T) {
 		t.Fatalf("ListHosts: %v", err)
 	}
 	if len(hosts) != 2 {
-		t.Fatalf("ListHosts: want 2 (one row per target+hostname), got %d: %+v", len(hosts), hosts)
+		t.Fatalf("ListHosts: want 2 (one row per project+hostname), got %d: %+v", len(hosts), hosts)
 	}
 	byName := map[string]HostRecord{}
 	for _, h := range hosts {
-		if h.Target != "home" {
-			t.Fatalf("ListHosts: host %s has target %q, want home", h.Name, h.Target)
+		if h.Project != "home" {
+			t.Fatalf("ListHosts: host %s has project %q, want home", h.Name, h.Project)
 		}
 		byName[h.Name] = h
 	}
@@ -288,7 +285,7 @@ func TestSaveRunRetryIsIdempotent(t *testing.T) {
 	defer d.Close()
 
 	run := RunRecord{
-		Target: "home", Playbook: "site.yml", FinishedAt: time.Now().UTC(),
+		Project: "home", Playbook: "site.yml", FinishedAt: time.Now().UTC(),
 		ExitCode: 2, Success: false, Hosts: 2,
 	}
 	if err := d.CreateRun(ctx, &run); err != nil {

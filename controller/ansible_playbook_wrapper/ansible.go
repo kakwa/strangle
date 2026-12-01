@@ -22,7 +22,7 @@ import (
 // interpreter (setup, transport or a closed worker). The master's worker pool
 // implements it; tests can provide their own.
 type Executor interface {
-	RunPlaybook(ctx context.Context, collection, scope, workingDir string, args ...string) (Result, error)
+	RunPlaybook(ctx context.Context, project, scope, workingDir string, args ...string) (Result, error)
 }
 
 type runIDKey struct{}
@@ -65,70 +65,69 @@ func limitFrom(ctx context.Context) string {
 	return limit
 }
 
-// Ansible applies playbooks for every configured target by dispatching each
+// Ansible applies playbooks for every configured project by dispatching each
 // run to a worker process and records the results in a model.
 type Ansible struct {
 	mu       sync.RWMutex
-	targets  map[string]cfg.TargetConfig
+	projects map[string]cfg.ProjectConfig
 	exec     Executor
 	store    store.Store
 	logger   *zap.SugaredLogger
 	dbLogger *zap.SugaredLogger
 }
 
-// NewAnsible returns an Applier for the given targets. Runs are executed by
+// NewAnsible returns an Applier for the given projects. Runs are executed by
 // the given executor (a pool of worker processes in production).
-func NewAnsible(targets []cfg.TargetConfig, exec Executor, st store.Store, logger *zap.Logger) *Ansible {
+func NewAnsible(projects []cfg.ProjectConfig, exec Executor, st store.Store, logger *zap.Logger) *Ansible {
 	a := &Ansible{
-		targets:  map[string]cfg.TargetConfig{},
+		projects: map[string]cfg.ProjectConfig{},
 		exec:     exec,
 		store:    st,
 		logger:   logging.WithComponent(logger, logging.ComponentAnsibleRunner),
 		dbLogger: logging.WithComponent(logger, logging.ComponentDB),
 	}
-	for _, t := range targets {
-		a.targets[t.Name] = t
+	for _, t := range projects {
+		a.projects[t.Name] = t
 	}
 	return a
 }
 
-// UpdateTargets updates the configured targets, e.g. after a git sync has
-// reloaded a target's strangle.yml.
-func (a *Ansible) UpdateTargets(targets []cfg.TargetConfig) {
+// UpdateProjects updates the configured projects, e.g. after a git sync has
+// reloaded a project's strangle.yml.
+func (a *Ansible) UpdateProjects(projects []cfg.ProjectConfig) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, t := range targets {
-		a.targets[t.Name] = t
+	for _, t := range projects {
+		a.projects[t.Name] = t
 	}
 }
 
-// TargetNames returns the names of all configured targets, sorted.
-func (a *Ansible) TargetNames() []string {
+// ProjectNames returns the names of all configured projects, sorted.
+func (a *Ansible) ProjectNames() []string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	names := make([]string, 0, len(a.targets))
-	for name := range a.targets {
+	names := make([]string, 0, len(a.projects))
+	for name := range a.projects {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	return names
 }
 
-// Target returns the resolved configuration of one target, including its
-// organization. The API uses it to expose collections as first-class
-// entities under /api/v1/orgs/{org}/collections/{collection}.
-func (a *Ansible) Target(name string) (cfg.TargetConfig, bool) {
+// Project returns the resolved configuration of one project. The API uses
+// it to expose projects as first-class entities under /api/v1/projects.
+func (a *Ansible) Project(name string) (cfg.ProjectConfig, bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	t, ok := a.targets[name]
+	t, ok := a.projects[name]
 	return t, ok
 }
 
-// Playbooks returns the names of the configured jobs of one target.
-func (a *Ansible) Playbooks(target string) []string {
+// Playbooks returns the names of the configured jobs of one project.
+func (a *Ansible) Playbooks(project string) []string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	t, ok := a.targets[target]
+	t, ok := a.projects[project]
 	if !ok {
 		return nil
 	}
@@ -139,22 +138,22 @@ func (a *Ansible) Playbooks(target string) []string {
 	return names
 }
 
-// PlaybookConfigs returns the configured jobs of one target, in order.
-func (a *Ansible) PlaybookConfigs(target string) []cfg.PlaybookConfig {
+// PlaybookConfigs returns the configured jobs of one project, in order.
+func (a *Ansible) PlaybookConfigs(project string) []cfg.PlaybookConfig {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	t, ok := a.targets[target]
+	t, ok := a.projects[project]
 	if !ok {
 		return nil
 	}
 	return t.Playbooks
 }
 
-// KnownPlaybook reports whether name is one of the target's job names.
-func (a *Ansible) KnownPlaybook(target, name string) bool {
+// KnownPlaybook reports whether name is one of the project's job names.
+func (a *Ansible) KnownPlaybook(project, name string) bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	t, ok := a.targets[target]
+	t, ok := a.projects[project]
 	if !ok {
 		return false
 	}
@@ -162,20 +161,20 @@ func (a *Ansible) KnownPlaybook(target, name string) bool {
 	return found
 }
 
-// RunCycle runs every playbook of every target, in order, and records the
+// RunCycle runs every playbook of every project, in order, and records the
 // results. It returns the first error encountered; playbooks after a failure
 // still run.
 func (a *Ansible) RunCycle(ctx context.Context) error {
 	a.mu.RLock()
-	targets := make([]cfg.TargetConfig, 0, len(a.targets))
-	for _, t := range a.targets {
-		targets = append(targets, t)
+	projects := make([]cfg.ProjectConfig, 0, len(a.projects))
+	for _, t := range a.projects {
+		projects = append(projects, t)
 	}
 	a.mu.RUnlock()
-	sort.Slice(targets, func(i, j int) bool { return targets[i].Name < targets[j].Name })
+	sort.Slice(projects, func(i, j int) bool { return projects[i].Name < projects[j].Name })
 
 	var firstErr error
-	for _, t := range targets {
+	for _, t := range projects {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -183,34 +182,34 @@ func (a *Ansible) RunCycle(ctx context.Context) error {
 			if firstErr == nil {
 				firstErr = err
 			}
-			a.logger.Errorw("target cycle failed", "target", t.Name, "error", err)
+			a.logger.Errorw("project cycle failed", "project", t.Name, "error", err)
 		}
 	}
 	return firstErr
 }
 
-// Trigger runs one named job of a target now. It blocks until the run
+// Trigger runs one named job of a project now. It blocks until the run
 // finishes. Runs dispatched through different workers may overlap with an
 // in-progress cycle.
-func (a *Ansible) Trigger(ctx context.Context, target, name string) error {
+func (a *Ansible) Trigger(ctx context.Context, project, name string) error {
 	a.mu.RLock()
-	t, ok := a.targets[target]
+	t, ok := a.projects[project]
 	a.mu.RUnlock()
 	if !ok {
-		return fmt.Errorf("unknown target %q", target)
+		return fmt.Errorf("unknown project %q", project)
 	}
 	pb, ok := t.Playbook(name)
 	if !ok {
-		return fmt.Errorf("unknown playbook %q for target %q", name, target)
+		return fmt.Errorf("unknown playbook %q for project %q", name, project)
 	}
 	return a.runTarget(ctx, t, pb)
 }
 
-// runTarget runs the given target's playbooks (or just one, when specified)
-// and records the results. The target is a snapshot, safe to run without
+// runTarget runs the given project's playbooks (or just one, when specified)
+// and records the results. The project is a snapshot, safe to run without
 // holding a.mu. It returns the first error encountered; playbooks after a
 // failure still run.
-func (a *Ansible) runTarget(ctx context.Context, t cfg.TargetConfig, only ...cfg.PlaybookConfig) error {
+func (a *Ansible) runTarget(ctx context.Context, t cfg.ProjectConfig, only ...cfg.PlaybookConfig) error {
 	playbooks := t.Playbooks
 	if len(only) > 0 {
 		playbooks = only
@@ -226,13 +225,13 @@ func (a *Ansible) runTarget(ctx context.Context, t cfg.TargetConfig, only ...cfg
 		// strangle_ssh connection, so every job has a scope.
 		sshScope := pb.SSHKey()
 		a.logger.Infow("running playbook",
-			"target", t.Name,
+			"project", t.Name,
 			"playbook", pb.Name,
 			"file", pb.PlaybookPath(),
 		)
 		if err := a.runPlaybook(ctx, t, pb, sshScope); err != nil {
 			a.logger.Errorw("playbook failed",
-				"target", t.Name,
+				"project", t.Name,
 				"playbook", pb.Name,
 				"error", err,
 			)
@@ -247,7 +246,7 @@ func (a *Ansible) runTarget(ctx context.Context, t cfg.TargetConfig, only ...cfg
 // runPlaybook dispatches one playbook to the worker pool and persists the
 // structured results it returns. The display output is stored as-is; it is
 // never parsed for recap lines or task outcomes.
-func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb cfg.PlaybookConfig, sshScope string) error {
+func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb cfg.PlaybookConfig, sshScope string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -260,7 +259,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	if limit == "" {
 		limit = a.storedRunLimit(ctx, id)
 	}
-	result, runErr := a.exec.RunPlaybook(ctx, target.Name, sshScope, pb.WorkingDir, pb.ArgsWithLimit(check, limit)...)
+	result, runErr := a.exec.RunPlaybook(ctx, project.Name, sshScope, pb.WorkingDir, pb.ArgsWithLimit(check, limit)...)
 	finished := time.Now().UTC()
 
 	summaries, tasks := result.Hosts, result.Tasks
@@ -284,7 +283,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 			failedHosts++
 		}
 		hostRuns = append(hostRuns, store.HostRunRecord{
-			Target:       pb.TargetName,
+			Project:      pb.ProjectName,
 			Host:         s.Host,
 			Status:       status,
 			TaskCounters: s.TaskCounters,
@@ -294,7 +293,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	taskStates := make([]store.TaskStateRecord, 0, len(tasks))
 	for _, ts := range tasks {
 		taskStates = append(taskStates, store.TaskStateRecord{
-			Target:    pb.TargetName,
+			Project:   pb.ProjectName,
 			Host:      ts.Host,
 			Task:      ts.Task,
 			Status:    ts.Status,
@@ -306,7 +305,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 
 	run := store.RunRecord{
 		ID:           id,
-		Target:       pb.TargetName,
+		Project:      pb.ProjectName,
 		Playbook:     pb.Name,
 		StartedAt:    started,
 		FinishedAt:   finished,
@@ -332,7 +331,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	}); err != nil {
 		a.dbLogger.Errorw("failed to save playbook run",
 			"run", id,
-			"target", pb.TargetName,
+			"project", pb.ProjectName,
 			"playbook", pb.Name,
 			"error", err,
 		)
@@ -340,7 +339,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	}
 
 	a.logger.Infow("playbook recorded",
-		"target", pb.TargetName,
+		"project", pb.ProjectName,
 		"playbook", pb.Name,
 		"exit_code", result.ExitCode,
 		"success", run.Success,
@@ -374,7 +373,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 func (a *Ansible) logTaskEvents(pb cfg.PlaybookConfig, runID uint64, tasks []TaskResult, errs []store.PlaybookLog) {
 	baseFields := []any{
 		"run", runID,
-		"target", pb.TargetName,
+		"project", pb.ProjectName,
 		"playbook", pb.Name,
 		"playbook_file", pb.PlaybookPath(),
 		"inventory", pb.InventoryPath(),

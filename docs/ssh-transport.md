@@ -5,11 +5,11 @@ operations for a job. Connections are created lazily and kept in a pool, so
 they are reused across tasks and playbook runs.
 
 Enable it per job in `strangle.yml` (`options.ssh.enabled: true`, or once at the
-target level) and mark hosts in the inventory with
+project level) and mark hosts in the inventory with
 `ansible_connection=strangle_ssh` (see `tests/ssh/inventory.ini`). The custom
 `strangle_ssh` connection plugin forwards command execution and SFTP to Go.
 Each job has its own pool and host-key store, keyed by the scope
-`<target>/<playbook name>`.
+`<project>/<playbook name>`.
 
 ## Authentication
 
@@ -49,7 +49,7 @@ options:
 ```
 
 The internal backend signs with an unencrypted PEM CA key; keep it outside the
-collection. File-based SSH keys and CA files are added to the sandbox's
+project. File-based SSH keys and CA files are added to the sandbox's
 read-only paths.
 
 Vault signs through the SSH secrets engine using AppRole. Prefer file-based
@@ -85,7 +85,7 @@ worker restart.
 | `auto`          | Trust the first key seen, reject later changes                                            |
 | `insecure`      | Accept anything (development only)                                                        |
 
-With `api`, approval is scoped to one collection, playbook and host:
+With `api`, approval is scoped to one project, playbook and host:
 
 ```sh
 strangle-cli hostkeys list site --playbook prod 10.0.0.9
@@ -96,7 +96,7 @@ strangle-cli hostkeys reject site 10.0.0.9 --playbook prod
 Fingerprints use the OpenSSH `SHA256:` format. The playbook/host endpoints are
 documented in the embedded Swagger UI at `/api/docs`.
 
-Per-scope files live in the target directory by default:
+Per-scope files live in the project directory by default:
 
 | Key                | Default                        | Purpose                                  |
 | ------------------ | ------------------------------ | ---------------------------------------- |

@@ -1,12 +1,12 @@
 # Seed dataset
 
 `tests/seed` fills a fresh database with deterministic test data through the
-real `store` APIs: orgs, collections, playbooks, hosts, facts, task state and
-past runs (some failed). It can also generate matching config files and three
-local UI accounts with different collection access.
+real `store` APIs: projects, hosts, facts, task state and past runs (some
+failed). It can also generate matching config files and three local UI
+accounts with different project access.
 
-Always start the server with the generated config: `SyncCollections` deletes
-database collections that are absent from `collection.yml`, so the default
+Always start the server with the generated config: `SyncProjects` deletes
+database projects that are absent from `project.yml`, so the default
 config would erase the dataset.
 
 ## Seed
@@ -19,16 +19,16 @@ go run ./tests/seed \
   -config-dir /tmp/strangle-seed
 ```
 
-`-config-dir` writes `server.yml`, `collection.yml` and a `collections/` tree;
+`-config-dir` writes `server.yml`, `project.yml` and a `projects/` tree;
 the generated `server.yml` already contains the DSN. The same seed value
-reproduces the same dataset. With the defaults: 3 orgs, 24 collections, 62
-playbooks, 5,558 hosts, 215 past runs (59 failed) and 3 accounts.
+reproduces the same dataset. With the defaults: 16 projects, 51
+playbooks, 3,961 hosts, 165 past runs (41 failed) and 3 accounts.
 
-| Login / password        | Access              |
-| ----------------------- | ------------------- |
-| `admin` / `admin`       | all orgs            |
-| `one-org` / `one-org`   | `default`           |
-| `two-orgs` / `two-orgs` | `default` and `lab` |
+| Login / password      | Access                 |
+| --------------------- | ---------------------- |
+| `admin` / `admin`     | every project          |
+| `one` / `one`         | the first project      |
+| `two` / `two`         | the first two projects |
 
 These are throwaway credentials. Generated schedules are `@every 87600h` (10
 years) so the server does not overwrite the fixture; avoid manual triggers.
@@ -37,25 +37,26 @@ Useful flags (`go run ./tests/seed -h`):
 
 | Flag                   | Default            | Meaning                                 |
 | ---------------------- | ------------------ | --------------------------------------- |
-| `-dsn`                 | `strangle-seed.db` | PostgreSQL DSN or SQLite file path      |
+| `-dsn`                 | `strangle-seed.db` | SQLite file path or PostgreSQL DSN      |
 | `-config-dir`          | —                  | Also emit the matching YAML config tree |
 | `-reset`               | `false`            | Delete an existing SQLite file first    |
 | `-seed`                | `1`                | Random seed                             |
-| `-orgs`                | `3`                | Number of orgs (includes `default`)     |
-| `-collections-min/max` | `5` / `10`         | Collections per org                     |
-| `-playbooks-min/max`   | `1` / `5`          | Playbooks per collection                |
-| `-hosts-min/max`       | `5` / `1000`       | Hosts per collection                    |
+| `-projects-min/max`    | `15` / `30`        | Number of projects                      |
+| `-playbooks-min/max`   | `1` / `5`          | Playbooks per project                   |
+| `-hosts-min/max`       | `5` / `1000`       | Hosts per project                       |
 | `-runs-min/max`        | `2` / `5`          | Past runs per playbook                  |
-| `-failure-rate`        | `0.25`             | Chance of an extra failed run           |
+| `-failure-rate`        | `0.25`             | Probability that a past run fails       |
 
-Each org always gets at least one failed run.
+The first project always gets the minimum host count and the last one the
+maximum, so every dataset keeps both ends of the range; at least one run
+fails overall even with `-failure-rate 0`.
 
 ## Run with the dataset
 
 ```sh
 go run ./cmd/strangle-server serve \
   -s /tmp/strangle-seed/server.yml \
-  -c /tmp/strangle-seed/collection.yml
+  -c /tmp/strangle-seed/project.yml
 ```
 
 Open <http://localhost:8080> and log in as `admin` / `admin` (or one of the

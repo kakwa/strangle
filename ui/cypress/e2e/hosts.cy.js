@@ -1,5 +1,5 @@
-// Hosts list: only the selected collection's hosts are shown; the org and
-// collection selectors drive the scoped hosts endpoint.
+// Hosts list: only the selected project's hosts are shown; the org and
+// project selectors drive the scoped hosts endpoint.
 const isoAgo = (ms) => new Date(Date.now() - ms).toISOString()
 
 describe('Hosts', () => {
@@ -15,7 +15,7 @@ describe('Hosts', () => {
   const selectCollection = (name) =>
     cy.contains('label', 'Collection').parent().find('select').select(name)
 
-  it('lists the hosts of the default collection with their details', () => {
+  it('lists the hosts of the default project with their details', () => {
     for (const name of ['web-01', 'web-02']) {
       cy.contains('td', name)
     }
@@ -44,7 +44,7 @@ describe('Hosts', () => {
   })
 
   it('restores the selected playbook from the querystring', () => {
-    cy.visit('/hosts?org=default&collection=alpha&playbook=common')
+    cy.visit('/hosts?org=default&project=alpha&playbook=common')
     cy.contains('label', 'Playbook').parent().find('select').should('have.value', 'common')
     cy.contains('td', 'web-01')
     cy.contains('td', 'web-02').should('not.exist')
@@ -66,7 +66,7 @@ describe('Hosts', () => {
     cy.get('table tbody tr').should('have.length', 2)
   })
 
-  it('switches collections and filters hosts by playbook', () => {
+  it('switches projects and filters hosts by playbook', () => {
     selectOrg('lab')
     selectCollection('beta')
 
@@ -83,7 +83,7 @@ describe('Hosts', () => {
     cy.contains('td', 'web-01').should('not.exist')
     cy.get('table tbody tr').should('have.length', 2)
     cy.location('search').should('contain', 'org=lab')
-      .and('contain', 'collection=beta')
+      .and('contain', 'project=beta')
       .and('contain', 'playbook=bootstrap')
   })
 
@@ -102,7 +102,7 @@ describe('Hosts', () => {
         },
       },
     }))
-    cy.intercept('GET', '/api/v1/orgs/default/collections/alpha/hosts*', (req) => {
+    cy.intercept('GET', '/api/v1/orgs/default/projects/alpha/hosts*', (req) => {
       req.alias = req.query.cursor
         ? 'cursorHostPages'
         : req.query.match ? 'matchedHostPages' : 'hostPages'
@@ -135,7 +135,7 @@ describe('Hosts', () => {
     // Playbook membership now arrives with each host; no per-host probes.
     cy.intercept('GET', '**/playbooks/web/hosts/*/runs?limit=1').as('hostRunProbes')
 
-    cy.visit('/hosts?org=default&collection=alpha&playbook=web')
+    cy.visit('/hosts?org=default&project=alpha&playbook=web')
     cy.wait('@hostPages')
     cy.contains('td', 'node-00')
     cy.contains('td', 'node-19')
@@ -156,6 +156,6 @@ describe('Hosts', () => {
   it('opens a host from its row', () => {
     cy.contains('td', 'web-02').click()
     cy.location('pathname').should('eq', '/hosts/web-02')
-    cy.location('search').should('contain', 'collection=alpha').and('contain', 'playbook=web')
+    cy.location('search').should('contain', 'project=alpha').and('contain', 'playbook=web')
   })
 })

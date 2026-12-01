@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
-	"sort"
 	"strings"
 	"time"
 
@@ -40,24 +39,24 @@ const (
 // RunEnqueuer accepts a request to run one playbook now by enqueueing a River
 // job. It is used by both the scheduler and the manual run endpoints.
 type RunEnqueuer interface {
-	EnqueueRun(ctx context.Context, target, playbook string, runID uint64, check bool) (string, error)
+	EnqueueRun(ctx context.Context, project, playbook string, runID uint64, check bool) (string, error)
 }
 
-// Syncer syncs a git-backed collection target. It is nil when no target has a
+// Syncer syncs a git-backed project project. It is nil when no project has a
 // git upstream.
 type Syncer interface {
-	Sync(ctx context.Context, target, branch string) (string, bool, error)
-	// Targets reports the resolved target configs, so the applier's view
+	Sync(ctx context.Context, project, branch string) (string, bool, error)
+	// Projects reports the resolved project configs, so the applier's view
 	// can be refreshed after a hook.
-	Targets() []cfg.TargetConfig
+	Projects() []cfg.ProjectConfig
 }
 
 // Server is the strangle HTTP server.
 type Option func(*Server)
 
-// WithCollectionAccess enables per-collection authorization. Without it the
-// API does not restrict collections by user.
-func WithCollectionAccess(a auth.CollectionAccess) Option {
+// WithProjectAccess enables per-project authorization. Without it the
+// API does not restrict projects by user.
+func WithProjectAccess(a auth.ProjectAccess) Option {
 	return func(s *Server) { s.access = a }
 }
 
@@ -95,7 +94,7 @@ type Server struct {
 	authOn       bool
 	authDisabled bool
 	authToken    string
-	access       auth.CollectionAccess
+	access       auth.ProjectAccess
 	tlsCertFile  string
 	tlsKeyFile   string
 	logger       *zap.SugaredLogger
@@ -115,12 +114,12 @@ var uiFS = func() fs.FS {
 
 // New returns a Server. The web UI is embedded in the binary; build it with
 // `make ui` (or `make build`) before compiling. ssh may be nil when no
-// target uses the Go-managed SSH transport. syncer may be nil when no target
+// project uses the Go-managed SSH transport. syncer may be nil when no project
 // has a git upstream. users, when non-nil, is the store of UI accounts; UI
 // authentication is enforced as soon as it holds at least one user (see
-// Routes). tokens, when non-nil, is the store of collection-scoped user API
+// Routes). tokens, when non-nil, is the store of project-scoped user API
 // tokens. authToken, when non-empty, is a static bearer token accepted on the
-// collection hook only. enqueue may be nil; manual run endpoints then report
+// project hook only. enqueue may be nil; manual run endpoints then report
 // that triggering is unavailable.
 func New(addr string, apr *ansible_playbook_wrapper.Ansible, st store.Store, ssh *ssh.Multi, enqueue RunEnqueuer, syncer Syncer, users auth.UserStore, tokens auth.TokenStore, authToken string, logger *zap.Logger, opts ...Option) *Server {
 	s := &Server{
@@ -167,12 +166,12 @@ func (s *Server) buildRoutes() *echo.Echo {
 	e.Binder = lenientJSONBinder{}
 	e.HTTPErrorHandler = apiErrorHandler
 	api := s.api()
-	e.Use(s.authMiddleware, collectionAccessMiddleware(api))
+	e.Use(s.authMiddleware, projectAccessMiddleware(api))
 
 	s.registerAPIRoutes(e, api)
 
 	// Machine-readable API description and Swagger UI. Both are public: the
-	// spec describes the routes but exposes no collection data itself.
+	// spec describes the routes but exposes no project data itself.
 	s.registerDocsRoutes(e)
 
 	// The UI owns every path not claimed by an API route.
@@ -184,17 +183,17 @@ func (s *Server) buildRoutes() *echo.Echo {
 // missing or a JSON media type, otherwise the default binder.
 type lenientJSONBinder struct{}
 
-func (lenientJSONBinder) Bind(c *echo.Context, target any) error {
+func (lenientJSONBinder) Bind(c *echo.Context, project any) error {
 	ctype := c.Request().Header.Get("Content-Type")
 	if ctype == "" || strings.HasPrefix(ctype, "application/json") || strings.HasSuffix(ctype, "+json") {
-		return json.NewDecoder(c.Request().Body).Decode(target)
+		return json.NewDecoder(c.Request().Body).Decode(project)
 	}
-	return (&echo.DefaultBinder{}).Bind(c, target)
+	return (&echo.DefaultBinder{}).Bind(c, project)
 }
 
 // registerDocsRoutes serves the swag-generated OpenAPI 3.1 document and the
 // embedded Swagger UI. Both are public: the spec describes the routes but
-// exposes no collection data itself.
+// exposes no project data itself.
 func (s *Server) registerDocsRoutes(e *echo.Echo) {
 	e.GET(apiPrefix+"/openapi.json", func(c *echo.Context) error {
 		doc, err := swag.ReadDoc()
@@ -244,7 +243,7 @@ func (s *Server) initAuth() {
 
 // resolveAuth checks the credentials carried by r. A session wins over a
 // bearer token; both are checked before the static token so a token endpoint
-// never mistakes the machine credential for a user. Collection-scoped user
+// never mistakes the machine credential for a user. Project-scoped user
 // tokens add a scope restriction to the resolved identity.
 func (s *Server) resolveAuth(r *http.Request) Auth {
 	var a Auth
@@ -254,8 +253,8 @@ func (s *Server) resolveAuth(r *http.Request) Auth {
 	} else if raw, ok := bearerTokenValue(r); ok && s.tokens != nil {
 		if tok, err := s.tokens.Lookup(r.Context(), raw); err == nil {
 			a.User = tok.Owner
-			if tok.Org != "" || tok.Collection != "" {
-				a.TokenScopes = []TokenScope{{Org: tok.Org, Collection: tok.Collection}}
+			if tok.Project != "" {
+				a.TokenScopes = []TokenScope{{Project: tok.Project}}
 			}
 		}
 	}
@@ -264,7 +263,7 @@ func (s *Server) resolveAuth(r *http.Request) Auth {
 }
 
 // hookOK reports whether r may bypass the ordinary user requirement. The
-// static sync token is only accepted on the collection hook route.
+// static sync token is only accepted on the project hook route.
 func (s *Server) hookOK(r *http.Request) bool {
 	if !hookPath(r) {
 		return false
@@ -411,7 +410,7 @@ type API struct {
 	Users        auth.UserStore
 	Tokens       auth.TokenStore
 	Sessions     *auth.Sessions
-	Access       auth.CollectionAccess
+	Access       auth.ProjectAccess
 	AuthOn       bool
 	AuthDisabled bool
 	AuthToken    string
@@ -420,7 +419,7 @@ type API struct {
 }
 
 // Auth is the identity resolved for one request by the server's auth
-// middleware. TokenScopes narrows a bearer token's access to the collections
+// middleware. TokenScopes narrows a bearer token's access to the projects
 // it was created for; an empty slice means an unscoped (CLI) token.
 type Auth struct {
 	User        string
@@ -429,10 +428,9 @@ type Auth struct {
 	TokenScopes []TokenScope
 }
 
-// TokenScope is one org/collection pair a bearer token may access.
+// TokenScope names one project a bearer token may access.
 type TokenScope struct {
-	Org        string
-	Collection string
+	Project string
 }
 
 type authKey struct{}
@@ -497,56 +495,45 @@ func apiErrorHandler(c *echo.Context, err error) {
 	_ = c.JSON(code, apiError{Error: err.Error()})
 }
 
-// orgOf returns the organization a configured collection belongs to.
-func orgOf(t cfg.TargetConfig) string {
-	if t.Org == "" {
-		return cfg.DefaultOrg
-	}
-	return t.Org
-}
-
-// collectionIn resolves a collection by org and name.
-func (a *API) collectionIn(org, name string) (cfg.TargetConfig, bool) {
+// projectIn resolves a project by its globally unique name.
+func (a *API) projectIn(name string) (cfg.ProjectConfig, bool) {
 	if a.Applier == nil {
-		return cfg.TargetConfig{}, false
+		return cfg.ProjectConfig{}, false
 	}
-	t, ok := a.Applier.Target(name)
-	if !ok || orgOf(t) != org {
-		return cfg.TargetConfig{}, false
-	}
-	return t, true
+	t, ok := a.Applier.Project(name)
+	return t, ok
 }
 
-// requireCollection resolves the org/collection of a route, answering a 404
-// status error for an unknown pair.
-func (a *API) requireCollection(c *echo.Context) (cfg.TargetConfig, error) {
-	org, coll := c.Param("org"), c.Param("collection")
-	t, ok := a.collectionIn(org, coll)
+// requireProject resolves the project of a route, answering a 404
+// status error for an unknown name.
+func (a *API) requireProject(c *echo.Context) (cfg.ProjectConfig, error) {
+	coll := c.Param("project")
+	t, ok := a.projectIn(coll)
 	if !ok {
-		return cfg.TargetConfig{}, apiStatus(http.StatusNotFound, unknownCollection(org, coll))
+		return cfg.ProjectConfig{}, apiStatus(http.StatusNotFound, unknownProject(coll))
 	}
 	return t, nil
 }
 
-// collectionScope returns the collection of a scoped route, or a 404 status
-// error for an unknown pair. Every registered collection route has both
-// parameters.
-func (a *API) collectionScope(c *echo.Context) (string, error) {
-	org, coll := c.Param("org"), c.Param("collection")
+// projectScope returns the project of a scoped route, or a 404 status
+// error for an unknown name. Every registered project route has the
+// project parameter.
+func (a *API) projectScope(c *echo.Context) (string, error) {
+	coll := c.Param("project")
 	if coll == "" {
 		return "", nil
 	}
-	if _, ok := a.collectionIn(org, coll); !ok {
-		return "", apiStatus(http.StatusNotFound, unknownCollection(org, coll))
+	if _, ok := a.projectIn(coll); !ok {
+		return "", apiStatus(http.StatusNotFound, unknownProject(coll))
 	}
 	return coll, nil
 }
 
-func unknownCollection(org, collection string) error {
-	return fmt.Errorf("unknown collection %q in org %q", collection, org)
+func unknownProject(project string) error {
+	return fmt.Errorf("unknown project %q", project)
 }
 
-// restricted reports whether collection memberships are in effect.
+// restricted reports whether project memberships are in effect.
 func (a *API) restricted(ctx context.Context) bool {
 	if !a.AuthOn || a.Access == nil {
 		return false
@@ -558,18 +545,18 @@ func (a *API) restricted(ctx context.Context) bool {
 	return any
 }
 
-// accessibleTargets returns the collections the caller may see. A nil set
+// accessibleTargets returns the projects the caller may see. A nil set
 // means unrestricted; an empty set means nothing is visible. Bearer tokens
-// are additionally limited to the collections they were created for.
+// are additionally limited to the projects they were created for.
 func (a *API) accessibleTargets(ctx context.Context, r *http.Request) map[string]bool {
 	identity := FromRequest(r)
-	// scoped limits a bearer token to the collections it was created for;
+	// scoped limits a bearer token to the projects it was created for;
 	// nil means the caller is not scope-limited.
 	var scoped map[string]bool
 	if len(identity.TokenScopes) > 0 {
 		scoped = make(map[string]bool, len(identity.TokenScopes))
 		for _, s := range identity.TokenScopes {
-			scoped[s.Collection] = true
+			scoped[s.Project] = true
 		}
 	}
 	if !a.restricted(ctx) {
@@ -590,28 +577,28 @@ func (a *API) accessibleTargets(ctx context.Context, r *http.Request) map[string
 	}
 	out := make(map[string]bool, len(memberships))
 	for _, m := range memberships {
-		if scoped == nil || scoped[m.Collection] {
-			out[m.Collection] = true
+		if scoped == nil || scoped[m.Project] {
+			out[m.Project] = true
 		}
 	}
 	return out
 }
 
-// targetVisible reports whether a record of collection target is visible.
-func targetVisible(allowed map[string]bool, target string) bool {
-	return allowed == nil || allowed[target]
+// targetVisible reports whether a record of project project is visible.
+func targetVisible(allowed map[string]bool, project string) bool {
+	return allowed == nil || allowed[project]
 }
 
-// MayUse reports whether the caller may access one org/collection pair.
-// A scoped bearer token only works for its own pair; the static token is a
+// MayUse reports whether the caller may access one project. A scoped
+// bearer token only works for its own project; the static token is a
 // machine identity allowed on the hook route only. It is used by the
-// server's collection-access middleware.
-func (a *API) MayUse(ctx context.Context, r *http.Request, org, collection string) bool {
+// server's project-access middleware.
+func (a *API) MayUse(ctx context.Context, r *http.Request, project string) bool {
 	identity := FromRequest(r)
 	if len(identity.TokenScopes) > 0 {
 		found := false
 		for _, s := range identity.TokenScopes {
-			if s.Org == org && s.Collection == collection {
+			if s.Project == project {
 				found = true
 				break
 			}
@@ -624,71 +611,29 @@ func (a *API) MayUse(ctx context.Context, r *http.Request, org, collection strin
 		return true
 	}
 	if user, ok := UserFrom(r); ok {
-		allowed, err := a.Access.Allows(ctx, user, org, collection)
+		allowed, err := a.Access.Allows(ctx, user, project)
 		return err == nil && allowed
 	}
 	return identity.StaticToken && hookPath(r)
 }
 
-// hookPath reports whether r is the collection hook route. The static
+// hookPath reports whether r is the project hook route. The static
 // machine token is only accepted there, never on a regular API route.
 func hookPath(r *http.Request) bool {
 	return r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/hook")
 }
 
 // playbookScope returns the SSH scope key of the playbook named in the URL
-// ("<collection>/<playbook>"), after validating both path components.
+// ("<project>/<playbook>"), after validating both path components.
 func (a *API) playbookScope(c *echo.Context) (string, error) {
-	if _, err := a.requireCollection(c); err != nil {
+	if _, err := a.requireProject(c); err != nil {
 		return "", err
 	}
-	collection, playbook := c.Param("collection"), c.Param("playbook")
-	if a.Applier != nil && !a.Applier.KnownPlaybook(collection, playbook) {
-		return "", apiStatus(http.StatusNotFound, fmt.Errorf("unknown playbook %q for collection %q", playbook, collection))
+	project, playbook := c.Param("project"), c.Param("playbook")
+	if a.Applier != nil && !a.Applier.KnownPlaybook(project, playbook) {
+		return "", apiStatus(http.StatusNotFound, fmt.Errorf("unknown playbook %q for project %q", playbook, project))
 	}
-	return collection + "/" + playbook, nil
-}
-
-// organizations returns every organization: stored ones (created through the
-// API) and ones derived from the configuration, merged by name.
-func (a *API) organizations(ctx context.Context) []orgInfo {
-	byOrg := map[string][]collectionInfo{}
-	if a.Applier != nil {
-		for _, name := range a.Applier.TargetNames() {
-			t, ok := a.Applier.Target(name)
-			if !ok {
-				continue
-			}
-			org := orgOf(t)
-			byOrg[org] = append(byOrg[org], collectionInfo{
-				Name:      name,
-				Org:       org,
-				Playbooks: playbookInfos(t.Playbooks),
-			})
-		}
-	}
-	if a.Store != nil {
-		stored, err := a.Store.ListOrgs(ctx)
-		if err == nil {
-			for _, o := range stored {
-				if _, ok := byOrg[o.Name]; !ok {
-					byOrg[o.Name] = []collectionInfo{}
-				}
-			}
-		}
-	}
-	names := make([]string, 0, len(byOrg))
-	for name := range byOrg {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	out := make([]orgInfo, 0, len(names))
-	for _, name := range names {
-		colls := byOrg[name]
-		sort.Slice(colls, func(i, j int) bool { return colls[i].Name < colls[j].Name })
-		out = append(out, orgInfo{Name: name, Collections: colls})
-	}
-	return out
+	return project + "/" + playbook, nil
 }
 
 func playbookInfos(configs []cfg.PlaybookConfig) []playbookInfo {
@@ -703,44 +648,10 @@ func playbookInfos(configs []cfg.PlaybookConfig) []playbookInfo {
 	return pbs
 }
 
-// visibleOrganizations filters organizations to the collections the caller
-// may see. Empty organizations (created via the API) stay visible.
-func (a *API) visibleOrganizations(r *http.Request) []orgInfo {
-	all := a.organizations(r.Context())
-	allowed := a.accessibleTargets(r.Context(), r)
-	if allowed == nil {
-		return all
-	}
-	// A scoped bearer token never learns about organizations outside its own
-	// scope, even when those organizations have no configured collections.
-	identity := FromRequest(r)
-	scopeOrgs := map[string]bool{}
-	for _, s := range identity.TokenScopes {
-		scopeOrgs[s.Org] = true
-	}
-	out := make([]orgInfo, 0, len(all))
-	for _, o := range all {
-		if len(identity.TokenScopes) > 0 && !scopeOrgs[o.Name] {
-			continue
-		}
-		colls := make([]collectionInfo, 0, len(o.Collections))
-		for _, c := range o.Collections {
-			if allowed[c.Name] {
-				colls = append(colls, c)
-			}
-		}
-		if len(o.Collections) == 0 || len(colls) > 0 {
-			o.Collections = colls
-			out = append(out, o)
-		}
-	}
-	return out
-}
-
-// collectionLinks builds the sub-resource URLs advertised by the collection
+// projectLinks builds the sub-resource URLs advertised by the project
 // detail endpoint. Removed endpoints are no longer advertised.
-func collectionLinks(org, collection string) map[string]string {
-	base := "/api/v1/orgs/" + org + "/collections/" + collection
+func projectLinks(project string) map[string]string {
+	base := "/api/v1/projects/" + project
 	return map[string]string{
 		"hosts":     base + "/hosts",
 		"playbooks": base + "/playbooks",

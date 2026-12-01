@@ -12,7 +12,7 @@ describe('Routing', () => {
   })
 
   it('shows "host not found" for an unknown host', () => {
-    cy.visit('/hosts/ghost-01?org=default&collection=alpha')
+    cy.visit('/hosts/ghost-01?org=default&project=alpha')
     cy.contains('Host not found')
     cy.contains('It may have been removed from the inventory.')
   })
@@ -20,9 +20,9 @@ describe('Routing', () => {
   it('renders a scoped run detail route', () => {
     cy.intercept(
       'GET',
-      '/api/v1/orgs/default/collections/alpha/playbooks/web/runs/42',
+      '/api/v1/orgs/default/projects/alpha/playbooks/web/runs/42',
     ).as('runDetail')
-    cy.visit('/runs/42?org=default&collection=alpha&playbook=web')
+    cy.visit('/runs/42?org=default&project=alpha&playbook=web')
     cy.wait('@runDetail')
     cy.location('pathname').should('eq', '/runs/42')
     cy.contains('h4', 'Run #42').should('be.visible')

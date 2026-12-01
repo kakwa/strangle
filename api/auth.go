@@ -26,17 +26,18 @@ func (s *Server) authMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-// collectionAccessMiddleware applies the org/collection membership (and token
-// scope) check to routes whose pattern carries both path parameters. Routes
-// without a collection scope keep filtering per record in their handler. It
-// runs after authMiddleware, so MayUse sees the resolved identity.
-func collectionAccessMiddleware(api *API) echo.MiddlewareFunc {
+// projectAccessMiddleware applies the project membership (and token
+// scope) check to routes whose pattern carries the project path
+// parameter. Routes without a project scope keep filtering per record in
+// their handler. It runs after authMiddleware, so MayUse sees the resolved
+// identity.
+func projectAccessMiddleware(api *API) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			r := c.Request()
-			org, collection := c.Param("org"), c.Param("collection")
-			if org != "" && collection != "" && !api.MayUse(r.Context(), r, org, collection) {
-				return apiStatus(http.StatusForbidden, errors.New("access to this collection is denied"))
+			project := c.Param("project")
+			if project != "" && !api.MayUse(r.Context(), r, project) {
+				return apiStatus(http.StatusForbidden, errors.New("access to this project is denied"))
 			}
 			return next(c)
 		}

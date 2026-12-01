@@ -31,20 +31,20 @@ func writeFile(path, content string) error {
 	return nil
 }
 
-// writeTree writes server.yml, collection.yml and the target's strangle.yml
-// under a fresh temp dir and returns the server and collection paths.
-func writeTree(server, collection, strangle string) (string, string, error) {
+// writeTree writes server.yml, project.yml and the project's strangle.yml
+// under a fresh temp dir and returns the server and project paths.
+func writeTree(server, project, strangle string) (string, string, error) {
 	if !strings.Contains(server, "dsn:") {
 		server = "database:\n  dsn: postgres://postgres@localhost/strangle\n" + server
 	}
 	dir := GinkgoT().TempDir()
 	serverPath := filepath.Join(dir, "server.yml")
-	collectionPath := filepath.Join(dir, "collection.yml")
+	projectPath := filepath.Join(dir, "project.yml")
 	targetDir := filepath.Join(dir, "proj")
 	if err := writeFile(serverPath, server); err != nil {
 		return "", "", err
 	}
-	if err := writeFile(collectionPath, strings.ReplaceAll(collection, "__TARGET__", targetDir)); err != nil {
+	if err := writeFile(projectPath, strings.ReplaceAll(project, "__TARGET__", targetDir)); err != nil {
 		return "", "", err
 	}
 	if strangle != "" {
@@ -52,17 +52,17 @@ func writeTree(server, collection, strangle string) (string, string, error) {
 			return "", "", err
 		}
 	}
-	return serverPath, collectionPath, nil
+	return serverPath, projectPath, nil
 }
 
 const (
 	collOne = `
-collections:
+projects:
   - name: one
     path: __TARGET__
 `
 	collGit = `
-collections:
+projects:
   - name: one
     path: __TARGET__
     git:
@@ -105,8 +105,8 @@ playbooks:
 )
 
 var _ = Describe("TestLoad", func() {
-	It("loads a full server, collection and target configuration", func() {
-		serverPath, collectionPath, err := writeTree(`
+	It("loads a full server, project and project configuration", func() {
+		serverPath, projectPath, err := writeTree(`
 listen_addr: ":9000"
 log_level: debug
 river_logs:
@@ -121,10 +121,10 @@ auth:
 `, collOne, strangleFull)
 		Expect(err).NotTo(HaveOccurred())
 
-		targetDir := filepath.Join(filepath.Dir(collectionPath), "proj")
+		targetDir := filepath.Join(filepath.Dir(projectPath), "proj")
 		wd := filepath.Join(targetDir, "playbooks")
 
-		cfg, err := Load(serverPath, collectionPath)
+		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
 
 		got := cfg.Server
@@ -136,8 +136,8 @@ auth:
 		Expect(got.Database.DSN).To(Equal("postgres://u:p@localhost/db"))
 		Expect(got.Auth.Token).To(Equal("abc"))
 
-		Expect(cfg.Targets).To(HaveLen(1))
-		tr := cfg.Targets[0]
+		Expect(cfg.Projects).To(HaveLen(1))
+		tr := cfg.Projects[0]
 		Expect(tr.Name).To(Equal("one"))
 		Expect(tr.Path).To(Equal(targetDir))
 		Expect(tr.Git.IsSet()).To(BeFalse())
@@ -149,8 +149,8 @@ auth:
 		Expect(site.Playbook).To(Equal("site.yml"))
 		Expect(site.Inventory).To(Equal("inventory"))
 		Expect(site.WorkingDir).To(Equal(wd))
-		Expect(site.TargetName).To(Equal("one"))
-		Expect(site.TargetPath).To(Equal(targetDir))
+		Expect(site.ProjectName).To(Equal("one"))
+		Expect(site.ProjectPath).To(Equal(targetDir))
 		Expect(site.SSHKey()).To(Equal("one/site"))
 		Expect(site.Options.User).To(Equal("deploy"))
 		Expect(site.Options.Become).To(BeTrue())
@@ -214,50 +214,50 @@ auth:
 	})
 
 	It("accepts warning as an alias for warn in river_logs.level", func() {
-		serverPath, collectionPath, err := writeTree("river_logs:\n  level: warning\n", collOne, strangleMinimal)
+		serverPath, projectPath, err := writeTree("river_logs:\n  level: warning\n", collOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
 
-		cfg, err := Load(serverPath, collectionPath)
+		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cfg.Server.RiverLogs.Level).To(Equal("warn"))
 	})
 })
 
 var _ = Describe("TestLoadRetention", func() {
-	It("applies server and per-collection retention settings", func() {
-		serverPath, collectionPath, err := writeTree(`
+	It("applies server and per-project retention settings", func() {
+		serverPath, projectPath, err := writeTree(`
 retention:
   interval: 2h
   max_age: 48h
   max_count: 1000
 `, `
-collections:
+projects:
   - name: one
     path: __TARGET__
     retention:
       max_count: 7
 `, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
-		cfg, err := Load(serverPath, collectionPath)
+		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cfg.Server.Retention.Interval).To(Equal(2 * time.Hour))
 		Expect(cfg.Server.Retention.MaxAge).To(Equal(48 * time.Hour))
 		Expect(cfg.Server.Retention.MaxCount).To(Equal(1000))
-		Expect(cfg.Targets).To(HaveLen(1))
-		Expect(cfg.Targets[0].Retention.MaxCount).To(Equal(7))
-		Expect(cfg.Targets[0].Retention.MaxAge).To(Equal(time.Duration(0)))
+		Expect(cfg.Projects).To(HaveLen(1))
+		Expect(cfg.Projects[0].Retention.MaxCount).To(Equal(7))
+		Expect(cfg.Projects[0].Retention.MaxAge).To(Equal(time.Duration(0)))
 	})
 })
 
 var _ = Describe("TestLoadTLS", func() {
 	It("loads the TLS certificate and key files", func() {
-		serverPath, collectionPath, err := writeTree(`
+		serverPath, projectPath, err := writeTree(`
 tls:
   cert_file: /etc/strangle/tls.crt
   key_file: /etc/strangle/tls.key
 `, collOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
-		cfg, err := Load(serverPath, collectionPath)
+		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cfg.Server.TLS.CertFile).To(Equal("/etc/strangle/tls.crt"))
 		Expect(cfg.Server.TLS.KeyFile).To(Equal("/etc/strangle/tls.key"))
@@ -266,48 +266,48 @@ tls:
 
 var _ = Describe("TestLoadRejectsPartialTLS", func() {
 	It("rejects a tls block with only cert_file", func() {
-		serverPath, collectionPath, err := writeTree(`
+		serverPath, projectPath, err := writeTree(`
 tls:
   cert_file: /etc/strangle/tls.crt
 `, collOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
-		_, err = Load(serverPath, collectionPath)
+		_, err = Load(serverPath, projectPath)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("tls.cert_file"))
 	})
 })
 
 var _ = Describe("TestLoadHostCleanup", func() {
-	It("applies server and per-collection host cleanup settings", func() {
-		serverPath, collectionPath, err := writeTree(`
+	It("applies server and per-project host cleanup settings", func() {
+		serverPath, projectPath, err := writeTree(`
 host_cleanup:
   interval: 3h
   delay: 168h
 `, `
-collections:
+projects:
   - name: one
     path: __TARGET__
     host_cleanup:
       delay: 24h
 `, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
-		cfg, err := Load(serverPath, collectionPath)
+		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cfg.Server.HostCleanup.Interval).To(Equal(3 * time.Hour))
 		Expect(cfg.Server.HostCleanup.Delay).To(Equal(168 * time.Hour))
-		Expect(cfg.Targets).To(HaveLen(1))
-		Expect(cfg.Targets[0].HostCleanup.Delay).To(Equal(24 * time.Hour))
+		Expect(cfg.Projects).To(HaveLen(1))
+		Expect(cfg.Projects[0].HostCleanup.Delay).To(Equal(24 * time.Hour))
 	})
 })
 
 var _ = Describe("TestLoadRejectsNegativeHostCleanup", func() {
 	It("rejects a negative host cleanup delay", func() {
-		serverPath, collectionPath, err := writeTree(`
+		serverPath, projectPath, err := writeTree(`
 host_cleanup:
   delay: -1h
 `, collOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
-		_, err = Load(serverPath, collectionPath)
+		_, err = Load(serverPath, projectPath)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("host_cleanup.delay"))
 	})
@@ -315,20 +315,20 @@ host_cleanup:
 
 var _ = Describe("TestLoadRejectsNegativeRetention", func() {
 	It("rejects a negative retention max age", func() {
-		serverPath, collectionPath, err := writeTree(`
+		serverPath, projectPath, err := writeTree(`
 retention:
   max_age: -1h
 `, collOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
-		_, err = Load(serverPath, collectionPath)
+		_, err = Load(serverPath, projectPath)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("retention.max_age"))
 	})
 })
 
 var _ = Describe("TestLoadDefaults", func() {
-	It("fills in the default server, target and playbook values", func() {
-		serverPath, collectionPath, err := writeTree("# empty\n", collOne, `
+	It("fills in the default server, project and playbook values", func() {
+		serverPath, projectPath, err := writeTree("# empty\n", collOne, `
 playbooks:
   - name: site
     playbook: /abs/site.yml
@@ -336,16 +336,16 @@ playbooks:
 `)
 		Expect(err).NotTo(HaveOccurred())
 
-		cfg, err := Load(serverPath, collectionPath)
+		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cfg.Server.ListenAddr).To(Equal(":8080"))
 		Expect(cfg.Server.LogLevel).To(Equal("info"))
 		Expect(cfg.Server.RiverLogs.Level).To(Equal("warn"))
 		Expect(cfg.Server.DatabaseLogs.Level).To(Equal("warn"))
 		Expect(cfg.Server.Schedule).To(Equal("@every 15m"))
-		targetDir := filepath.Join(filepath.Dir(collectionPath), "proj")
-		Expect(cfg.Targets[0].WorkingDir).To(Equal(targetDir))
-		pb := cfg.Targets[0].Playbooks[0]
+		targetDir := filepath.Join(filepath.Dir(projectPath), "proj")
+		Expect(cfg.Projects[0].WorkingDir).To(Equal(targetDir))
+		pb := cfg.Projects[0].Playbooks[0]
 		Expect(pb.Schedule).To(BeEmpty())
 		// Every playbook resolves to a complete SSH configuration: the
 		// strangle_ssh connection is always used, so even a playbook without
@@ -367,9 +367,9 @@ playbooks:
 })
 
 var _ = Describe("TestLoadSchedules", func() {
-	It("resolves target-level and per-playbook schedules", func() {
-		serverPath, collectionPath, err := writeTree("schedule: \"@every 10m\"\n", collOne, `
-schedule: "*/5 * * * *"        # target-level default for every job
+	It("resolves project-level and per-playbook schedules", func() {
+		serverPath, projectPath, err := writeTree("schedule: \"@every 10m\"\n", collOne, `
+schedule: "*/5 * * * *"        # project-level default for every job
 playbooks:
   - name: cron
     playbook: site.yml
@@ -387,9 +387,9 @@ playbooks:
     inventory: inventory
 `)
 		Expect(err).NotTo(HaveOccurred())
-		cfg, err := Load(serverPath, collectionPath)
+		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
-		tr := cfg.Targets[0]
+		tr := cfg.Projects[0]
 		Expect(tr.Schedule).To(Equal("*/5 * * * *"))
 		want := map[string]string{
 			"cron":     "*/5 * * * *",
@@ -442,19 +442,19 @@ playbooks:
 	}
 	for _, tc := range cases {
 		It(tc.name, func() {
-			serverPath, collectionPath, err := writeTree("", collOne, tc.strangle)
+			serverPath, projectPath, err := writeTree("", collOne, tc.strangle)
 			Expect(err).NotTo(HaveOccurred())
-			_, err = Load(serverPath, collectionPath)
+			_, err = Load(serverPath, projectPath)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(tc.want))
 		})
 	}
 })
 
-var _ = Describe("TestLoadTargetTemplating", func() {
+var _ = Describe("TestLoadProjectTemplating", func() {
 	It("substitutes branch and name variables", func() {
 		dir := GinkgoT().TempDir()
-		spec := TargetSpec{Name: "one", Path: dir}
+		spec := ProjectSpec{Name: "one", Path: dir}
 
 		Expect(writeFile(filepath.Join(dir, "strangle.yml"), `
 working_dir: work/{{ .Branch }}
@@ -463,7 +463,7 @@ playbooks:
     playbook: "{{ .Name }}.yml"
     inventory: inventories/{{ .Branch }}.ini
 `)).To(Succeed())
-		tr, err := LoadTarget(spec, dir, map[string]string{"Name": "one", "Branch": "main"})
+		tr, err := LoadProject(spec, dir, map[string]string{"Name": "one", "Branch": "main"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tr.WorkingDir).To(Equal(filepath.Join(dir, "work", "main")))
 		pb := tr.Playbooks[0]
@@ -473,10 +473,10 @@ playbooks:
 
 	It("passes plain strings through", func() {
 		dir := GinkgoT().TempDir()
-		spec := TargetSpec{Name: "one", Path: dir}
+		spec := ProjectSpec{Name: "one", Path: dir}
 
 		Expect(writeFile(filepath.Join(dir, "strangle.yml"), strangleMinimal)).To(Succeed())
-		tr, err := LoadTarget(spec, dir, nil)
+		tr, err := LoadProject(spec, dir, nil)
 		Expect(err).NotTo(HaveOccurred())
 		pb := tr.Playbooks[0]
 		Expect(pb.Playbook).To(Equal("site.yml"))
@@ -485,7 +485,7 @@ playbooks:
 
 	It("rejects an unknown template variable", func() {
 		dir := GinkgoT().TempDir()
-		spec := TargetSpec{Name: "one", Path: dir}
+		spec := ProjectSpec{Name: "one", Path: dir}
 
 		Expect(writeFile(filepath.Join(dir, "strangle.yml"), `
 playbooks:
@@ -493,14 +493,14 @@ playbooks:
     playbook: site.yml
     inventory: "{{ .Nope }}.ini"
 `)).To(Succeed())
-		_, err := LoadTarget(spec, dir, map[string]string{"Branch": "main"})
+		_, err := LoadProject(spec, dir, map[string]string{"Branch": "main"})
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("inventory"))
 	})
 
 	It("rejects a branch that renders to an empty inventory", func() {
 		dir := GinkgoT().TempDir()
-		spec := TargetSpec{Name: "one", Path: dir}
+		spec := ProjectSpec{Name: "one", Path: dir}
 
 		Expect(writeFile(filepath.Join(dir, "strangle.yml"), `
 playbooks:
@@ -508,7 +508,7 @@ playbooks:
     playbook: site.yml
     inventory: "{{ .Branch }}"
 `)).To(Succeed())
-		_, err := LoadTarget(spec, dir, map[string]string{"Branch": ""})
+		_, err := LoadProject(spec, dir, map[string]string{"Branch": ""})
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("needs an inventory"))
 	})
@@ -517,7 +517,7 @@ playbooks:
 var _ = Describe("TestLoadErrors", func() {
 	const (
 		serverOK = `listen_addr: ":9000"`
-		collOK   = "collections:\n  - name: one\n    path: __TARGET__\n"
+		collOK   = "projects:\n  - name: one\n    path: __TARGET__\n"
 		strOK    = "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n"
 	)
 
@@ -529,32 +529,32 @@ var _ = Describe("TestLoadErrors", func() {
 		want     string
 	}{
 		{
-			name:     "empty collection",
+			name:     "empty project",
 			server:   serverOK,
-			coll:     "collections: []\n",
+			coll:     "projects: []\n",
 			strangle: strOK,
-			want:     "collections is required",
+			want:     "projects is required",
 		},
 		{
-			name:     "target without name",
+			name:     "project without name",
 			server:   serverOK,
-			coll:     "collections:\n  - path: x\n",
+			coll:     "projects:\n  - path: x\n",
 			strangle: strOK,
 			want:     "needs a name",
 		},
 		{
-			name:     "target without path",
+			name:     "project without path",
 			server:   serverOK,
-			coll:     "collections:\n  - name: one\n",
+			coll:     "projects:\n  - name: one\n",
 			strangle: strOK,
 			want:     "needs a path",
 		},
 		{
-			name:     "duplicate target name",
+			name:     "duplicate project name",
 			server:   serverOK,
-			coll:     "collections:\n  - name: one\n    path: a\n  - name: one\n    path: b\n",
+			coll:     "projects:\n  - name: one\n    path: a\n  - name: one\n    path: b\n",
 			strangle: strOK,
-			want:     "duplicate target name",
+			want:     "duplicate project name",
 		},
 		{
 			name:     "missing strangle.yml",
@@ -665,39 +665,39 @@ var _ = Describe("TestLoadErrors", func() {
 
 	for _, tc := range cases {
 		It(tc.name, func() {
-			serverPath, collectionPath, err := writeTree(tc.server, tc.coll, tc.strangle)
+			serverPath, projectPath, err := writeTree(tc.server, tc.coll, tc.strangle)
 			Expect(err).NotTo(HaveOccurred())
-			_, err = Load(serverPath, collectionPath)
+			_, err = Load(serverPath, projectPath)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(tc.want))
 		})
 	}
 
 	It("missing server file", func() {
-		_, err := Load(filepath.Join(GinkgoT().TempDir(), "server.yml"), "collection.yml")
+		_, err := Load(filepath.Join(GinkgoT().TempDir(), "server.yml"), "project.yml")
 		Expect(err).To(HaveOccurred())
 	})
 })
 
-var _ = Describe("TestLoadRelativeTargetPath", func() {
-	// A target path relative to the collection file's directory resolves
+var _ = Describe("TestLoadRelativeProjectPath", func() {
+	// A project path relative to the project file's directory resolves
 	// against that directory, not the working directory.
-	It("resolves a relative target path against the collection directory", func() {
-		serverPath, collectionPath, err := writeTree("listen_addr: \":9000\"\n", "collections:\n  - name: one\n    path: proj\n", strangleMinimal)
+	It("resolves a relative project path against the project directory", func() {
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", "projects:\n  - name: one\n    path: proj\n", strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
 
-		cfg, err := Load(serverPath, collectionPath)
+		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(cfg.Targets[0].Path).To(Equal(filepath.Join(filepath.Dir(collectionPath), "proj")))
+		Expect(cfg.Projects[0].Path).To(Equal(filepath.Join(filepath.Dir(projectPath), "proj")))
 	})
 })
 
 var _ = Describe("TestConfigTarget", func() {
-	It("finds targets by name", func() {
-		cfg := Config{Targets: []TargetConfig{{Name: "a"}, {Name: "b"}}}
-		_, ok := cfg.Target("b")
+	It("finds projects by name", func() {
+		cfg := Config{Projects: []ProjectConfig{{Name: "a"}, {Name: "b"}}}
+		_, ok := cfg.Project("b")
 		Expect(ok).To(BeTrue())
-		_, ok = cfg.Target("c")
+		_, ok = cfg.Project("c")
 		Expect(ok).To(BeFalse())
 	})
 })
@@ -705,7 +705,7 @@ var _ = Describe("TestConfigTarget", func() {
 var _ = Describe("TestLoadServerCLIToken", func() {
 	It("loads both auth tokens from server.yml", func() {
 		serverPath, _, err := writeTree(
-			"auth:\n  token: sync-secret\n  cli_token: st_cli\n", "collections:\n  - name: one\n    path: __TARGET__\n", strangleMinimal)
+			"auth:\n  token: sync-secret\n  cli_token: st_cli\n", "projects:\n  - name: one\n    path: __TARGET__\n", strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
 		cfg, err := LoadServer(serverPath)
 		Expect(err).NotTo(HaveOccurred())
@@ -716,7 +716,7 @@ var _ = Describe("TestLoadServerCLIToken", func() {
 
 var _ = Describe("TestLoadServerAuthDisable", func() {
 	It("defaults auth_disable to false", func() {
-		serverPath, _, err := writeTree("listen_addr: \":9000\"\n", "collections: []\n", strangleMinimal)
+		serverPath, _, err := writeTree("listen_addr: \":9000\"\n", "projects: []\n", strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
 		cfg, err := LoadServer(serverPath)
 		Expect(err).NotTo(HaveOccurred())
@@ -724,30 +724,11 @@ var _ = Describe("TestLoadServerAuthDisable", func() {
 	})
 
 	It("loads auth_disable from server.yml", func() {
-		serverPath, _, err := writeTree("auth_disable: true\n", "collections: []\n", strangleMinimal)
+		serverPath, _, err := writeTree("auth_disable: true\n", "projects: []\n", strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
 		cfg, err := LoadServer(serverPath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cfg.AuthDisable).To(BeTrue())
-	})
-})
-
-var _ = Describe("TestLoadCollectionAppliesOrgDefault", func() {
-	It("defaults the org to default and keeps explicit ones", func() {
-		_, collectionPath, err := writeTree("listen_addr: \":9000\"\n", `
-collections:
-  - name: one
-    path: __TARGET__
-  - name: two
-    org: lab
-    path: __TARGET__
-`, strangleMinimal)
-		Expect(err).NotTo(HaveOccurred())
-		specs, err := LoadCollection(collectionPath)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(specs).To(HaveLen(2))
-		Expect(specs[0].Org).To(Equal(DefaultOrg))
-		Expect(specs[1].Org).To(Equal("lab"))
 	})
 })
 
@@ -761,11 +742,11 @@ var _ = Describe("TestLoadSSHKeys", func() {
 		return string(pem.EncodeToMemory(block))
 	}
 
-	It("loads inline and file-based keys into the resolved target", func() {
+	It("loads inline and file-based keys into the resolved project", func() {
 		material := testPEM()
 		inline := strings.ReplaceAll(strings.TrimSpace(material), "\n", "\n          ")
-		serverPath, collectionPath, err := writeTree("", fmt.Sprintf(`
-collections:
+		serverPath, projectPath, err := writeTree("", fmt.Sprintf(`
+projects:
   - name: one
     path: __TARGET__
     ssh_keys:
@@ -776,13 +757,13 @@ collections:
         private_key_file: keys/id_ed25519
 `, inline), strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
-		dir := filepath.Dir(collectionPath)
+		dir := filepath.Dir(projectPath)
 		Expect(writeFile(filepath.Join(dir, "keys", "id_ed25519"), material)).To(Succeed())
 
-		config, err := Load(serverPath, collectionPath)
+		config, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(config.Targets).To(HaveLen(1))
-		keys := config.Targets[0].SSHKeys
+		Expect(config.Projects).To(HaveLen(1))
+		keys := config.Projects[0].SSHKeys
 		Expect(keys).To(HaveLen(2))
 		Expect(keys[0].Name).To(Equal("inline"))
 		Expect(keys[0].PrivateKeyFile).To(BeEmpty())
@@ -794,9 +775,9 @@ collections:
 
 	It("rejects invalid key declarations", func() {
 		tests := []struct {
-			name       string
-			collection string
-			contains   string
+			name     string
+			project  string
+			contains string
 		}{
 			{"missing name", "ssh_keys:\n      - private_key: abc\n", "needs a name"},
 			{"duplicate name", "ssh_keys:\n      - name: dup\n        private_key: abc\n      - name: dup\n        private_key: abc\n", "duplicate ssh key name"},
@@ -806,10 +787,10 @@ collections:
 			{"missing file", "ssh_keys:\n      - name: missing\n        private_key_file: keys/nope\n", "read private key"},
 		}
 		for _, tc := range tests {
-			collection := "collections:\n  - name: one\n    path: __TARGET__\n    " + tc.collection
-			serverPath, collectionPath, err := writeTree("", collection, strangleMinimal)
+			project := "projects:\n  - name: one\n    path: __TARGET__\n    " + tc.project
+			serverPath, projectPath, err := writeTree("", project, strangleMinimal)
 			Expect(err).NotTo(HaveOccurred())
-			_, err = Load(serverPath, collectionPath)
+			_, err = Load(serverPath, projectPath)
 			Expect(err).To(HaveOccurred(), tc.name)
 			Expect(err.Error()).To(ContainSubstring(tc.contains), tc.name)
 		}
@@ -846,14 +827,14 @@ playbooks:
 
 var _ = Describe("TestLoadInternalCertificateConfig", func() {
 	It("loads an internal CA certificate configuration with defaults", func() {
-		serverPath, collectionPath, err := writeTree("listen_addr: \":9000\"\n", collOne, strangleInternalCert)
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", collOne, strangleInternalCert)
 		Expect(err).NotTo(HaveOccurred())
-		cfg, err := Load(serverPath, collectionPath)
+		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
-		target, ok := cfg.Target("one")
+		project, ok := cfg.Project("one")
 		Expect(ok).To(BeTrue())
-		Expect(target.Playbooks).To(HaveLen(1))
-		cert := target.Playbooks[0].Options.SSH.Certificate
+		Expect(project.Playbooks).To(HaveLen(1))
+		cert := project.Playbooks[0].Options.SSH.Certificate
 		Expect(cert).NotTo(BeNil())
 		Expect(cert.Backend).To(Equal(CertificateInternal))
 		Expect(cert.TTL).To(Equal(10 * time.Minute))
@@ -864,7 +845,7 @@ var _ = Describe("TestLoadInternalCertificateConfig", func() {
 })
 
 var _ = Describe("TestLoadCertificateMergeAndVaultDefaults", func() {
-	It("merges target-level and playbook certificate options with vault defaults", func() {
+	It("merges project-level and playbook certificate options with vault defaults", func() {
 		strangle := `
 options:
   ssh:
@@ -893,12 +874,12 @@ playbooks:
           vault:
             mount: ssh-lab
 `
-		serverPath, collectionPath, err := writeTree("listen_addr: \":9000\"\n", collOne, strangle)
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", collOne, strangle)
 		Expect(err).NotTo(HaveOccurred())
-		cfg, err := Load(serverPath, collectionPath)
+		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
-		target, _ := cfg.Target("one")
-		cert := target.Playbooks[0].Options.SSH.Certificate
+		project, _ := cfg.Project("one")
+		cert := project.Playbooks[0].Options.SSH.Certificate
 		Expect(cert).NotTo(BeNil())
 		Expect(cert.TTL).To(Equal(30 * time.Minute))
 		Expect(cert.KeyIDPrefix).To(Equal("lab"))
@@ -984,9 +965,9 @@ var _ = Describe("TestLoadCertificateValidation", func() {
 		It(tc.name, func() {
 			strangle := "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n    options:\n      ssh:\n        enabled: true\n        " +
 				tc.ssh + "\n"
-			serverPath, collectionPath, err := writeTree("listen_addr: \":9000\"\n", collOne, strangle)
+			serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", collOne, strangle)
 			Expect(err).NotTo(HaveOccurred())
-			_, err = Load(serverPath, collectionPath)
+			_, err = Load(serverPath, projectPath)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(tc.contains))
 		})

@@ -70,14 +70,9 @@ type listPage[T any] struct {
 
 // Concrete response types are used in the OpenAPI annotations; swag does not
 // resolve generic types in @Success declarations.
-type orgListResponse struct {
-	Data  []orgInfo `json:"data"`
-	Links listLinks `json:"_links"`
-}
-
-type collectionListResponse struct {
-	Data  []collectionInfo `json:"data"`
-	Links listLinks        `json:"_links"`
+type projectListResponse struct {
+	Data  []projectInfo `json:"data"`
+	Links listLinks     `json:"_links"`
 }
 
 type hostListResponse struct {

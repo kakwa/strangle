@@ -15,13 +15,13 @@ func TestOpenSQLiteWorksRuns(t *testing.T) {
 
 	dsn := "sqlite://" + filepath.Join(t.TempDir(), "river.db")
 	type worked struct {
-		target, playbook string
-		runID            uint64
-		check            bool
+		project, playbook string
+		runID             uint64
+		check             bool
 	}
 	got := make(chan worked, 1)
-	client, err := Open(context.Background(), dsn, 1, func(_ context.Context, target, playbook string, runID uint64, check bool) error {
-		got <- worked{target, playbook, runID, check}
+	client, err := Open(context.Background(), dsn, 1, func(_ context.Context, project, playbook string, runID uint64, check bool) error {
+		got <- worked{project, playbook, runID, check}
 		return nil
 	}, zap.NewNop())
 	if err != nil {
@@ -44,7 +44,7 @@ func TestOpenSQLiteWorksRuns(t *testing.T) {
 
 	select {
 	case job := <-got:
-		if job.target != "demo" || job.playbook != "demo" || job.runID != 42 || job.check {
+		if job.project != "demo" || job.playbook != "demo" || job.runID != 42 || job.check {
 			t.Fatalf("unexpected job payload: %+v", job)
 		}
 	case <-time.After(15 * time.Second):

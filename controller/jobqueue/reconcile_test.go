@@ -12,7 +12,7 @@ func TestDuplicateJobsAreIgnored(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	counter := newCallCounter()
-	job := Job{Target: "dup", Playbook: "pb", Schedule: "@every 1h"}
+	job := Job{Project: "dup", Playbook: "pb", Schedule: "@every 1h"}
 	s := New("", func() []Job { return []Job{job, job} }, counter.run, zap.NewNop())
 
 	s.reconcile(ctx)
@@ -30,7 +30,7 @@ func TestInvalidScheduleIsSkipped(t *testing.T) {
 	defer cancel()
 	counter := newCallCounter()
 	s := New("", func() []Job {
-		return []Job{{Target: "bad", Playbook: "pb", Schedule: "not-a-schedule"}}
+		return []Job{{Project: "bad", Playbook: "pb", Schedule: "not-a-schedule"}}
 	}, counter.run, zap.NewNop())
 
 	s.reconcile(ctx)
@@ -54,7 +54,7 @@ func TestScheduleChangeRestartsJob(t *testing.T) {
 	s := New("", func() []Job {
 		mu.Lock()
 		defer mu.Unlock()
-		return []Job{{Target: "changing", Playbook: "pb", Schedule: schedule}}
+		return []Job{{Project: "changing", Playbook: "pb", Schedule: schedule}}
 	}, counter.run, zap.NewNop())
 
 	setSchedule := func(next string) {

@@ -32,13 +32,13 @@ func TestDBRoundTrip(t *testing.T) {
 
 	in := store.RunInput{
 		Run: store.RunRecord{
-			Target: "home", Playbook: "site.yml",
+			Project: "home", Playbook: "site.yml",
 			StartedAt: t1.Add(-30 * time.Second), FinishedAt: t1,
 			DurationMS: 30000, ExitCode: 0, Success: true, Hosts: 2, ChangedHosts: 1,
 		},
 		Hosts: []store.HostRunRecord{
-			{Target: "home", Host: "h1", Status: "changed", Ok: 10, Changed: 2},
-			{Target: "home", Host: "h2", Status: "ok", Ok: 10},
+			{Project: "home", Host: "h1", Status: "changed", Ok: 10, Changed: 2},
+			{Project: "home", Host: "h2", Status: "ok", Ok: 10},
 		},
 		Tasks: []store.TaskStateRecord{
 			{Host: "h1", Task: "Install nginx", Status: "changed", LastRunAt: t1, LastDiff: "-a\n+b"},
@@ -121,12 +121,12 @@ func TestDBRoundTrip(t *testing.T) {
 	// A second run must not duplicate host-run rows.
 	in2 := store.RunInput{
 		Run: store.RunRecord{
-			Target: "home", Playbook: "site.yml",
+			Project: "home", Playbook: "site.yml",
 			StartedAt: t2.Add(-10 * time.Second), FinishedAt: t2,
 			DurationMS: 10000, ExitCode: 0, Success: true, Hosts: 1,
 		},
 		// h1 is absent from the recap, so its stored state is left as-is.
-		Hosts: []store.HostRunRecord{{Target: "home", Host: "h2", Status: "ok", Ok: 5}},
+		Hosts: []store.HostRunRecord{{Project: "home", Host: "h2", Status: "ok", Ok: 5}},
 	}
 	if err := d.SaveRun(ctx, in2); err != nil {
 		t.Fatalf("SaveRun() #2 error: %v", err)
@@ -142,14 +142,14 @@ func TestDBRoundTrip(t *testing.T) {
 		t.Errorf("h1 state should be untouched by run 2: %+v", h1)
 	}
 
-	// The same host name in another target is a distinct host.
+	// The same host name in another project is a distinct host.
 	in3 := store.RunInput{
 		Run: store.RunRecord{
-			Target: "other", Playbook: "site.yml",
+			Project: "other", Playbook: "site.yml",
 			StartedAt: t2.Add(-5 * time.Second), FinishedAt: t2,
 			DurationMS: 5000, ExitCode: 0, Success: true, Hosts: 1,
 		},
-		Hosts: []store.HostRunRecord{{Target: "other", Host: "h1", Status: "ok", Ok: 3}},
+		Hosts: []store.HostRunRecord{{Project: "other", Host: "h1", Status: "ok", Ok: 3}},
 	}
 	if err := d.SaveRun(ctx, in3); err != nil {
 		t.Fatalf("SaveRun() #3 error: %v", err)
@@ -161,36 +161,36 @@ func TestDBRoundTrip(t *testing.T) {
 	}
 	byTarget := map[string]int{}
 	for _, h := range hosts {
-		byTarget[h.Target+"/"+h.Name]++
+		byTarget[h.Project+"/"+h.Name]++
 	}
 	if byTarget["home/h1"] != 1 || byTarget["other/h1"] != 1 {
-		t.Errorf("hosts by (target, name) = %v", byTarget)
+		t.Errorf("hosts by (project, name) = %v", byTarget)
 	}
 
 	hostRuns, err = d.HostRuns(ctx, "h1", 10)
 	if err != nil || len(hostRuns) != 2 {
-		t.Fatalf("HostRuns(h1) = %v, %v; want 1 per target", hostRuns, err)
+		t.Fatalf("HostRuns(h1) = %v, %v; want 1 per project", hostRuns, err)
 	}
 	targetsSeen := map[string]bool{}
 	for _, hr := range hostRuns {
-		targetsSeen[hr.Target] = true
+		targetsSeen[hr.Project] = true
 	}
 	if !targetsSeen["home"] || !targetsSeen["other"] {
-		t.Errorf("HostRuns(h1) targets = %v, want home and other", targetsSeen)
+		t.Errorf("HostRuns(h1) projects = %v, want home and other", targetsSeen)
 	}
 
 	// All three saved runs remain visible through ListRuns, including the one
-	// in the other collection.
+	// in the other project.
 	runs, err = d.ListRuns(ctx, 10)
 	if err != nil || len(runs) != 3 {
 		t.Fatalf("ListRuns() = %v, %v; want 3 saved runs", runs, err)
 	}
 	byPlaybook := map[string]int{}
 	for _, r := range runs {
-		byPlaybook[r.Target+"/"+r.Playbook]++
+		byPlaybook[r.Project+"/"+r.Playbook]++
 	}
 	if byPlaybook["home/site.yml"] != 2 || byPlaybook["other/site.yml"] != 1 {
-		t.Errorf("runs by (target, playbook) = %v", byPlaybook)
+		t.Errorf("runs by (project, playbook) = %v", byPlaybook)
 	}
 }
 
@@ -203,14 +203,14 @@ func TestDBTaskHistoryAcrossRuns(t *testing.T) {
 	for i, status := range []string{"changed", "ok"} {
 		in := store.RunInput{
 			Run: store.RunRecord{
-				Target: "home", Playbook: "site.yml",
+				Project: "home", Playbook: "site.yml",
 				StartedAt:  base.Add(time.Duration(i) * time.Hour),
 				FinishedAt: base.Add(time.Duration(i)*time.Hour + time.Minute),
 				Success:    true, Hosts: 1,
 			},
-			Hosts: []store.HostRunRecord{{Target: "home", Host: "h1", Status: status, Ok: 1}},
+			Hosts: []store.HostRunRecord{{Project: "home", Host: "h1", Status: status, Ok: 1}},
 			Tasks: []store.TaskStateRecord{{
-				Target: "home", Host: "h1", Task: "Install nginx", Status: status,
+				Project: "home", Host: "h1", Task: "Install nginx", Status: status,
 				LastDiff: "diff-" + status,
 			}},
 		}

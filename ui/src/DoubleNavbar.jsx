@@ -78,7 +78,7 @@ export function DoubleNavbar({
               <ScrollArea.Autosize mah="100%">
                 {hostLinks.length === 0 && (
                   <span className={classes.link} style={{ cursor: 'default' }}>
-                    No hosts in this collection
+                    No hosts in this project
                   </span>
                 )}
                 {hostLinks}
@@ -88,7 +88,7 @@ export function DoubleNavbar({
               <ScrollArea.Autosize mah="100%">
                 {playbooks.length === 0 && (
                   <span className={classes.link} style={{ cursor: 'default' }}>
-                    No playbooks in this collection
+                    No playbooks in this project
                   </span>
                 )}
                 {playbooks.map((pb) => (

@@ -62,13 +62,13 @@ func (openAPIExecutor) RunPlaybook(context.Context, string, string, string, ...s
 // newOpenAPITestServer builds a server with no store: the documentation
 // routes under test never read one.
 func newOpenAPITestServer(users auth.UserStore) *Server {
-	targets := []cfg.TargetConfig{{
+	projects := []cfg.ProjectConfig{{
 		Name: "home",
 		Playbooks: []cfg.PlaybookConfig{
 			{Name: "site", Playbook: "site.yml", Inventory: "inventory.ini"},
 		},
 	}}
-	apr := ansible_playbook_wrapper.NewAnsible(targets, openAPIExecutor{}, nil, zap.NewNop())
+	apr := ansible_playbook_wrapper.NewAnsible(projects, openAPIExecutor{}, nil, zap.NewNop())
 	return New("test", apr, nil, nil, openAPINoEnqueuer{}, nil, users, nil, "", zap.NewNop())
 }
 
@@ -155,9 +155,9 @@ func TestOpenAPISpecCoversVersionedRoutes(t *testing.T) {
 		}
 	}
 
-	hook := spec.Paths[apiPrefix+"/orgs/{org}/collections/{collection}/hook"]["post"]
+	hook := spec.Paths[apiPrefix+"/projects/{project}/hook"]["post"]
 	if hook.RequestBody == nil {
-		t.Fatal("collection hook has no request body in the spec")
+		t.Fatal("project hook has no request body in the spec")
 	}
 	media, ok := hook.RequestBody.Content[jsonMedia]
 	if !ok || !strings.Contains(media.Schema.Ref, "syncRequest") {
@@ -228,7 +228,7 @@ func TestOpenAPIDocsArePublicWhenAuthOn(t *testing.T) {
 			t.Errorf("%s without a session = %d, want %d", path, rec.Code, http.StatusOK)
 		}
 	}
-	if rec := openAPIGet(t, s, "/api/v1/orgs"); rec.Code != http.StatusUnauthorized {
-		t.Errorf("/api/v1/orgs without a session = %d, want %d", rec.Code, http.StatusUnauthorized)
+	if rec := openAPIGet(t, s, "/api/v1/projects"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("/api/v1/projects without a session = %d, want %d", rec.Code, http.StatusUnauthorized)
 	}
 }

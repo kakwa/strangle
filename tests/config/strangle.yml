@@ -1,8 +1,8 @@
-# Sample per-target configuration (strangle.yml).
+# Sample per-project configuration (strangle.yml).
 #
-# This is a reference example. Every target listed in collection.yml carries
+# This is a reference example. Every project listed in project.yml carries
 # its own strangle.yml at the root of its project directory — that live file
-# is what strangle actually reads. Copy this file into a target directory and
+# is what strangle actually reads. Copy this file into a project directory and
 # adjust it for that project.
 
 # The named jobs to run, in order. Each job has its own playbook, inventory
@@ -15,7 +15,7 @@
 #   user: kakwa
 #   become: true
 #
-# Schedules are per job (or per target here as a default) and use robfig/cron
+# Schedules are per job (or per project here as a default) and use robfig/cron
 # v3 format: a five-field cron expression (`schedule: "0 3 * * 1"`), a
 # descriptor (`schedule: "@daily"` or `schedule: "@every 30m"`). A job with no
 # schedule inherits server.yml's `schedule`; a job with neither is manual-only.
@@ -25,7 +25,7 @@ playbooks:
   - name: hypervisors
     playbook: ./hypervisor.yml
     inventory: ./inventory/hypervisor.yml
-    # schedule: "0 3 * * 1"   # overrides the target-level schedule above
+    # schedule: "0 3 * * 1"   # overrides the project-level schedule above
     options:
       user: kakwa
       become: true
@@ -43,7 +43,7 @@ playbooks:
       become: true
 
 # The directory the playbooks run from: Ansible resolves ansible.cfg,
-# relative paths and roles relative to it. Defaults to the target path.
+# relative paths and roles relative to it. Defaults to the project path.
 # working_dir: playbooks
 
 # Options accepted inside a job's (or the top-level) `options` block:

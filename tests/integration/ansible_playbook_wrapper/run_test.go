@@ -14,15 +14,15 @@ import (
 	"go.uber.org/zap"
 )
 
-func namedTarget(name string, dir string) cfg.TargetConfig {
-	return cfg.TargetConfig{
+func namedTarget(name string, dir string) cfg.ProjectConfig {
+	return cfg.ProjectConfig{
 		Name: name,
 		Playbooks: []cfg.PlaybookConfig{{
-			Name:       "site",
-			TargetName: name,
-			Playbook:   "site.yml",
-			Inventory:  "inventory",
-			WorkingDir: dir,
+			Name:        "site",
+			ProjectName: name,
+			Playbook:    "site.yml",
+			Inventory:   "inventory",
+			WorkingDir:  dir,
 		}},
 	}
 }
@@ -32,9 +32,9 @@ func TestRunCycleRecordsEveryTarget(t *testing.T) {
 	st := testutil.OpenDB(t, "applier")
 	executed := make(chan string, 4)
 	apr := ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{namedTarget("zeta", t.TempDir()), namedTarget("alpha", t.TempDir())},
-		executorFunc(func(_ context.Context, target, _ string, _ string, _ ...string) (ansible_playbook_wrapper.Result, error) {
-			executed <- target
+		[]cfg.ProjectConfig{namedTarget("zeta", t.TempDir()), namedTarget("alpha", t.TempDir())},
+		executorFunc(func(_ context.Context, project, _ string, _ string, _ ...string) (ansible_playbook_wrapper.Result, error) {
+			executed <- project
 			return ansible_playbook_wrapper.Result{
 				Hosts: []ansible_playbook_wrapper.HostSummary{{
 					Host: "web1", TaskCounters: store.TaskCounters{Ok: 1},
@@ -48,15 +48,15 @@ func TestRunCycleRecordsEveryTarget(t *testing.T) {
 		t.Fatalf("RunCycle() error: %v", err)
 	}
 	if got := []string{<-executed, <-executed}; !slices.Equal(got, []string{"alpha", "zeta"}) {
-		t.Errorf("execution order = %v, want sorted target names", got)
+		t.Errorf("execution order = %v, want sorted project names", got)
 	}
 	runs, err := st.ListRuns(ctx, 10)
 	if err != nil || len(runs) != 2 {
 		t.Fatalf("ListRuns() = %v, %v; want two runs", runs, err)
 	}
-	targets := []string{runs[0].Target, runs[1].Target}
-	if !slices.Contains(targets, "alpha") || !slices.Contains(targets, "zeta") {
-		t.Errorf("recorded targets = %v", targets)
+	projects := []string{runs[0].Project, runs[1].Project}
+	if !slices.Contains(projects, "alpha") || !slices.Contains(projects, "zeta") {
+		t.Errorf("recorded projects = %v", projects)
 	}
 }
 
@@ -65,14 +65,14 @@ func TestInFlightRunStateAndRunnerError(t *testing.T) {
 	st := testutil.OpenDB(t, "applier")
 	id := uint64(42)
 	if err := st.SaveRun(ctx, store.RunInput{Run: store.RunRecord{
-		ID: id, Target: "prod", Playbook: "site", State: store.RunStateQueued,
+		ID: id, Project: "prod", Playbook: "site", State: store.RunStateQueued,
 	}}); err != nil {
 		t.Fatalf("seed run: %v", err)
 	}
 
 	var stateDuringRun string
 	apr := ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{namedTarget("prod", t.TempDir())},
+		[]cfg.ProjectConfig{namedTarget("prod", t.TempDir())},
 		executorFunc(func(ctx context.Context, _, _, _ string, _ ...string) (ansible_playbook_wrapper.Result, error) {
 			record, err := st.Run(ctx, id)
 			if err != nil {
@@ -110,14 +110,14 @@ func TestCancellationIsRecorded(t *testing.T) {
 	st := testutil.OpenDB(t, "applier")
 	id := uint64(7)
 	if err := st.SaveRun(ctx, store.RunInput{Run: store.RunRecord{
-		ID: id, Target: "prod", Playbook: "site", State: store.RunStateQueued,
+		ID: id, Project: "prod", Playbook: "site", State: store.RunStateQueued,
 	}}); err != nil {
 		t.Fatalf("seed run: %v", err)
 	}
 
 	runCtx, cancel := context.WithCancel(ansible_playbook_wrapper.WithRunID(ctx, id))
 	apr := ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{namedTarget("prod", t.TempDir())},
+		[]cfg.ProjectConfig{namedTarget("prod", t.TempDir())},
 		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
 			cancel()
 			return ansible_playbook_wrapper.Result{}, nil
@@ -140,7 +140,7 @@ func TestHostsComeOnlyFromResults(t *testing.T) {
 	ctx := context.Background()
 	st := testutil.OpenDB(t, "applier")
 	apr := ansible_playbook_wrapper.NewAnsible(
-		[]cfg.TargetConfig{namedTarget("prod", t.TempDir())},
+		[]cfg.ProjectConfig{namedTarget("prod", t.TempDir())},
 		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
 			return ansible_playbook_wrapper.Result{
 				Hosts: []ansible_playbook_wrapper.HostSummary{

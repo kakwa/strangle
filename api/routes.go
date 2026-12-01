@@ -12,7 +12,7 @@ const apiVersion = "v1"
 const apiPrefix = "/api/" + apiVersion
 
 // api builds the handler dependencies shared by the route table and the
-// collection-access middleware.
+// project-access middleware.
 func (s *Server) api() *API {
 	return &API{
 		Applier:      s.applier,
@@ -34,7 +34,7 @@ func (s *Server) api() *API {
 
 // registerAPIRoutes wires the complete versioned route table. Handler
 // implementations (and their swaggo annotations) live in this package; this
-// file is the single source of truth for the URL layout. Collection access
+// file is the single source of truth for the URL layout. Project access
 // is enforced by middleware, not by per-route wrappers.
 func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	// --- system / authentication -------------------------------------------
@@ -44,20 +44,17 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	e.GET(apiPrefix+"/me", api.Me)
 	// GET /api/v1/openapi.json is registered with the docs routes in api.go.
 
-	// --- organizations and collections -------------------------------------
-	e.GET(apiPrefix+"/orgs", api.ListOrgs)
-	e.POST(apiPrefix+"/orgs", api.CreateOrg)
-	e.GET(apiPrefix+"/orgs/:org", api.GetOrg)
-	e.GET(apiPrefix+"/orgs/:org/collections", api.ListCollections)
-	e.GET(apiPrefix+"/orgs/:org/collections/:collection", api.GetCollection)
+	// --- projects --------------------------------------------------------
+	e.GET(apiPrefix+"/projects", api.ListProjects)
+	e.GET(apiPrefix+"/projects/:project", api.GetProject)
 
-	// --- collection resources ----------------------------------------------
-	coll := e.Group(apiPrefix + "/orgs/:org/collections/:collection")
+	// --- project resources ----------------------------------------------
+	coll := e.Group(apiPrefix + "/projects/:project")
 	coll.GET("/hosts", api.ListHosts)
-	coll.GET("/playbooks", api.CollectionPlaybooks)
+	coll.GET("/playbooks", api.ProjectPlaybooks)
 	coll.GET("/playbooks/:playbook/files/:kind", api.PlaybookFile)
-	coll.GET("/runs", api.CollectionRuns)
-	coll.GET("/runs/:run", api.CollectionRun)
+	coll.GET("/runs", api.ProjectRuns)
+	coll.GET("/runs/:run", api.ProjectRun)
 	coll.POST("/hook", api.Hook)
 	coll.GET("/tokens", api.ListTokens)
 	coll.POST("/tokens", api.CreateToken)
@@ -67,21 +64,21 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	coll.DELETE("/ssh-keys/:name", api.DeleteSSHKey)
 
 	// --- host key resources -------------------------------------------------
-	// Host keys are stored per collection: the pending/rejected list and the
-	// approve/reject patch live on the collection, not on a playbook.
-	host := e.Group(apiPrefix + "/orgs/:org/collections/:collection/hosts/:host")
+	// Host keys are stored per project: the pending/rejected list and the
+	// approve/reject patch live on the project, not on a playbook.
+	host := e.Group(apiPrefix + "/projects/:project/hosts/:host")
 	host.PATCH("", api.PatchHost)
 	coll.GET("/hostkeys", api.ListHostKeys)
 
 	// --- playbook-scoped run resources -------------------------------------
-	playbook := e.Group(apiPrefix + "/orgs/:org/collections/:collection/playbooks/:playbook")
+	playbook := e.Group(apiPrefix + "/projects/:project/playbooks/:playbook")
 	playbook.GET("/runs", api.PlaybookRuns)
 	playbook.POST("/runs", api.TriggerPlaybookRun)
 	playbook.GET("/runs/:run", api.PlaybookRun)
 	playbook.GET("/runs/:run/tasks", api.PlaybookRunTasks)
 
 	// --- playbook-scoped host resources ------------------------------------
-	pbHost := e.Group(apiPrefix + "/orgs/:org/collections/:collection/playbooks/:playbook/hosts/:host")
+	pbHost := e.Group(apiPrefix + "/projects/:project/playbooks/:playbook/hosts/:host")
 	pbHost.GET("/runs", api.HostRuns)
 	pbHost.POST("/runs", api.TriggerHostRun)
 	pbHost.GET("/runs/:run", api.HostRun)

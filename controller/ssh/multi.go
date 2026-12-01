@@ -8,7 +8,7 @@ import (
 
 // Multi dispatches bridge requests to one of several per-playbook managers.
 //
-// A single embedded Python interpreter serves every target and all of their
+// A single embedded Python interpreter serves every project and all of their
 // runs are serialized through one bridge, so a bridge request does not say
 // which playbook it belongs to. Instead the runner marks the active scope
 // before every run (SetActive), and every request until the next switch is
@@ -66,8 +66,8 @@ func (m *Multi) activeManager() (*Manager, error) {
 	return m.managers[m.active], nil
 }
 
-// Targets returns the keys of all playbook scopes with an SSH manager.
-func (m *Multi) Targets() []string {
+// Projects returns the keys of all playbook scopes with an SSH manager.
+func (m *Multi) Projects() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]string, 0, len(m.managers))
@@ -79,14 +79,14 @@ func (m *Multi) Targets() []string {
 }
 
 // manager returns the manager of one playbook scope, for API use.
-func (m *Multi) manager(target string) (*Manager, bool) {
+func (m *Multi) manager(project string) (*Manager, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	mgr, ok := m.managers[target]
+	mgr, ok := m.managers[project]
 	return mgr, ok
 }
 
-// Exec runs a command over a reused SSH connection of the active target.
+// Exec runs a command over a reused SSH connection of the active project.
 func (m *Multi) Exec(ep Endpoint, command string, stdin []byte) (ExecResult, error) {
 	mgr, err := m.activeManager()
 	if err != nil {
@@ -95,7 +95,7 @@ func (m *Multi) Exec(ep Endpoint, command string, stdin []byte) (ExecResult, err
 	return mgr.Exec(ep, command, stdin)
 }
 
-// Rsync performs a native rsync transfer on the active target. See
+// Rsync performs a native rsync transfer on the active project. See
 // Manager.Rsync for the argument semantics.
 func (m *Multi) Rsync(ep Endpoint, args []string, localPath, remotePath string, sender bool, rsyncPath string) (RsyncResult, error) {
 	mgr, err := m.activeManager()
@@ -105,7 +105,7 @@ func (m *Multi) Rsync(ep Endpoint, args []string, localPath, remotePath string, 
 	return mgr.Rsync(ep, args, localPath, remotePath, sender, rsyncPath)
 }
 
-// Put writes a local file to the remote host over SFTP on the active target.
+// Put writes a local file to the remote host over SFTP on the active project.
 func (m *Multi) Put(ep Endpoint, remotePath string, content []byte, mode uint32) error {
 	mgr, err := m.activeManager()
 	if err != nil {
@@ -114,7 +114,7 @@ func (m *Multi) Put(ep Endpoint, remotePath string, content []byte, mode uint32)
 	return mgr.Put(ep, remotePath, content, mode)
 }
 
-// Fetch reads a remote file over SFTP on the active target.
+// Fetch reads a remote file over SFTP on the active project.
 func (m *Multi) Fetch(ep Endpoint, remotePath string) ([]byte, error) {
 	mgr, err := m.activeManager()
 	if err != nil {

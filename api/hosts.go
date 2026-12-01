@@ -32,7 +32,7 @@ func syntheticHostRun(run store.RunRecord, host string) store.HostRunRecord {
 		status = map[bool]string{true: "ok", false: "failed"}[run.Success]
 	}
 	return store.HostRunRecord{
-		RunID: run.ID, Target: run.Target, Playbook: run.Playbook,
+		RunID: run.ID, Project: run.Project, Playbook: run.Playbook,
 		Host: host, StartedAt: run.StartedAt,
 		DurationMS: run.DurationMS, ExitCode: run.ExitCode,
 		Success: run.Success, Status: status,
@@ -56,14 +56,13 @@ func mergeLatestRun(record *store.HostRecord, run store.HostRunRecord) {
 
 // ListHosts godoc
 //
-// @ID      get_orgs_org_collections_collection_hosts
-// @Summary Hosts of this collection
+// @ID      get_projects_project_hosts
+// @Summary Hosts of this project
 // @Tags    hosts
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
 // @Param   match query string false "Case-insensitive substring match on host name"
@@ -71,12 +70,12 @@ func mergeLatestRun(record *store.HostRecord, run store.HostRunRecord) {
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection"
+// @Failure 404 {object} apiError "unknown project"
 // @Failure 500 {object} apiError "store error"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/hosts [get]
+// @Router  /api/v1/projects/{project}/hosts [get]
 func (a *API) ListHosts(c *echo.Context) error {
 	r := c.Request()
-	coll, err := a.collectionScope(c)
+	coll, err := a.projectScope(c)
 	if err != nil {
 		return err
 	}
@@ -90,7 +89,7 @@ func (a *API) ListHosts(c *echo.Context) error {
 	}
 	filtered := make([]store.HostRecord, 0, len(hosts))
 	for _, h := range hosts {
-		if h.Target == coll && targetVisible(allowed, h.Target) && matchFilter(r, h.Name) {
+		if h.Project == coll && targetVisible(allowed, h.Project) && matchFilter(r, h.Name) {
 			filtered = append(filtered, h)
 		}
 	}
@@ -106,7 +105,7 @@ func (a *API) ListHosts(c *echo.Context) error {
 		byName[filtered[i].Name] = i
 	}
 	for _, run := range allRuns {
-		if run.Limit == "" || run.Target != coll || !targetVisible(allowed, run.Target) {
+		if run.Limit == "" || run.Project != coll || !targetVisible(allowed, run.Project) {
 			continue
 		}
 		pos, ok := byName[run.Limit]
@@ -136,8 +135,7 @@ func (a *API) ListHosts(c *echo.Context) error {
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   host path string true "Inventory host name"
 // @Param   limit query int false "Maximum number of entries" default(10)
@@ -146,19 +144,19 @@ func (a *API) ListHosts(c *echo.Context) error {
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection or playbook"
+// @Failure 404 {object} apiError "unknown project or playbook"
 // @Failure 500 {object} apiError "store error"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs [get]
+// @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs [get]
 func (a *API) HostRuns(c *echo.Context) error {
 	r := c.Request()
 	if _, err := a.playbookScope(c); err != nil {
 		return err
 	}
-	coll, playbook := c.Param("collection"), c.Param("playbook")
-	// The store returns runs of this host across every collection, newest
+	coll, playbook := c.Param("project"), c.Param("playbook")
+	// The store returns runs of this host across every project, newest
 	// first. Fetch them all, apply the route's scope and paginate afterwards:
 	// a global store limit would hide matching runs behind newer runs of
-	// another collection or playbook.
+	// another project or playbook.
 	runs, err := a.Store.HostRuns(r.Context(), c.Param("host"), 0)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
@@ -169,7 +167,7 @@ func (a *API) HostRuns(c *echo.Context) error {
 	}
 	filtered := make([]store.HostRunRecord, 0, len(runs))
 	for _, run := range runs {
-		if run.Target == coll && run.Playbook == playbook && targetVisible(allowed, run.Target) {
+		if run.Project == coll && run.Playbook == playbook && targetVisible(allowed, run.Project) {
 			filtered = append(filtered, run)
 		}
 	}
@@ -185,8 +183,8 @@ func (a *API) HostRuns(c *echo.Context) error {
 		seen[run.RunID] = true
 	}
 	for _, run := range allRuns {
-		if seen[run.ID] || run.Target != coll || run.Playbook != playbook ||
-			run.Limit != c.Param("host") || !targetVisible(allowed, run.Target) {
+		if seen[run.ID] || run.Project != coll || run.Playbook != playbook ||
+			run.Limit != c.Param("host") || !targetVisible(allowed, run.Project) {
 			continue
 		}
 		filtered = append(filtered, syntheticHostRun(run, c.Param("host")))
@@ -202,28 +200,27 @@ func (a *API) HostRuns(c *echo.Context) error {
 
 // ListHostKeys godoc
 //
-// @ID      get_orgs_org_collections_collection_hostkeys
-// @Summary SSH host keys of a collection awaiting a trust decision
+// @ID      get_projects_project_hostkeys
+// @Summary SSH host keys of a project awaiting a trust decision
 // @Tags    ssh
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
 // @Success 200 {object} hostKeyListResponse "Host keys awaiting a decision"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/hostkeys [get]
+// @Failure 404 {object} apiError "unknown project"
+// @Router  /api/v1/projects/{project}/hostkeys [get]
 func (a *API) ListHostKeys(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireCollection(c); err != nil {
+	if _, err := a.requireProject(c); err != nil {
 		return err
 	}
-	id, err := a.Store.CollectionID(r.Context(), c.Param("org"), c.Param("collection"))
+	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -259,23 +256,22 @@ func (a *API) ListHostKeys(c *echo.Context) error {
 
 // PatchHost godoc
 //
-// @ID      patch_orgs_org_collections_collection_hosts_host
+// @ID      patch_projects_project_hosts_host
 // @Summary Approve or reject a host's pending SSH key with JSON Patch
 // @Tags    ssh
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Param   org path string true "Organization name"
-// @Param   collection path string true "Collection (target) name"
+// @Param   project path string true "Project (project) name"
 // @Param   host path string true "Inventory host name"
 // @Param   request body []patchOperation true "JSON Patch operations on /status and /fingerprint"
 // @Success 200 {object} hostStatusResponse "Updated"
 // @Failure 400 {object} apiError "invalid patch or status, or SSH approval disabled"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "no pending key or unknown collection"
+// @Failure 404 {object} apiError "no pending key or unknown project"
 // @Failure 409 {object} apiError "fingerprint mismatch"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/hosts/{host} [patch]
+// @Router  /api/v1/projects/{project}/hosts/{host} [patch]
 func (a *API) PatchHost(c *echo.Context) error {
 	var ops []patchOperation
 	if err := c.Bind(&ops); err != nil {
@@ -304,7 +300,7 @@ func (a *API) PatchHost(c *echo.Context) error {
 		return apiStatus(http.StatusBadRequest, errors.New("SSH host key approval is not enabled"))
 	}
 	r := c.Request()
-	id, err := a.Store.CollectionID(r.Context(), c.Param("org"), c.Param("collection"))
+	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)

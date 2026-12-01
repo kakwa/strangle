@@ -1,9 +1,9 @@
-// Package collection_manager manages strangle's collections and their targets. Git-backed targets
+// Package project_manager manages strangle's projects and their projects. Git-backed projects
 // are kept cloned into their configured path and pinned to a tracked ref
 // (branch, tag or commit); a sync moves the checkout and reloads the
-// target's strangle.yml, so per-branch content (templated paths such as
+// project's strangle.yml, so per-branch content (templated paths such as
 // `inventory: inventories/{{ .Branch }}.ini`) takes effect immediately.
-package collection_manager
+package project_manager
 
 import (
 	"context"
@@ -14,40 +14,40 @@ import (
 
 	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller/collection_manager/git"
+	"github.com/kakwa/strangle/controller/project_manager/git"
 	"go.uber.org/zap"
 )
 
 // Sentinel errors returned by Sync so callers (the API) can classify them.
 var (
 	// ErrUnknownTarget is returned for a sync of a name that is not in the
-	// collection.
-	ErrUnknownTarget = errors.New("unknown target")
-	// ErrNotGit is returned for a sync of a target that has no git upstream.
-	ErrNotGit = errors.New("target has no git upstream")
+	// project.
+	ErrUnknownTarget = errors.New("unknown project")
+	// ErrNotGit is returned for a sync of a project that has no git upstream.
+	ErrNotGit = errors.New("project has no git upstream")
 )
 
-// Manager owns the resolved target configs and the git checkouts of the
-// targets that have an upstream repository.
+// Manager owns the resolved project configs and the git checkouts of the
+// projects that have an upstream repository.
 type Manager struct {
-	mu      sync.RWMutex
-	targets map[string]cfg.TargetConfig
-	repos   map[string]*git.Repo
-	refs    map[string]string // effective tracked ref per git target
-	logger  *zap.SugaredLogger
+	mu       sync.RWMutex
+	projects map[string]cfg.ProjectConfig
+	repos    map[string]*git.Repo
+	refs     map[string]string // effective tracked ref per git project
+	logger   *zap.SugaredLogger
 }
 
-// New builds a Manager from the resolved targets. Git-backed targets get a
+// New builds a Manager from the resolved projects. Git-backed projects get a
 // checkout pinned to their configured ref (branch shorthand honored).
-func New(targets []cfg.TargetConfig, logger *zap.Logger) *Manager {
+func New(projects []cfg.ProjectConfig, logger *zap.Logger) *Manager {
 	m := &Manager{
-		targets: map[string]cfg.TargetConfig{},
-		repos:   map[string]*git.Repo{},
-		refs:    map[string]string{},
-		logger:  logging.Sugar(logger),
+		projects: map[string]cfg.ProjectConfig{},
+		repos:    map[string]*git.Repo{},
+		refs:     map[string]string{},
+		logger:   logging.Sugar(logger),
 	}
-	for _, t := range targets {
-		m.targets[t.Name] = t
+	for _, t := range projects {
+		m.projects[t.Name] = t
 		if t.Git.IsSet() {
 			ref := t.Git.EffectiveRef()
 			m.refs[t.Name] = ref
@@ -57,34 +57,34 @@ func New(targets []cfg.TargetConfig, logger *zap.Logger) *Manager {
 	return m
 }
 
-// HasGit reports whether any target has an upstream repository.
+// HasGit reports whether any project has an upstream repository.
 func (m *Manager) HasGit() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return len(m.repos) > 0
 }
 
-// Targets returns the resolved target configs, sorted by name.
-func (m *Manager) Targets() []cfg.TargetConfig {
+// Projects returns the resolved project configs, sorted by name.
+func (m *Manager) Projects() []cfg.ProjectConfig {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	out := make([]cfg.TargetConfig, 0, len(m.targets))
-	for _, t := range m.targets {
+	out := make([]cfg.ProjectConfig, 0, len(m.projects))
+	for _, t := range m.projects {
 		out = append(out, t)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
-// Target returns the resolved config of one target.
-func (m *Manager) Target(name string) (cfg.TargetConfig, bool) {
+// Project returns the resolved config of one project.
+func (m *Manager) Project(name string) (cfg.ProjectConfig, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	t, ok := m.targets[name]
+	t, ok := m.projects[name]
 	return t, ok
 }
 
-// GitStatus reports the checkout state of a git-backed target.
+// GitStatus reports the checkout state of a git-backed project.
 type GitStatus struct {
 	URL    string `json:"url"`
 	Ref    string `json:"ref"`
@@ -92,7 +92,7 @@ type GitStatus struct {
 	Cloned bool   `json:"cloned"`
 }
 
-// GitStatus returns the checkout state of a git-backed target.
+// GitStatus returns the checkout state of a git-backed project.
 func (m *Manager) GitStatus(name string) (GitStatus, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -110,9 +110,9 @@ func (m *Manager) GitStatus(name string) (GitStatus, bool) {
 	return st, true
 }
 
-// InitialSync syncs every git-backed target to its tracked ref. A failure on
-// one target does not stop the others; the first error is returned so the
-// caller can report it. Targets whose strangle.yml fails to load keep their
+// InitialSync syncs every git-backed project to its tracked ref. A failure on
+// one project does not stop the others; the first error is returned so the
+// caller can report it. Projects whose strangle.yml fails to load keep their
 // previous (possibly empty) playbook list.
 func (m *Manager) InitialSync(ctx context.Context) error {
 	var firstErr error
@@ -121,16 +121,16 @@ func (m *Manager) InitialSync(ctx context.Context) error {
 			return err
 		}
 		if _, _, err := m.Sync(ctx, name, ""); err != nil {
-			m.logger.Errorw("initial collection sync failed", "target", name, "error", err)
+			m.logger.Errorw("initial project sync failed", "project", name, "error", err)
 			if firstErr == nil {
-				firstErr = fmt.Errorf("target %q: %w", name, err)
+				firstErr = fmt.Errorf("project %q: %w", name, err)
 			}
 		}
 	}
 	return firstErr
 }
 
-// gitNames returns the names of the git-backed targets, sorted.
+// gitNames returns the names of the git-backed projects, sorted.
 func (m *Manager) gitNames() []string {
 	names := make([]string, 0, len(m.repos))
 	for name := range m.repos {
@@ -140,8 +140,8 @@ func (m *Manager) gitNames() []string {
 	return names
 }
 
-// Sync moves the target's checkout to its tracked ref (or to branch when
-// given, which becomes the new tracked ref) and reloads the target's
+// Sync moves the project's checkout to its tracked ref (or to branch when
+// given, which becomes the new tracked ref) and reloads the project's
 // strangle.yml with the current ref as the {{ .Branch }} template variable.
 // It returns the new HEAD revision and whether the revision changed.
 func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, error) {
@@ -150,7 +150,7 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 
 	repo, ok := m.repos[name]
 	if !ok {
-		if _, known := m.targets[name]; known {
+		if _, known := m.projects[name]; known {
 			return "", false, fmt.Errorf("%w: %q", ErrNotGit, name)
 		}
 		return "", false, fmt.Errorf("%w: %q", ErrUnknownTarget, name)
@@ -165,23 +165,23 @@ func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, 
 		return "", false, err
 	}
 
-	// Reload the target's strangle.yml from the fresh checkout. A broken
+	// Reload the project's strangle.yml from the fresh checkout. A broken
 	// file does not roll the checkout back: the old playbook list is kept
 	// and the error is reported, so a bad push is visible but cannot freeze
-	// the target on an empty playbook list.
+	// the project on an empty playbook list.
 	t, err := m.loadTargetLocked(name, m.refs[name])
 	if err != nil {
-		m.logger.Errorw("reload strangle.yml after sync failed", "target", name, "error", err)
+		m.logger.Errorw("reload strangle.yml after sync failed", "project", name, "error", err)
 		return rev, changed, err
 	}
-	m.targets[name] = t
+	m.projects[name] = t
 	return rev, changed, nil
 }
 
-// Reload re-reads the strangle.yml of every git-backed target from its
+// Reload re-reads the strangle.yml of every git-backed project from its
 // checkout without touching git. Worker processes, which share the master's
 // checkouts, use it to resolve the playbooks their SSH managers are built
-// from. A target whose file fails to load keeps its previous (possibly
+// from. A project whose file fails to load keeps its previous (possibly
 // empty) playbook list; the first error is returned.
 func (m *Manager) Reload() error {
 	m.mu.Lock()
@@ -190,31 +190,30 @@ func (m *Manager) Reload() error {
 	for _, name := range m.gitNames() {
 		t, err := m.loadTargetLocked(name, m.refs[name])
 		if err != nil {
-			m.logger.Errorw("reload strangle.yml failed", "target", name, "error", err)
+			m.logger.Errorw("reload strangle.yml failed", "project", name, "error", err)
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
-		m.targets[name] = t
+		m.projects[name] = t
 	}
 	return firstErr
 }
 
-// loadTargetLocked reads the target's strangle.yml from its checkout
+// loadTargetLocked reads the project's strangle.yml from its checkout
 // directory, applying branch templating. The caller must hold m.mu.
-func (m *Manager) loadTargetLocked(name, ref string) (cfg.TargetConfig, error) {
-	previous := m.targets[name]
-	spec := cfg.TargetSpec{
+func (m *Manager) loadTargetLocked(name, ref string) (cfg.ProjectConfig, error) {
+	previous := m.projects[name]
+	spec := cfg.ProjectSpec{
 		Name:        previous.Name,
-		Org:         previous.Org,
 		Path:        previous.Path,
 		Git:         previous.Git,
 		Retention:   previous.Retention,
 		HostCleanup: previous.HostCleanup,
 		SSHKeys:     previous.SSHKeys,
 	}
-	return cfg.LoadTarget(spec, previous.Path, map[string]string{
+	return cfg.LoadProject(spec, previous.Path, map[string]string{
 		"Name":   previous.Name,
 		"Branch": ref,
 	})

@@ -1,7 +1,7 @@
 // Mock strangle API for the Cypress e2e suite.
 //
 // Serves the production build in dist/ (with SPA fallback) plus fixed fixture
-// data for the versioned, org/collection-scoped API. There are deliberately no
+// data for the versioned, org/project-scoped API. There are deliberately no
 // flat /api/* aliases: an unknown path answers 404, just like the real server
 // after the API rework. Mock-only reset hooks under /api/v1/_mock/ restore
 // stateful fixtures between tests.
@@ -70,11 +70,11 @@ const COLLECTIONS = [
   },
 ]
 
-// GET /api/v1/orgs already returns each org with its collections, matching the
+// GET /api/v1/orgs already returns each org with its projects, matching the
 // real handler. The UI discovers scope from this one response only.
 let orgs = [
-  { id: 1, name: 'default', collections: COLLECTIONS.filter((c) => c.org === 'default') },
-  { id: 2, name: 'lab', collections: COLLECTIONS.filter((c) => c.org === 'lab') },
+  { id: 1, name: 'default', projects: COLLECTIONS.filter((c) => c.org === 'default') },
+  { id: 2, name: 'lab', projects: COLLECTIONS.filter((c) => c.org === 'lab') },
 ]
 
 // Hosts exist only while they appear in a playbook recap; a host that stops
@@ -114,7 +114,7 @@ const HOSTS = {
   ],
 }
 
-// Runs are keyed by org/collection/playbook/host: there is no global host-run
+// Runs are keyed by org/project/playbook/host: there is no global host-run
 // endpoint anymore.
 const HOST_RUNS = {
   'default/alpha/web/web-01': [
@@ -172,16 +172,16 @@ const HOST_RUNS = {
 // The hosts endpoint carries the newest recap per playbook so clients can
 // filter hosts without one run request per row. Derive it from the same run
 // fixtures used by the playbook/host run endpoints.
-function withLastRuns(org, collection, hosts) {
+function withLastRuns(org, project, hosts) {
   return hosts.map((host) => {
     const runs = []
-    const prefix = `${org}/${collection}/`
+    const prefix = `${org}/${project}/`
     for (const [key, history] of Object.entries(HOST_RUNS)) {
       if (!key.startsWith(prefix)) continue
       const [, , playbook, name] = key.split('/')
       if (name !== host.name) continue
       for (const run of history) {
-        runs.push({ ...run, target: collection, playbook })
+        runs.push({ ...run, target: project, playbook })
       }
     }
     runs.sort((a, b) => b.run_id - a.run_id)
@@ -221,18 +221,18 @@ const COLLECTION_RUNS = {
   ],
 }
 
-// Playbook-scoped run lists are derived from the collection fixtures; manual
+// Playbook-scoped run lists are derived from the project fixtures; manual
 // POSTs add to these arrays so the UI immediately sees what it just queued.
 const PLAYBOOK_RUNS = {}
 const RUN_DETAILS = new Map()
 for (const [key, runs] of Object.entries(COLLECTION_RUNS)) {
-  const [org, collection] = key.split('/')
+  const [org, project] = key.split('/')
   for (const run of runs) {
-    const scopedKey = `${org}/${collection}/${run.playbook}`
+    const scopedKey = `${org}/${project}/${run.playbook}`
     ;(PLAYBOOK_RUNS[scopedKey] ||= []).push(run)
     RUN_DETAILS.set(String(run.id), {
       ...run,
-      target: collection,
+      target: project,
       check: false,
       comment: '',
       limit: '',
@@ -241,15 +241,15 @@ for (const [key, runs] of Object.entries(COLLECTION_RUNS)) {
 }
 
 // Host recaps refer to the same playbook runs, so their detail/task URLs must
-// resolve too even when the collection fixture has no aggregate record.
+// resolve too even when the project fixture has no aggregate record.
 for (const [key, runs] of Object.entries(HOST_RUNS)) {
-  const [org, collection, playbook, host] = key.split('/')
-  const scopedKey = `${org}/${collection}/${playbook}`
+  const [org, project, playbook, host] = key.split('/')
+  const scopedKey = `${org}/${project}/${playbook}`
   for (const run of runs) {
     if (RUN_DETAILS.has(String(run.run_id))) continue
     RUN_DETAILS.set(String(run.run_id), {
       id: run.run_id,
-      target: collection,
+      target: project,
       playbook,
       started_at: run.started_at,
       finished_at: run.started_at,
@@ -357,13 +357,13 @@ function resetRuns() {
 
 const HOSTKEY_FIXTURES = [
   {
-    org: 'default', collection: 'alpha', host: '10.0.1.10',
+    org: 'default', project: 'alpha', host: '10.0.1.10',
     fingerprint: 'SHA256:mock-alpha-key',
     public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAlpha',
     status: 'pending', first_seen: iso(5 * MIN),
   },
   {
-    org: 'lab', collection: 'beta', host: '10.0.2.20',
+    org: 'lab', project: 'beta', host: '10.0.2.20',
     fingerprint: 'SHA256:mock-beta-key',
     public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBeta',
     status: 'pending', first_seen: iso(HOUR),
@@ -371,40 +371,40 @@ const HOSTKEY_FIXTURES = [
 ]
 let hostkeys = HOSTKEY_FIXTURES.map((k) => ({ ...k }))
 
-// Stored SSH private keys, per collection. The material stays in the mock
+// Stored SSH private keys, per project. The material stays in the mock
 // only so the fingerprint can be derived; like the real API, responses expose
 // names and fingerprints only.
 const SSH_KEY_FIXTURES = [
   {
-    org: 'default', collection: 'alpha', name: 'deploy',
+    org: 'default', project: 'alpha', name: 'deploy',
     private_key: '-----BEGIN OPENSSH PRIVATE KEY-----\nmock-deploy-key-material\n-----END OPENSSH PRIVATE KEY-----\n',
   },
 ]
 const mockFingerprint = (material) =>
   `SHA256:${createHash('sha256').update(material).digest('base64').replace(/=+$/, '')}`
 
-let sshKeys = new Map() // "org/collection" -> [{ name, fingerprint, private_key, passphrase }]
+let sshKeys = new Map() // "org/project" -> [{ name, fingerprint, private_key, passphrase }]
 
 function resetSSHKeys() {
   sshKeys = new Map()
   for (const f of SSH_KEY_FIXTURES) {
-    const bucket = `${f.org}/${f.collection}`
+    const bucket = `${f.org}/${f.project}`
     if (!sshKeys.has(bucket)) sshKeys.set(bucket, [])
     sshKeys.get(bucket).push({ ...f, fingerprint: mockFingerprint(f.private_key) })
   }
 }
 resetSSHKeys()
 
-function collectionExists(org, collection) {
-  return COLLECTIONS.some((c) => c.org === org && c.name === collection)
+function projectExists(org, project) {
+  return COLLECTIONS.some((c) => c.org === org && c.name === project)
 }
 
-function collectionDetail(org, collection) {
-  const found = COLLECTIONS.find((c) => c.org === org && c.name === collection)
+function projectDetail(org, project) {
+  const found = COLLECTIONS.find((c) => c.org === org && c.name === project)
   if (!found) return null
   return {
     ...found,
-    playbooks: PLAYBOOKS[collection] || found.playbooks,
+    playbooks: PLAYBOOKS[project] || found.playbooks,
   }
 }
 
@@ -412,14 +412,14 @@ function collectionDetail(org, collection) {
 //
 // With a user configured, every /api/v1/* request needs a valid session
 // cookie except health, login, logout and me. The single account is
-// admin/secret. User tokens are scoped to one org/collection.
+// admin/secret. User tokens are scoped to one org/project.
 
 const SESSION_COOKIE = 'strangle_session'
 const USERS = { admin: 'secret' }
 const SESSION_TTL_MS = 12 * HOUR
 const sessions = new Map() // token -> { username, expires }
 const TOKEN_PREFIX = 'st_'
-const tokens = new Map() // raw -> { name, owner, org, collection, prefix, ... }
+const tokens = new Map() // raw -> { name, owner, org, project, prefix, ... }
 
 function parseCookies(header) {
   const out = {}
@@ -542,11 +542,11 @@ function publicToken({ owner, ...rest }) {
 
 // --- host keys -------------------------------------------------------------
 
-// Approve or reject the key awaiting a decision for one host of a collection.
+// Approve or reject the key awaiting a decision for one host of a project.
 // /fingerprint is a guard, not an update: a non-empty value must match the
 // pending key or the decision is a conflict. Approving keeps the row (now
 // out of the list); rejecting discards it, mirroring the Go store.
-function patchHostKeys(req, res, org, collection, host) {
+function patchHostKeys(req, res, org, project, host) {
   readJSON(req, res, (patch) => {
     if (!Array.isArray(patch)) return json(res, 400, { error: 'JSON Patch array required' })
     let status = ''
@@ -573,7 +573,7 @@ function patchHostKeys(req, res, org, collection, host) {
       return json(res, 400, { error: 'status must be "approved" or "rejected"' })
     }
     const key = hostkeys.find((k) =>
-      k.org === org && k.collection === collection && k.host === host && k.status !== 'approved',
+      k.org === org && k.project === project && k.host === host && k.status !== 'approved',
     )
     if (!key) return json(res, 404, { error: `no host key awaiting a decision for ${host}` })
     if (fingerprint && fingerprint !== key.fingerprint) {
@@ -588,17 +588,17 @@ function patchHostKeys(req, res, org, collection, host) {
   })
 }
 
-function playbookExists(org, collection, playbook) {
-  return (PLAYBOOKS[collection] || []).some((pb) => pb.name === playbook)
+function playbookExists(org, project, playbook) {
+  return (PLAYBOOKS[project] || []).some((pb) => pb.name === playbook)
 }
 
-function hostHasRun(org, collection, playbook, host, id) {
-  const key = `${org}/${collection}/${playbook}/${host}`
+function hostHasRun(org, project, playbook, host, id) {
+  const key = `${org}/${project}/${playbook}/${host}`
   if ((HOST_RUNS[key] || []).some((run) => String(run.run_id) === String(id))) return true
   return RUN_DETAILS.get(String(id))?.limit === host
 }
 
-function triggerRun(req, res, org, collection, playbook, host) {
+function triggerRun(req, res, org, project, playbook, host) {
   readJSON(req, res, (body) => {
     const comment = typeof body.comment === 'string' ? body.comment.trim() : ''
     const check = body.check === true
@@ -606,7 +606,7 @@ function triggerRun(req, res, org, collection, playbook, host) {
     const id = nextRunID++
     const run = {
       id,
-      target: collection,
+      target: project,
       playbook,
       started_at: new Date().toISOString(),
       finished_at: null,
@@ -620,25 +620,25 @@ function triggerRun(req, res, org, collection, playbook, host) {
       comment,
       limit,
     }
-    const scopedKey = `${org}/${collection}/${playbook}`
+    const scopedKey = `${org}/${project}/${playbook}`
     ;(PLAYBOOK_RUNS[scopedKey] ||= []).unshift(run)
     RUN_DETAILS.set(String(id), run)
     RUN_TASKS[String(id)] = []
     if (host) {
-      const hostKey = `${org}/${collection}/${playbook}/${host}`
+      const hostKey = `${org}/${project}/${playbook}/${host}`
       ;(HOST_RUNS[hostKey] ||= []).unshift({
         run_id: id, host, playbook, started_at: run.started_at,
         duration_ms: 0, exit_code: 0, success: false, status: 'queued',
         ok: 0, changed: 0, failed: 0, unreachable: 0, skipped: 0, rescued: 0, ignored: 0,
       })
     }
-    const meta = (PLAYBOOKS[collection] || []).find((pb) => pb.name === playbook)
+    const meta = (PLAYBOOKS[project] || []).find((pb) => pb.name === playbook)
     if (meta) {
       meta.last_run_id = id
       meta.last_run_at = run.started_at
     }
     return json(res, 202, {
-      status: 'queued', run_id: id, target: collection, playbook, check, comment, limit,
+      status: 'queued', run_id: id, target: project, playbook, check, comment, limit,
     })
   })
 }
@@ -653,7 +653,7 @@ const OPENAPI_SPEC = {
   info: {
     title: 'Strangle API',
     version: 'v1',
-    description: 'Versioned HTTP API for inspecting and administering Ansible playbook collections.',
+    description: 'Versioned HTTP API for inspecting and administering Ansible playbook projects.',
     license: { name: 'GPL-3.0' },
   },
   servers: [{ url: '/' }],
@@ -671,14 +671,14 @@ const OPENAPI_SPEC = {
         },
       },
     },
-    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/files/{kind}': {
+    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/files/{kind}': {
       get: {
-        operationId: 'get_orgs_org_collections_collection_playbooks_playbook_files_kind',
+        operationId: 'get_orgs_org_projects_project_playbooks_playbook_files_kind',
         summary: 'Content of a playbook or inventory file',
         tags: ['playbooks'],
         parameters: [
           { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'kind', in: 'path', required: true, schema: { type: 'string', enum: ['playbook', 'inventory'] }, description: 'File kind' },
         ],
@@ -695,14 +695,14 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs': {
+    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/runs': {
       get: {
         operationId: 'get_playbooks_playbook_runs',
         summary: 'Run history of one playbook, newest first',
         tags: ['runs'],
         parameters: [
           { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
         ],
         responses: {
@@ -719,7 +719,7 @@ const OPENAPI_SPEC = {
         tags: ['runs'],
         parameters: [
           { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
         ],
         requestBody: {
@@ -736,14 +736,14 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs/{run}': {
+    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/runs/{run}': {
       get: {
         operationId: 'get_playbooks_playbook_runs_run',
         summary: 'One run of one playbook, including logs and errors',
         tags: ['runs'],
         parameters: [
           { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
         ],
@@ -756,14 +756,14 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/runs/{run}/tasks': {
+    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/runs/{run}/tasks': {
       get: {
         operationId: 'get_playbooks_playbook_runs_run_tasks',
         summary: 'Task results of one playbook run',
         tags: ['runs'],
         parameters: [
           { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
         ],
@@ -776,14 +776,14 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs': {
+    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/hosts/{host}/runs': {
       get: {
         operationId: 'get_playbooks_playbook_hosts_host_runs',
         summary: 'Run history of one host for one playbook',
         tags: ['hosts'],
         parameters: [
           { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
         ],
@@ -801,7 +801,7 @@ const OPENAPI_SPEC = {
         tags: ['hosts'],
         parameters: [
           { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
         ],
@@ -819,14 +819,14 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs/{run}': {
+    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}': {
       get: {
         operationId: 'get_playbooks_playbook_hosts_host_runs_run',
         summary: 'One run of one host for one playbook',
         tags: ['hosts'],
         parameters: [
           { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
           { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
@@ -840,14 +840,14 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks': {
+    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks': {
       get: {
         operationId: 'get_playbooks_playbook_hosts_host_runs_run_tasks',
         summary: 'Task results of one host-scoped run',
         tags: ['hosts'],
         parameters: [
           { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'collection', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
           { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
@@ -974,7 +974,7 @@ function handleApi(req, res, url) {
     return json(res, 404, { error: `unknown mock hook ${p}` })
   }
 
-  // Org directory (orgs are independent records; collections are a subresource).
+  // Org directory (orgs are independent records; projects are a subresource).
   if (req.method === 'GET' && p === `${V1}/orgs`) {
     return json(res, 200, paged(url, orgs))
   }
@@ -985,7 +985,7 @@ function handleApi(req, res, url) {
       if (orgs.some((o) => o.name === name)) {
         return json(res, 409, { error: `org "${name}" already exists` })
       }
-      const rec = { id: nextOrgID++, name, collections: [] }
+      const rec = { id: nextOrgID++, name, projects: [] }
       orgs = [...orgs, rec]
       return json(res, 201, rec)
     })
@@ -997,62 +997,62 @@ function handleApi(req, res, url) {
     if (!found) return json(res, 404, { error: `unknown org ${org}` })
     return json(res, 200, found)
   }
-  const orgCollections = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections$/)
+  const orgCollections = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects$/)
   if (req.method === 'GET' && orgCollections) {
     const org = decodeURIComponent(orgCollections[1])
     if (!orgs.some((o) => o.name === org)) return json(res, 404, { error: `unknown org ${org}` })
     return json(res, 200, paged(url, COLLECTIONS.filter((c) => c.org === org)))
   }
 
-  const coll = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)$/)
+  const coll = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)$/)
   if (req.method === 'GET' && coll) {
     const org = decodeURIComponent(coll[1])
-    const collection = decodeURIComponent(coll[2])
-    const detail = collectionDetail(org, collection)
-    if (!detail) return json(res, 404, { error: `unknown collection ${org}/${collection}` })
+    const project = decodeURIComponent(coll[2])
+    const detail = projectDetail(org, project)
+    if (!detail) return json(res, 404, { error: `unknown project ${org}/${project}` })
     return json(res, 200, detail)
   }
 
   // Raw playbook/inventory sources. Only configured paths are exposed; the
   // mock mirrors the real endpoint's playbook-name-based lookup.
   const playbookFile = p.match(
-    /^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/playbooks\/([^/]+)\/files\/(playbook|inventory)$/,
+    /^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/playbooks\/([^/]+)\/files\/(playbook|inventory)$/,
   )
   if (playbookFile && req.method === 'GET') {
     const org = decodeURIComponent(playbookFile[1])
-    const collection = decodeURIComponent(playbookFile[2])
+    const project = decodeURIComponent(playbookFile[2])
     const playbook = decodeURIComponent(playbookFile[3])
     const kind = playbookFile[4]
-    if (!collectionExists(org, collection)) {
-      return json(res, 404, { error: `unknown collection ${org}/${collection}` })
+    if (!projectExists(org, project)) {
+      return json(res, 404, { error: `unknown project ${org}/${project}` })
     }
-    const meta = (PLAYBOOKS[collection] || []).find((pb) => pb.name === playbook)
+    const meta = (PLAYBOOKS[project] || []).find((pb) => pb.name === playbook)
     if (!meta) return json(res, 404, { error: `unknown playbook ${playbook}` })
     const path = kind === 'playbook' ? meta.playbook : meta.inventory
-    const content = FILE_CONTENTS[`${collection}/${playbook}/${kind}`] ?? ''
+    const content = FILE_CONTENTS[`${project}/${playbook}/${kind}`] ?? ''
     return json(res, 200, { playbook, kind, path, content })
   }
 
   // Playbook-scoped runs: list, manual trigger, detail and per-task results.
   const playbookRun = p.match(
-    /^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/playbooks\/([^/]+)\/runs(?:\/([^/]+)(?:\/(tasks))?)?$/,
+    /^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/playbooks\/([^/]+)\/runs(?:\/([^/]+)(?:\/(tasks))?)?$/,
   )
   if (playbookRun) {
     const org = decodeURIComponent(playbookRun[1])
-    const collection = decodeURIComponent(playbookRun[2])
+    const project = decodeURIComponent(playbookRun[2])
     const playbook = decodeURIComponent(playbookRun[3])
     const id = playbookRun[4] ? decodeURIComponent(playbookRun[4]) : null
     const tasks = playbookRun[5] === 'tasks'
-    if (!collectionExists(org, collection) || !playbookExists(org, collection, playbook)) {
-      return json(res, 404, { error: `unknown playbook ${org}/${collection}/${playbook}` })
+    if (!projectExists(org, project) || !playbookExists(org, project, playbook)) {
+      return json(res, 404, { error: `unknown playbook ${org}/${project}/${playbook}` })
     }
     if (!id && req.method === 'POST') {
-      return triggerRun(req, res, org, collection, playbook, null)
+      return triggerRun(req, res, org, project, playbook, null)
     }
     const detail = id ? RUN_DETAILS.get(id) : null
-    const inScope = detail && detail.target === collection && detail.playbook === playbook
+    const inScope = detail && detail.target === project && detail.playbook === playbook
     if (!id && req.method === 'GET') {
-      return json(res, 200, paged(url, PLAYBOOK_RUNS[`${org}/${collection}/${playbook}`] || []))
+      return json(res, 200, paged(url, PLAYBOOK_RUNS[`${org}/${project}/${playbook}`] || []))
     }
     if (inScope && req.method === 'GET' && tasks) {
       return json(res, 200, paged(url, RUN_TASKS[id] || []))
@@ -1064,19 +1064,19 @@ function handleApi(req, res, url) {
   }
 
   // Collection-level runs and the deeper playbook/host-scoped runs and keys.
-  const collectionRun = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/runs(?:\/([^/]+))?$/)
-  if (collectionRun) {
-    const org = decodeURIComponent(collectionRun[1])
-    const collection = decodeURIComponent(collectionRun[2])
-    if (!collectionExists(org, collection)) {
-      return json(res, 404, { error: 'unknown collection' })
+  const projectRun = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/runs(?:\/([^/]+))?$/)
+  if (projectRun) {
+    const org = decodeURIComponent(projectRun[1])
+    const project = decodeURIComponent(projectRun[2])
+    if (!projectExists(org, project)) {
+      return json(res, 404, { error: 'unknown project' })
     }
-    const runs = COLLECTION_RUNS[`${org}/${collection}`] || []
-    if (req.method === 'GET' && !collectionRun[3]) {
+    const runs = COLLECTION_RUNS[`${org}/${project}`] || []
+    if (req.method === 'GET' && !projectRun[3]) {
       return json(res, 200, paged(url, runs))
     }
-    if (req.method === 'GET' && collectionRun[3]) {
-      const run = runs.find((r) => String(r.id) === collectionRun[3])
+    if (req.method === 'GET' && projectRun[3]) {
+      const run = runs.find((r) => String(r.id) === projectRun[3])
       if (!run) return json(res, 404, { error: 'unknown run' })
       return json(res, 200, run)
     }
@@ -1084,11 +1084,11 @@ function handleApi(req, res, url) {
   }
 
   const hostResource = p.match(
-    /^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/playbooks\/([^/]+)\/hosts\/([^/]+)\/runs(?:\/([^/]+)(?:\/(tasks))?)?$/,
+    /^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/playbooks\/([^/]+)\/hosts\/([^/]+)\/runs(?:\/([^/]+)(?:\/(tasks))?)?$/,
   )
   if (hostResource) {
-    if (!collectionExists(decodeURIComponent(hostResource[1]), decodeURIComponent(hostResource[2]))) {
-      return json(res, 404, { error: 'unknown collection' })
+    if (!projectExists(decodeURIComponent(hostResource[1]), decodeURIComponent(hostResource[2]))) {
+      return json(res, 404, { error: 'unknown project' })
     }
     const hOrg = decodeURIComponent(hostResource[1])
     const hColl = decodeURIComponent(hostResource[2])
@@ -1120,44 +1120,44 @@ function handleApi(req, res, url) {
 
   // Collection-scoped SSH host keys: the keys awaiting a decision, and the
   // per-host approve/reject target.
-  const hostkeyList = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/hostkeys$/)
+  const hostkeyList = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/hostkeys$/)
   if (hostkeyList) {
     const org = decodeURIComponent(hostkeyList[1])
-    const collection = decodeURIComponent(hostkeyList[2])
-    if (!collectionExists(org, collection)) {
-      return json(res, 404, { error: `unknown collection ${org}/${collection}` })
+    const project = decodeURIComponent(hostkeyList[2])
+    if (!projectExists(org, project)) {
+      return json(res, 404, { error: `unknown project ${org}/${project}` })
     }
     if (req.method === 'GET') {
       return json(res, 200, paged(url, hostkeys
-        .filter((k) => k.org === org && k.collection === collection && k.status !== 'approved')
-        .map(({ org: _o, collection: _c, ...pub }) => pub)))
+        .filter((k) => k.org === org && k.project === project && k.status !== 'approved')
+        .map(({ org: _o, project: _c, ...pub }) => pub)))
     }
     return json(res, 405, { error: 'method not allowed' })
   }
 
-  const hostkeyDecision = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/hosts\/([^/]+)$/)
+  const hostkeyDecision = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/hosts\/([^/]+)$/)
   if (hostkeyDecision) {
     const org = decodeURIComponent(hostkeyDecision[1])
-    const collection = decodeURIComponent(hostkeyDecision[2])
-    if (!collectionExists(org, collection)) {
-      return json(res, 404, { error: `unknown collection ${org}/${collection}` })
+    const project = decodeURIComponent(hostkeyDecision[2])
+    if (!projectExists(org, project)) {
+      return json(res, 404, { error: `unknown project ${org}/${project}` })
     }
     if (req.method === 'PATCH') {
-      return patchHostKeys(req, res, org, collection, decodeURIComponent(hostkeyDecision[3]))
+      return patchHostKeys(req, res, org, project, decodeURIComponent(hostkeyDecision[3]))
     }
     return json(res, 405, { error: 'method not allowed' })
   }
 
   // Collection-scoped SSH private keys: list, store, delete.
-  const sshKey = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/ssh-keys(?:\/([^/]+))?$/)
+  const sshKey = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/ssh-keys(?:\/([^/]+))?$/)
   if (sshKey) {
     const org = decodeURIComponent(sshKey[1])
-    const collection = decodeURIComponent(sshKey[2])
+    const project = decodeURIComponent(sshKey[2])
     const keyName = sshKey[3] ? decodeURIComponent(sshKey[3]) : null
-    if (!collectionExists(org, collection)) {
-      return json(res, 404, { error: `unknown collection ${org}/${collection}` })
+    if (!projectExists(org, project)) {
+      return json(res, 404, { error: `unknown project ${org}/${project}` })
     }
-    const bucket = `${org}/${collection}`
+    const bucket = `${org}/${project}`
     const stored = sshKeys.get(bucket) || []
     if (req.method === 'GET' && !keyName) {
       return json(res, 200, paged(url, stored.map(({ name, fingerprint }) => ({ name, fingerprint }))))
@@ -1188,20 +1188,20 @@ function handleApi(req, res, url) {
     return json(res, 405, { error: 'method not allowed' })
   }
 
-  const sub = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/([^/]+(?:\/[^/]+)?)$/)
+  const sub = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/([^/]+(?:\/[^/]+)?)$/)
   if (sub) {
     const org = decodeURIComponent(sub[1])
-    const collection = decodeURIComponent(sub[2])
+    const project = decodeURIComponent(sub[2])
     const resource = sub[3]
-    if (!collectionExists(org, collection)) {
-      return json(res, 404, { error: `unknown collection ${org}/${collection}` })
+    if (!projectExists(org, project)) {
+      return json(res, 404, { error: `unknown project ${org}/${project}` })
     }
 
     if (req.method === 'GET' && resource === 'hosts') {
-      return json(res, 200, paged(url, withLastRuns(org, collection, HOSTS[collection] || [])))
+      return json(res, 200, paged(url, withLastRuns(org, project, HOSTS[project] || [])))
     }
     if (req.method === 'GET' && resource === 'playbooks') {
-      return json(res, 200, paged(url, PLAYBOOKS[collection] || []))
+      return json(res, 200, paged(url, PLAYBOOKS[project] || []))
     }
     if (req.method === 'POST' && resource === 'hook') {
       return json(res, 200, { status: 'ok' })
@@ -1211,7 +1211,7 @@ function handleApi(req, res, url) {
     if (resource === 'tokens') {
       if (req.method === 'GET') {
         const mine = [...tokens.values()]
-          .filter((t) => t.owner === me.username && t.org === org && t.collection === collection
+          .filter((t) => t.owner === me.username && t.org === org && t.project === project
             && (!t.expires_at || Date.now() < new Date(t.expires_at).getTime()))
           .sort((a, b) => a.name.localeCompare(b.name))
         return json(res, 200, paged(url, mine.map(publicToken)))
@@ -1221,12 +1221,12 @@ function handleApi(req, res, url) {
           const name = typeof body.name === 'string' ? body.name.trim() : ''
           if (!name) return json(res, 400, { error: 'name is required' })
           const dup = [...tokens.values()].some((t) =>
-            t.owner === me.username && t.org === org && t.collection === collection && t.name === name,
+            t.owner === me.username && t.org === org && t.project === project && t.name === name,
           )
           if (dup) return json(res, 409, { error: `token "${name}" already exists` })
           const raw = TOKEN_PREFIX + randomBytes(32).toString('hex')
           const rec = {
-            name, owner: me.username, org, collection,
+            name, owner: me.username, org, project,
             prefix: raw.slice(0, TOKEN_PREFIX.length + 8),
             created_at: new Date().toISOString(), last_used_at: null,
           }
@@ -1241,7 +1241,7 @@ function handleApi(req, res, url) {
     if (req.method === 'DELETE' && tokenDel) {
       const name = decodeURIComponent(tokenDel[1])
       for (const [raw, t] of tokens) {
-        if (t.owner === me.username && t.org === org && t.collection === collection && t.name === name) {
+        if (t.owner === me.username && t.org === org && t.project === project && t.name === name) {
           tokens.delete(raw)
           res.writeHead(204)
           return res.end()

@@ -15,13 +15,13 @@ import (
 	"go.uber.org/zap"
 )
 
-func TestCollectionRunDetailExposesTaskResults(t *testing.T) {
+func TestProjectRunDetailExposesTaskResults(t *testing.T) {
 	st := testutil.OpenDB(t, "api-runs")
 	defer st.Close()
 	ctx := context.Background()
 	if err := st.SaveRun(ctx, store.RunInput{
 		Run: store.RunRecord{
-			Target: "home", Playbook: "site", Success: false, Hosts: 2, FailedHosts: 1,
+			Project: "home", Playbook: "site", Success: false, Hosts: 2, FailedHosts: 1,
 		},
 		Hosts: []store.HostRunRecord{
 			{Host: "web1", Status: "changed", Changed: 1},
@@ -34,9 +34,9 @@ func TestCollectionRunDetailExposesTaskResults(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SaveRun(): %v", err)
 	}
-	s := newOrgServer(st)
+	s := newProjectServer(st)
 
-	list := doGet(t, s, "/api/v1/orgs/default/collections/home/runs")
+	list := doGet(t, s, "/api/v1/projects/home/runs")
 	if list.Code != http.StatusOK {
 		t.Fatalf("GET runs: status = %d, body %s", list.Code, list.Body.String())
 	}
@@ -48,7 +48,7 @@ func TestCollectionRunDetailExposesTaskResults(t *testing.T) {
 		t.Fatalf("runs = %+v, want one run with its host counts", runs)
 	}
 
-	detail := doGet(t, s, "/api/v1/orgs/default/collections/home/runs/"+strconv.FormatUint(runs[0].ID, 10))
+	detail := doGet(t, s, "/api/v1/projects/home/runs/"+strconv.FormatUint(runs[0].ID, 10))
 	if detail.Code != http.StatusOK {
 		t.Fatalf("GET run: status = %d, body %s", detail.Code, detail.Body.String())
 	}
@@ -79,15 +79,15 @@ func TestCollectionRunDetailExposesTaskResults(t *testing.T) {
 		t.Errorf("run.Tasks[1] = %+v, want db1 failed with an error", run.Tasks[1])
 	}
 
-	// A run of another collection is not reachable through this one.
-	other := doGet(t, s, "/api/v1/orgs/default/collections/home/runs/999999")
+	// A run of another project is not reachable through this one.
+	other := doGet(t, s, "/api/v1/projects/home/runs/999999")
 	if other.Code != http.StatusNotFound {
 		t.Errorf("unknown run status = %d, want 404", other.Code)
 	}
 }
 
 type enqueueCall struct {
-	target   string
+	project  string
 	playbook string
 	runID    uint64
 	check    bool
@@ -98,8 +98,8 @@ type recordingEnqueuer struct {
 	err   error
 }
 
-func (e *recordingEnqueuer) EnqueueRun(_ context.Context, target, playbook string, runID uint64, check bool) (string, error) {
-	e.calls = append(e.calls, enqueueCall{target, playbook, runID, check})
+func (e *recordingEnqueuer) EnqueueRun(_ context.Context, project, playbook string, runID uint64, check bool) (string, error) {
+	e.calls = append(e.calls, enqueueCall{project, playbook, runID, check})
 	if e.err != nil {
 		return "", e.err
 	}
@@ -108,11 +108,11 @@ func (e *recordingEnqueuer) EnqueueRun(_ context.Context, target, playbook strin
 
 func newRunTestServer(t *testing.T, st store.Store, enq api.RunEnqueuer) *api.Server {
 	t.Helper()
-	apr := ansible_playbook_wrapper.NewAnsible(orgTargets, stubExecutor{}, st, zap.NewNop())
+	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
 	return api.New("test", apr, st, nil, enq, nil, nil, nil, "", zap.NewNop())
 }
 
-const siteRunsPath = "/api/v1/orgs/default/collections/home/playbooks/site/runs"
+const siteRunsPath = "/api/v1/projects/home/playbooks/site/runs"
 
 func TestTriggerPlaybookRunQueuesCommentedRun(t *testing.T) {
 	st := testutil.OpenDB(t, "api-trigger-run")
@@ -122,7 +122,7 @@ func TestTriggerPlaybookRunQueuesCommentedRun(t *testing.T) {
 
 	// An older run of the same playbook, so the list below has a next page.
 	if err := st.SaveRun(context.Background(), store.RunInput{Run: store.RunRecord{
-		Target: "home", Playbook: "site",
+		Project: "home", Playbook: "site",
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestTriggerPlaybookRunQueuesCommentedRun(t *testing.T) {
 	var out struct {
 		Status   string `json:"status"`
 		RunID    uint64 `json:"run_id"`
-		Target   string `json:"target"`
+		Project  string `json:"project"`
 		Playbook string `json:"playbook"`
 		Check    bool   `json:"check"`
 		Comment  string `json:"comment"`
@@ -144,14 +144,14 @@ func TestTriggerPlaybookRunQueuesCommentedRun(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode queued response: %v", err)
 	}
-	if out.Status != store.RunStateQueued || out.RunID == 0 || out.Target != "home" || out.Playbook != "site" {
+	if out.Status != store.RunStateQueued || out.RunID == 0 || out.Project != "home" || out.Playbook != "site" {
 		t.Fatalf("response = %+v, want a queued home/site run", out)
 	}
 	if !out.Check || out.Comment != "deploy hotfix" || out.Limit != "web1" {
 		t.Errorf("response = %+v, want the comment, check flag and host limit", out)
 	}
 	if len(enq.calls) != 1 || enq.calls[0].runID != out.RunID ||
-		enq.calls[0].target != "home" || enq.calls[0].playbook != "site" || !enq.calls[0].check {
+		enq.calls[0].project != "home" || enq.calls[0].playbook != "site" || !enq.calls[0].check {
 		t.Fatalf("enqueue calls = %+v, want one home/site call for run %d with check", enq.calls, out.RunID)
 	}
 
@@ -167,7 +167,7 @@ func TestTriggerPlaybookRunQueuesCommentedRun(t *testing.T) {
 	// The new playbook-scoped list is an envelope and carries the trigger
 	// metadata; a run of another playbook is filtered out.
 	if err := st.SaveRun(context.Background(), store.RunInput{Run: store.RunRecord{
-		Target: "home", Playbook: "other",
+		Project: "home", Playbook: "other",
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestTriggerPlaybookRunQueuesCommentedRun(t *testing.T) {
 		t.Errorf("unknown playbook run status = %d, want 404", rec.Code)
 	}
 	if rec := doGet(t, s,
-		"/api/v1/orgs/default/collections/home/playbooks/other/runs/"+strconv.FormatUint(out.RunID, 10)); rec.Code != http.StatusNotFound {
+		"/api/v1/projects/home/playbooks/other/runs/"+strconv.FormatUint(out.RunID, 10)); rec.Code != http.StatusNotFound {
 		t.Errorf("run through wrong playbook status = %d, want 404", rec.Code)
 	}
 }
@@ -220,7 +220,7 @@ func TestTriggerHostRunUsesURLHostAsLimit(t *testing.T) {
 	defer st.Close()
 	enq := &recordingEnqueuer{}
 	s := newRunTestServer(t, st, enq)
-	path := "/api/v1/orgs/default/collections/home/playbooks/site/hosts/web1/runs"
+	path := "/api/v1/projects/home/playbooks/site/hosts/web1/runs"
 
 	rec := postJSON(t, s, path, `{"comment":"one host","limit":"ignored"}`, nil)
 	if rec.Code != http.StatusAccepted {
@@ -274,7 +274,7 @@ func TestTriggerHostRunUsesURLHostAsLimit(t *testing.T) {
 	// verify that this run really happened on web1.
 	if err := st.SaveRun(context.Background(), store.RunInput{
 		Run: store.RunRecord{
-			ID: out.RunID, Target: "home", Playbook: "site",
+			ID: out.RunID, Project: "home", Playbook: "site",
 			Success: true, Hosts: 1,
 		},
 		Hosts: []store.HostRunRecord{{Host: "web1", Status: "ok", Ok: 1}},
@@ -311,7 +311,7 @@ func TestTriggerHostRunUsesURLHostAsLimit(t *testing.T) {
 		t.Errorf("host run tasks = %+v, want none for a recap-only run", detailRun.Tasks)
 	}
 	if rec := doGet(t, s,
-		"/api/v1/orgs/default/collections/home/playbooks/site/hosts/web2/runs/"+id); rec.Code != http.StatusNotFound {
+		"/api/v1/projects/home/playbooks/site/hosts/web2/runs/"+id); rec.Code != http.StatusNotFound {
 		t.Errorf("host run through wrong host status = %d, want 404", rec.Code)
 	}
 }
@@ -320,7 +320,7 @@ func TestRunTasksAreListedWithEnvelope(t *testing.T) {
 	st := testutil.OpenDB(t, "api-run-tasks")
 	defer st.Close()
 	ctx := context.Background()
-	record := store.RunRecord{Target: "home", Playbook: "site"}
+	record := store.RunRecord{Project: "home", Playbook: "site"}
 	if err := st.CreateRun(ctx, &record); err != nil {
 		t.Fatal(err)
 	}
@@ -333,9 +333,9 @@ func TestRunTasksAreListedWithEnvelope(t *testing.T) {
 			{Host: "web2", Status: "ok", TaskCounters: store.TaskCounters{Ok: 1}},
 		},
 		Tasks: []store.TaskStateRecord{
-			{Target: "home", Host: "web1", Task: "Install nginx", Status: "changed",
+			{Project: "home", Host: "web1", Task: "Install nginx", Status: "changed",
 				LastDiff: "--- before\n+++ after", LastRunAt: record.StartedAt},
-			{Target: "home", Host: "web2", Task: "Install nginx", Status: "ok",
+			{Project: "home", Host: "web2", Task: "Install nginx", Status: "ok",
 				LastRunAt: record.StartedAt},
 		},
 	}); err != nil {
@@ -360,7 +360,7 @@ func TestRunTasksAreListedWithEnvelope(t *testing.T) {
 		return decodeList[taskRow](t, rec.Body.Bytes())
 	}
 
-	hostPath := "/api/v1/orgs/default/collections/home/playbooks/site/hosts/web1/runs/" + id + "/tasks"
+	hostPath := "/api/v1/projects/home/playbooks/site/hosts/web1/runs/" + id + "/tasks"
 	tasks, links := getTasks(hostPath + "?limit=1")
 	if len(tasks) != 1 || tasks[0].Host != "web1" || tasks[0].Task != "Install nginx" ||
 		tasks[0].Status != "changed" || tasks[0].Diff == "" {
@@ -375,7 +375,7 @@ func TestRunTasksAreListedWithEnvelope(t *testing.T) {
 		t.Fatalf("playbook tasks = %+v, want both hosts' results", allTasks)
 	}
 
-	wrongHost := "/api/v1/orgs/default/collections/home/playbooks/site/hosts/web3/runs/" + id + "/tasks"
+	wrongHost := "/api/v1/projects/home/playbooks/site/hosts/web3/runs/" + id + "/tasks"
 	if rec := doGet(t, s, wrongHost); rec.Code != http.StatusNotFound {
 		t.Errorf("tasks through wrong host status = %d, want 404", rec.Code)
 	}
@@ -391,7 +391,7 @@ func TestTriggerRunErrors(t *testing.T) {
 		t.Errorf("malformed body status = %d, want 400", rec.Code)
 	}
 	if rec := postJSON(t, bad,
-		"/api/v1/orgs/default/collections/home/playbooks/ghost/runs", `{}`, nil); rec.Code != http.StatusNotFound {
+		"/api/v1/projects/home/playbooks/ghost/runs", `{}`, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown playbook status = %d, want 404", rec.Code)
 	}
 
