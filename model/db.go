@@ -39,6 +39,17 @@ func WithLogger(logger *zap.Logger) OpenOption {
 	return func(c *openConfig) { c.logger = logger }
 }
 
+// Connection retry tuning for Open. A transient database outage (for example
+// the server is restarting while workers are starting) is retried with a
+// growing pause between attempts instead of failing immediately. The context
+// bounds the total retry time.
+const (
+	connectTimeout     = 5 * time.Second
+	connectBackoff     = 100 * time.Millisecond
+	connectBackoffMax  = 30 * time.Second
+	connectMaxAttempts = 10
+)
+
 // Open connects to the database described by dsn and migrates the schema.
 // The backend is chosen from the DSN: a postgres:// (or postgresql://) URI
 // opens PostgreSQL, anything else (a file path, a file: URI, or a
@@ -54,25 +65,33 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve database dialect: %w", err)
 	}
-	gdb, err := gorm.Open(d.open, &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-		// Turn unique-constraint violations into gorm.ErrDuplicatedKey so
-		// stores can map duplicate users/tokens to their domain errors
-		// (SQLSTATE 23505 on PostgreSQL, SQLITE_CONSTRAINT on SQLite).
-		TranslateError: true,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("connect database: %w", err)
+	// Open with backoff: a transient database outage must not immediately
+	// fail startup. Each attempt opens a fresh pool and pings it; on failure
+	// the pool is closed and the next attempt waits longer before retrying.
+	// The context bounds the total time spent retrying.
+	var gdb *gorm.DB
+	var lastErr error
+	backoff := connectBackoff
+	for attempt := 1; attempt <= connectMaxAttempts; attempt++ {
+		if attempt > 1 {
+			lg.Warnw("database connection failed, retrying",
+				"attempt", attempt-1, "error", lastErr, "backoff", backoff)
+			if !sleepFor(ctx, backoff) {
+				return nil, fmt.Errorf("connect database: %w", lastErr)
+			}
+			backoff *= 2
+			if backoff > connectBackoffMax {
+				backoff = connectBackoffMax
+			}
+		}
+		gdb, err = openOnce(ctx, d)
+		if err == nil {
+			break
+		}
+		lastErr = err
 	}
-
-	sqlDB, err := gdb.DB()
-	if err != nil {
-		return nil, fmt.Errorf("acquire sql.DB: %w", err)
-	}
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := sqlDB.PingContext(pingCtx); err != nil {
-		return nil, fmt.Errorf("ping database: %w", err)
+	if lastErr != nil {
+		return nil, lastErr
 	}
 
 	// Associations are migrated too: orgs/groups/users (and their join
@@ -80,6 +99,7 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	if err := gdb.WithContext(ctx).AutoMigrate(
 		&Org{}, &Group{}, &UserRecord{}, &Collection{}, &Host{},
 		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &CollectionMemberRecord{},
+		&SSHKeyRecord{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
@@ -114,6 +134,50 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	}
 	lg.Infow("database opened", "backend", d.name)
 	return &DB{gdb: gdb, logger: lg}, nil
+}
+
+// openOnce makes a single attempt to open the database and ping it. On failure
+// any resources acquired by the attempt are released so the next attempt
+// starts from a clean state.
+func openOnce(ctx context.Context, d dialect) (*gorm.DB, error) {
+	gdb, err := gorm.Open(d.open, &gorm.Config{
+		Logger:         logger.Default.LogMode(logger.Silent),
+		TranslateError: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("connect database: %w", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		return nil, fmt.Errorf("acquire sql.DB: %w", err)
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	if err := sqlDB.PingContext(pingCtx); err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("ping database: %w", err)
+	}
+	return gdb, nil
+}
+
+// sleepFor pauses for d, returning false if ctx is done first.
+func sleepFor(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		select {
+		case <-ctx.Done():
+			return false
+		default:
+			return true
+		}
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 // dropLegacyRunColumns removes the runs.output, runs.logs and runs.errors

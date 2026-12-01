@@ -12,7 +12,7 @@ import (
 )
 
 func TestRunner(t *testing.T) {
-	runner, err := ansible_playbook_wrapper.NewRunner(nil)
+	runner, err := ansible_playbook_wrapper.NewRunner(nil, t.TempDir())
 	if err != nil {
 		t.Fatalf("ansible_playbook_wrapper.NewRunner() error: %v", err)
 	}

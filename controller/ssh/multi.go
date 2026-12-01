@@ -95,6 +95,16 @@ func (m *Multi) Exec(ep Endpoint, command string, stdin []byte) (ExecResult, err
 	return mgr.Exec(ep, command, stdin)
 }
 
+// Rsync performs a native rsync transfer on the active target. See
+// Manager.Rsync for the argument semantics.
+func (m *Multi) Rsync(ep Endpoint, args []string, localPath, remotePath string, sender bool, rsyncPath string) (RsyncResult, error) {
+	mgr, err := m.activeManager()
+	if err != nil {
+		return RsyncResult{}, err
+	}
+	return mgr.Rsync(ep, args, localPath, remotePath, sender, rsyncPath)
+}
+
 // Put writes a local file to the remote host over SFTP on the active target.
 func (m *Multi) Put(ep Endpoint, remotePath string, content []byte, mode uint32) error {
 	mgr, err := m.activeManager()

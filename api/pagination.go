@@ -115,6 +115,11 @@ type hostKeyListResponse struct {
 	Links listLinks     `json:"_links"`
 }
 
+type sshKeyListResponse struct {
+	Data  []sshKeyInfo `json:"data"`
+	Links listLinks    `json:"_links"`
+}
+
 // matchFilter reports whether any of the supplied values matches the
 // case-insensitive substring filter carried by the `match` query parameter.
 // An absent or blank filter matches everything. Applying the filter before

@@ -156,6 +156,9 @@ func deleteCollection(tx *gorm.DB, id uint64) error {
 	if err := tx.Delete(&Host{}, "collection_id = ?", id).Error; err != nil {
 		return err
 	}
+	if err := tx.Delete(&SSHKeyRecord{}, "collection_id = ?", id).Error; err != nil {
+		return err
+	}
 	return tx.Delete(&Collection{}, "id = ?", id).Error
 }
 

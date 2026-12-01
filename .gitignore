@@ -19,6 +19,13 @@ coverage.xml
 *.coverprofile
 profile.cov
 
+config/workdir/
+logs
+
+# Python stuff
+*.pyc
+__pycache__
+
 # Dependency directories (remove the comment below to include it)
 # vendor/
 

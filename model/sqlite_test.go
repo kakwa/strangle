@@ -463,3 +463,15 @@ func TestDropLegacyRunColumns(t *testing.T) {
 		t.Errorf("legacy run not preserved: %+v", run)
 	}
 }
+
+func TestSleepFor(t *testing.T) {
+	if !sleepFor(context.Background(), 0) {
+		t.Fatal("a zero-length pause on a live context should succeed")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if sleepFor(ctx, time.Hour) {
+		t.Fatal("a canceled context must interrupt the pause")
+	}
+}

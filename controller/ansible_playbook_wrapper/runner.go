@@ -121,22 +121,21 @@ type response struct {
 	err    error
 }
 
-//go:embed plugins/connection/*.py plugins/callback/*.py
+//go:embed plugins/connection/*.py plugins/callback/*.py plugins/action/*.py
 var pluginFS embed.FS
 
-// installPlugins materializes the embedded Ansible plugins so the plugin
-// loader can find them, and returns the directory containing the connection/
-// and callback/ subdirectories.
-func installPlugins() (string, error) {
-	dir, err := os.MkdirTemp("", "strangle-ansible-plugins-*")
-	if err != nil {
+// installPlugins materializes the embedded Ansible plugins into dir so the
+// plugin loader can find them, and returns dir. It contains the connection/,
+// callback/ and action/ subdirectories.
+func installPlugins(dir string) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	fail := func(err error) (string, error) {
 		_ = os.RemoveAll(dir)
 		return "", err
 	}
-	for _, kind := range []string{"connection", "callback"} {
+	for _, kind := range []string{"connection", "callback", "action"} {
 		if err := os.MkdirAll(filepath.Join(dir, kind), 0o700); err != nil {
 			return fail(err)
 		}
@@ -174,15 +173,28 @@ type Runner struct {
 }
 
 // NewRunner initializes the embedded interpreter and starts its worker thread.
-// A non-nil dispatcher enables the Go-managed SSH connection plugin.
-func NewRunner(multi *ssh.Multi) (*Runner, error) {
+// workdir holds this process's runtime files (the embedded Ansible plugins
+// and, when multi is non-nil, the SSH bridge lock file); it must exist and be
+// writable by the process and by every worker it forks. A non-nil dispatcher
+// enables the Go-managed SSH connection plugin.
+//
+// The paths handed to the embedded Python (plugin directories, bridge lock)
+// are always absolute: each run chdirs into the playbook's directory, so a
+// relative path would resolve against it in the forked workers.
+func NewRunner(multi *ssh.Multi, workdir string) (*Runner, error) {
+	abs, err := filepath.Abs(workdir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve workdir: %w", err)
+	}
+	workdir = abs
+
 	r := &Runner{
 		requests: make(chan request),
 		closed:   make(chan struct{}),
 		setup:    setupScript,
 	}
 
-	dir, err := installPlugins()
+	dir, err := installPlugins(filepath.Join(workdir, fmt.Sprintf("plugins-%d", os.Getpid())))
 	if err != nil {
 		return nil, fmt.Errorf("install Ansible plugins: %w", err)
 	}
@@ -217,7 +229,12 @@ func NewRunner(multi *ssh.Multi) (*Runner, error) {
 		if err := os.Setenv("ANSIBLE_CONNECTION_PLUGINS", filepath.Join(dir, "connection")); err != nil {
 			return fail(err)
 		}
-		bridge, err := ssh.NewBridge(multi)
+		// The embedded synchronize action plugin routes the transfer through
+		// the bridge, so it must be loaded ahead of the collection's.
+		if err := os.Setenv("ANSIBLE_ACTION_PLUGINS", filepath.Join(dir, "action")); err != nil {
+			return fail(err)
+		}
+		bridge, err := ssh.NewBridge(multi, workdir)
 		if err != nil {
 			return fail(err)
 		}

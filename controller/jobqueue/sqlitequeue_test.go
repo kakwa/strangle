@@ -3,6 +3,7 @@ package jobqueue
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -54,6 +55,63 @@ func TestOpenSQLiteWorksRuns(t *testing.T) {
 	defer stopCancel()
 	if err := client.Stop(stopCtx); err != nil {
 		t.Fatalf("stop: %v", err)
+	}
+}
+
+func TestCancelStaleRunsSQLite(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	client, err := Open(ctx, "sqlite://"+filepath.Join(t.TempDir(), "river.db"), 1, nil, zap.NewNop())
+	if err != nil {
+		t.Fatalf("open sqlite queue: %v", err)
+	}
+	defer client.Close()
+
+	old := time.Now().Add(-time.Hour).UTC()
+	ids := make([]int64, 0, 2)
+	for i := 0; i < 2; i++ {
+		jobID, err := client.EnqueueRun(ctx, "stale", "demo", 1, false)
+		if err != nil {
+			t.Fatalf("enqueue: %v", err)
+		}
+		id, err := strconv.ParseInt(jobID, 10, 64)
+		if err != nil {
+			t.Fatalf("parse job ID: %v", err)
+		}
+		ids = append(ids, id)
+	}
+
+	b := client.backend.(*sqliteBackend)
+	for _, id := range ids {
+		if _, err := b.db.ExecContext(ctx,
+			`UPDATE river_job SET created_at = ? WHERE id = ?`, old, id); err != nil {
+			t.Fatalf("age job: %v", err)
+		}
+	}
+	// A failure before the server went offline leaves a job retryable; that
+	// retry is stale too and must not be worked on startup.
+	if _, err := b.db.ExecContext(ctx,
+		`UPDATE river_job SET state = 'retryable' WHERE id = ?`, ids[1]); err != nil {
+		t.Fatalf("make job retryable: %v", err)
+	}
+
+	canceled, err := client.CancelStaleRuns(ctx, 10*time.Minute)
+	if err != nil {
+		t.Fatalf("cancel stale runs: %v", err)
+	}
+	if canceled != 2 {
+		t.Fatalf("CancelStaleRuns() = %d, want 2", canceled)
+	}
+
+	for _, id := range ids {
+		var state string
+		if err := b.db.QueryRowContext(ctx, `SELECT state FROM river_job WHERE id = ?`, id).Scan(&state); err != nil {
+			t.Fatalf("read job state: %v", err)
+		}
+		if state != "cancelled" {
+			t.Fatalf("stale job %d state = %q, want cancelled", id, state)
+		}
 	}
 }
 

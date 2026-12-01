@@ -222,13 +222,12 @@ func buildManifest(conf cfg.SandboxConfig, t cfg.TargetConfig, serverAbs, collAb
 }
 
 // addSSHPaths grants access to the credential material and host-key trust
-// files used by SSH-enabled playbooks. The trust files live in the collection
-// but are managed by strangle, so the worker must be able to write them.
+// files used by a playbook's SSH manager. Every playbook has a manager (the
+// strangle_ssh connection is always used), and the trust files live in the
+// collection but are managed by strangle, so the worker must be able to
+// write them.
 func (b *manifestBuilder) addSSHPaths(t cfg.TargetConfig) error {
 	for _, pb := range t.Playbooks {
-		if !pb.Options.SSH.Enabled {
-			continue
-		}
 		// Credential and certificate material can live outside the
 		// collection; workers need read access to sign with it.
 		b.addRO(pb.Options.SSH.PrivateKeyFile)

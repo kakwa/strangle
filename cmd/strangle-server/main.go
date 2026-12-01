@@ -38,6 +38,7 @@ var (
 	collectionConfigPath string
 	socketPath           string
 	sandboxManifestPath  string
+	runtimeDir           string
 	workerID             int
 )
 
@@ -92,6 +93,7 @@ func workerCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "config/server.yml", "path to the server configuration file")
 	cmd.Flags().StringVarP(&collectionConfigPath, "collection-config", "c", "config/collection.yml", "path to the collection configuration file")
 	cmd.Flags().StringVar(&sandboxManifestPath, "sandbox", "", "Landlock manifest written by the master (internal use)")
+	cmd.Flags().StringVar(&runtimeDir, "runtime-dir", "", "per-collection runtime directory for this worker's Ansible plugins and SSH bridge lock (internal use)")
 	_ = cmd.MarkFlagRequired("socket")
 	_ = cmd.MarkFlagRequired("worker-id")
 	return cmd
@@ -138,8 +140,8 @@ func run(cmd *cobra.Command, args []string) error {
 
 	// The master keeps its own SSH multi for the host-key approval API; the
 	// trust decisions are shared with the workers through the per-scope
-	// files on disk.
-	multi, err := ssh.BuildMulti(collMgr.Targets())
+	// files on disk. The master never dials, so no key provider is needed.
+	multi, err := ssh.BuildMulti(collMgr.Targets(), nil)
 	if err != nil {
 		return fmt.Errorf("failed to initialize SSH transport: %w", err)
 	}
@@ -154,7 +156,11 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	mgr, err := jobmanager.NewManager(ctx, binPath, serverConfigPath, collectionConfigPath, conf.Server.Workers, lg, workerOpts...)
+	workdir, err := conf.Server.WorkdirPath(serverConfigPath)
+	if err != nil {
+		return fmt.Errorf("resolve workdir: %w", err)
+	}
+	mgr, err := jobmanager.NewManager(ctx, binPath, serverConfigPath, collectionConfigPath, conf.Server.Workers, lg, append(workerOpts, jobmanager.WithWorkdir(workdir))...)
 	if err != nil {
 		return fmt.Errorf("failed to start workers: %w", err)
 	}
@@ -267,10 +273,17 @@ func run(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// workerOptions builds the manager options for the sandbox configuration.
+// workerOptions builds the manager options: workers are always pinned to
+// collections, and when sandboxing is enabled a Landlock manifest is applied
+// to each worker process.
 func workerOptions(conf cfg.Config, targets []cfg.TargetConfig, lg *zap.Logger) ([]jobmanager.ManagerOption, error) {
+	names := make([]string, 0, len(targets))
+	for _, t := range targets {
+		names = append(names, t.Name)
+	}
+	opts := []jobmanager.ManagerOption{jobmanager.WithCollections(names)}
 	if !conf.Server.Sandbox.Enabled {
-		return nil, nil
+		return opts, nil
 	}
 	if !sandboxing.KernelSupported() {
 		logging.WithComponent(lg, logging.ComponentWorkerManager).
@@ -280,7 +293,7 @@ func workerOptions(conf cfg.Config, targets []cfg.TargetConfig, lg *zap.Logger) 
 	if err != nil {
 		return nil, fmt.Errorf("build sandbox policies: %w", err)
 	}
-	return []jobmanager.ManagerOption{jobmanager.WithSandbox(manifests)}, nil
+	return append(opts, jobmanager.WithSandbox(manifests)), nil
 }
 
 // scheduleCallbacks returns the job provider and callback for the scheduler.
@@ -297,6 +310,14 @@ func scheduleCallbacks(collMgr *collection_manager.Manager, st store.Store, jobQ
 		return jobs
 	}
 	runScheduled := func(ctx context.Context, target, playbook string) error {
+		// A failed SSH connection cannot be fixed by another scheduled run a
+		// minute later. Manual triggers bypass this check.
+		if !jobQueue.ScheduledRunAllowed(target, playbook) {
+			logging.WithComponent(lg, logging.ComponentRiverQueue).Debugw(
+				"skipping scheduled run during ssh backoff",
+				"target", target, "playbook", playbook)
+			return nil
+		}
 		record := store.RunRecord{Target: target, Playbook: playbook, State: store.RunStateQueued}
 		if err := st.CreateRun(ctx, &record); err != nil {
 			return err
@@ -382,13 +403,53 @@ func runWorker(cmd *cobra.Command, args []string) error {
 		workerLG.Errorw("failed to fully resolve collection for worker", "error", err)
 	}
 
-	multi, err := ssh.BuildMulti(collMgr.Targets())
+	// The worker's managers consult the collection's stored private keys on
+	// every dial, so the store is opened before the transport is built. The
+	// collection rows themselves are resolved lazily per dial: the master's
+	// startup sync can still be in flight when this process opens.
+	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	keyStore, err := store.Open(sctx, conf.Server.Database.DSN, store.WithLogger(workerBase))
+	cancel()
+	if err != nil {
+		return fmt.Errorf("failed to open database: %w", err)
+	}
+	defer keyStore.Close()
+
+	providers := map[string]ssh.SignerProvider{}
+	for _, t := range collMgr.Targets() {
+		org := t.Org
+		if org == "" {
+			org = cfg.DefaultOrg
+		}
+		for _, pb := range t.Playbooks {
+			providers[pb.SSHKey()] = ssh.NewStoredKeyProvider(keyStore, org, t.Name)
+		}
+	}
+	multi, err := ssh.BuildMulti(collMgr.Targets(), providers)
 	if err != nil {
 		return fmt.Errorf("failed to initialize SSH transport: %w", err)
 	}
 	defer multi.Close()
 
-	runner, err := ansible_playbook_wrapper.NewRunner(multi)
+	// The worker's runtime files (embedded plugins, SSH bridge lock) go to
+	// its per-collection runtime directory when the master assigned one
+	// (always, for pinned workers); the directory is inside the worker's
+	// Landlock write set when sandboxed. Without an assignment they fall
+	// back to its private scratch directory when sandboxed, otherwise to
+	// the configured workdir.
+	workdir, err := conf.Server.WorkdirPath(serverConfigPath)
+	if err != nil {
+		return fmt.Errorf("resolve workdir: %w", err)
+	}
+	switch {
+	case runtimeDir != "":
+		workdir = runtimeDir
+	case sandboxManifestPath != "":
+		if tmp := os.Getenv("TMPDIR"); tmp != "" {
+			workdir = tmp
+		}
+	}
+	runner, err := ansible_playbook_wrapper.NewRunner(multi, workdir)
 	if err != nil {
 		return fmt.Errorf("failed to initialize embedded Python: %w", err)
 	}

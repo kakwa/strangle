@@ -184,6 +184,7 @@ auth:
 
 		wantArgs := []string{
 			"--diff", "-i", "inventory",
+			"--connection", "strangle_ssh",
 			"-u", "deploy",
 			"-b", "--become-method", "su", "--become-user", "root", "--become-password-file", "/run/secrets/become",
 			"--connection-password-file", "/run/secrets/conn",
@@ -191,7 +192,7 @@ auth:
 			"site.yml",
 		}
 		Expect(site.Args()).To(Equal(wantArgs))
-		Expect(dns.Args()).To(Equal([]string{"--diff", "-i", "/abs/inventory", "-u", "admin", "dns.yml"}))
+		Expect(dns.Args()).To(Equal([]string{"--diff", "-i", "/abs/inventory", "--connection", "strangle_ssh", "-u", "admin", "dns.yml"}))
 
 		wantCheck := append([]string{"--diff", "-i", "inventory", "--check"}, wantArgs[3:]...)
 		Expect(site.Args(true)).To(Equal(wantCheck))
@@ -199,6 +200,7 @@ auth:
 		// A host-scoped run adds --limit as a separate argv element.
 		Expect(site.ArgsWithLimit(true, "web1")).To(Equal([]string{
 			"--diff", "-i", "inventory", "--check", "--limit", "web1",
+			"--connection", "strangle_ssh",
 			"-u", "deploy", "-b", "--become-method", "su", "--become-user", "root",
 			"--become-password-file", "/run/secrets/become",
 			"--connection-password-file", "/run/secrets/conn",
@@ -339,12 +341,24 @@ playbooks:
 		Expect(cfg.Targets[0].WorkingDir).To(Equal(targetDir))
 		pb := cfg.Targets[0].Playbooks[0]
 		Expect(pb.Schedule).To(BeEmpty())
-		Expect(pb.Options.SSH.Enabled).To(BeFalse())
+		// Every playbook resolves to a complete SSH configuration: the
+		// strangle_ssh connection is always used, so even a playbook without
+		// an ssh block gets defaults (user fallback, port, policy, trust
+		// files).
+		Expect(pb.Options.Connection).To(Equal("strangle_ssh"))
+		Expect(pb.Options.SSH.Enabled).To(BeTrue())
+		Expect(pb.Options.SSH.User).To(BeEmpty())
+		Expect(pb.Options.SSH.Port).To(Equal(22))
+		Expect(pb.Options.SSH.HostKeyPolicy).To(Equal(PolicyAPI))
+		prefix := filepath.Join(targetDir, "strangle.site")
+		Expect(pb.Options.SSH.KnownHostsFile).To(Equal(prefix + ".known_hosts"))
+		Expect(pb.Options.SSH.AutoAcceptFile).To(Equal(prefix + ".auto.json"))
+		Expect(pb.Options.SSH.PendingFile).To(Equal(prefix + ".pending.json"))
 		Expect(pb.Options.Become).To(BeFalse())
 		Expect(pb.Options.User).To(BeEmpty())
 		Expect(pb.PlaybookPath()).To(Equal("/abs/site.yml"))
 		Expect(pb.InventoryPath()).To(Equal("/abs/inventory"))
-		Expect(pb.Args()).To(Equal([]string{"--diff", "-i", "/abs/inventory", "/abs/site.yml"}))
+		Expect(pb.Args()).To(Equal([]string{"--diff", "-i", "/abs/inventory", "--connection", "strangle_ssh", "/abs/site.yml"}))
 	})
 })
 

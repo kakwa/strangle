@@ -4,8 +4,10 @@ package ssh
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gokrazy/rsync/rsyncclient"
 	"github.com/kakwa/strangle/config"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
@@ -36,12 +39,38 @@ type ExecResult struct {
 	Stderr     []byte `json:"stderr"`
 }
 
+// RsyncResult is the outcome of a native rsync transfer over SSH. The
+// transfer is performed entirely by the Go process; only these summary fields
+// cross the bridge back to Ansible.
+type RsyncResult struct {
+	ReturnCode int    `json:"return_code"`
+	Stderr     []byte `json:"stderr"`
+	Changed    bool   `json:"changed"`
+	Files      int64  `json:"files"`
+	Deletions  int64  `json:"deletions"`
+}
+
+// ManagerOption customizes a manager once its static credentials are
+// resolved.
+type ManagerOption func(*Manager)
+
+// WithSigners registers an additional signer provider consulted on every
+// dial, alongside the manager's static or certificate credentials. Providers
+// are typically the per-collection key stores in the database; the lack of
+// static credentials then only matters at dial time.
+func WithSigners(provider SignerProvider) ManagerOption {
+	return func(m *Manager) {
+		m.providers = append(m.providers, provider)
+	}
+}
+
 // Manager is a pool of persistent SSH clients.
 type Manager struct {
-	conf     cfg.SSHConfig
-	provider SignerProvider
-	password string
-	hostKeys *HostKeyStore
+	conf      cfg.SSHConfig
+	provider  SignerProvider
+	providers []SignerProvider
+	password  string
+	hostKeys  *HostKeyStore
 
 	mu         sync.Mutex
 	dialMu     sync.Mutex
@@ -58,12 +87,12 @@ type Stats struct {
 	TotalDials        int `json:"total_dials"`
 }
 
-// New builds a manager. A nil manager is returned when SSH is disabled.
-func New(conf cfg.SSHConfig) (*Manager, error) {
-	if !conf.Enabled {
-		return nil, nil
-	}
-
+// New builds a manager for one playbook's SSH configuration. A manager may
+// be built without any static credentials: authentication can be supplied
+// per dial by a provider registered with WithSigners (e.g. the
+// per-collection key store in the database), in which case the lack of
+// credentials only matters at dial time.
+func New(conf cfg.SSHConfig, opts ...ManagerOption) (*Manager, error) {
 	m := &Manager{
 		conf:       conf,
 		password:   conf.Password,
@@ -103,10 +132,6 @@ func New(conf cfg.SSHConfig) (*Manager, error) {
 			}
 			static = append(static, signers...)
 		}
-
-		if len(static) == 0 && conf.Password == "" {
-			return nil, errors.New("ssh requires a private_key_file, use_agent, or password")
-		}
 	}
 
 	provider, err := newSignerProvider(conf, static)
@@ -122,6 +147,9 @@ func New(conf cfg.SSHConfig) (*Manager, error) {
 	}
 	m.hostKeys = hostKeys
 
+	for _, opt := range opts {
+		opt(m)
+	}
 	return m, nil
 }
 
@@ -299,6 +327,19 @@ func (m *Manager) client(ep Endpoint) (*ssh.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Additional providers (e.g. the per-collection key store) are consulted
+	// on every dial, so keys registered in the database take effect on the
+	// next connection without a restart.
+	for _, extra := range m.providers {
+		extraSigners, extraExpiry, err := extra.Signers(ep)
+		if err != nil {
+			return nil, err
+		}
+		signers = append(signers, extraSigners...)
+		if !extraExpiry.IsZero() && (expires.IsZero() || extraExpiry.Before(expires)) {
+			expires = extraExpiry
+		}
+	}
 	auth := []ssh.AuthMethod{}
 	if len(signers) > 0 {
 		auth = append(auth, ssh.PublicKeys(signers...))
@@ -370,6 +411,131 @@ func (m *Manager) Exec(ep Endpoint, command string, stdin []byte) (ExecResult, e
 		return fmt.Errorf("ssh exec: %w", err)
 	})
 	return result, err
+}
+
+// Rsync performs a native rsync transfer over a reused SSH connection, using
+// the gokrazy/rsync client locally and the system rsync on the remote host.
+//
+// sender selects the direction: true means the local side is the sender (push,
+// localPath is the source and remotePath the destination); false means the
+// local side is the receiver (pull, localPath is the destination and remotePath
+// the source). args are the rsync flags (already validated against the gokrazy
+// option table). rsyncPath is the remote rsync invocation (for example
+// "sudo rsync"); it defaults to "rsync".
+func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string, sender bool, rsyncPath string) (RsyncResult, error) {
+	var result RsyncResult
+	err := m.withClient(ep, func(client *ssh.Client) error {
+		session, err := client.NewSession()
+		if err != nil {
+			m.drop(ep)
+			return fmt.Errorf("ssh session: %w", err)
+		}
+		defer session.Close() //nolint:errcheck // best-effort cleanup of the session
+
+		// The remote rsync's stderr carries its progress, the "deleting" lines
+		// and any errors. The Go client's own logging goes to a separate buffer.
+		remoteStderr := &bytes.Buffer{}
+		localStderr := &bytes.Buffer{}
+		session.Stderr = remoteStderr
+
+		stdinPipe, err := session.StdinPipe()
+		if err != nil {
+			m.drop(ep)
+			return fmt.Errorf("ssh stdin: %w", err)
+		}
+		stdoutPipe, err := session.StdoutPipe()
+		if err != nil {
+			m.drop(ep)
+			return fmt.Errorf("ssh stdout: %w", err)
+		}
+		conn := &sessionConn{stdin: stdinPipe, stdout: stdoutPipe}
+
+		opts := []rsyncclient.Option{rsyncclient.WithStderr(writeOnlyCloser{localStderr})}
+		if sender {
+			opts = append(opts, rsyncclient.WithSender())
+		}
+		rsyncClient, err := rsyncclient.New(args, opts...)
+		if err != nil {
+			return fmt.Errorf("rsync client: %w", err)
+		}
+
+		// ServerCommandOptions emits the server-side flags plus the path on the
+		// remote side; Run streams the local path.
+		remoteFields := strings.Fields(rsyncPath)
+		if len(remoteFields) == 0 {
+			remoteFields = []string{"rsync"}
+		}
+		remoteCmd := strings.Join(append(remoteFields, rsyncClient.ServerCommandOptions(remotePath)...), " ")
+
+		if err := session.Start(remoteCmd); err != nil {
+			m.drop(ep)
+			return fmt.Errorf("ssh start rsync: %w", err)
+		}
+
+		res, err := rsyncClient.Run(context.Background(), conn, []string{localPath})
+		_ = stdinPipe.Close() //nolint:errcheck // signal EOF to the remote rsync
+		waitErr := session.Wait()
+
+		if err != nil {
+			m.drop(ep)
+			return fmt.Errorf("rsync: %w: %s", err, stderrTail(append(remoteStderr.Bytes(), localStderr.Bytes()...)))
+		}
+
+		var exitErr *ssh.ExitError
+		if errors.As(waitErr, &exitErr) {
+			result.ReturnCode = exitErr.ExitStatus()
+		} else if waitErr != nil {
+			m.drop(ep)
+			return fmt.Errorf("rsync wait: %w", waitErr)
+		}
+
+		// FIXME upstream stats don't expose file counts currently
+		// need to create a PR and leverage that
+		result.Changed = (res.Stats != nil && res.Stats.Written > 0) || (sender && countDeletions(remoteStderr.String()) > 0)
+		result.Stderr = append(append([]byte{}, remoteStderr.Bytes()...), localStderr.Bytes()...)
+		return nil
+	})
+	return result, err
+}
+
+// sessionConn adapts an SSH session's stdin/stdout pipes to the
+// io.ReadWriteCloser the gokrazy/rsync client streams over.
+type sessionConn struct {
+	stdin  io.WriteCloser
+	stdout io.Reader
+}
+
+func (c *sessionConn) Read(p []byte) (int, error) { return c.stdout.Read(p) }
+
+func (c *sessionConn) Write(p []byte) (int, error) { return c.stdin.Write(p) }
+
+// Close signals EOF to the remote by closing the write side; the read side is
+// released by the session.
+func (c *sessionConn) Close() error { return c.stdin.Close() }
+
+// writeOnlyCloser lets a bytes.Buffer satisfy the io.WriteCloser the gokrazy
+// rsync client expects for local stderr.
+type writeOnlyCloser struct{ io.Writer }
+
+func (w writeOnlyCloser) Close() error { return nil }
+
+// countDeletions counts rsync "deleting" lines in the remote stderr.
+func countDeletions(stderr string) int64 {
+	var n int64
+	for _, line := range strings.Split(stderr, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "deleting ") {
+			n++
+		}
+	}
+	return n
+}
+
+// stderrTail returns the last 4 KiB of a byte slice for error messages.
+func stderrTail(b []byte) string {
+	if len(b) <= 4096 {
+		return strings.TrimSpace(string(b))
+	}
+	return strings.TrimSpace(string(b[len(b)-4096:]))
 }
 
 // Put writes a local file to the remote host over SFTP.
@@ -451,6 +617,9 @@ func (m *Manager) Close() {
 	m.mu.Unlock()
 	if m.provider != nil {
 		_ = m.provider.Close()
+	}
+	for _, p := range m.providers {
+		_ = p.Close()
 	}
 }
 

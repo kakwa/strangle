@@ -171,6 +171,19 @@ type Store interface {
 	CreateOrg(ctx context.Context, name string) (OrgRecord, error)
 	// ListOrgs returns every stored organization in name order.
 	ListOrgs(ctx context.Context) ([]OrgRecord, error)
+	// CollectionID resolves an org/collection pair to the ID of its row;
+	// it returns ErrNotFound when either does not exist. An empty org names
+	// the default organization.
+	CollectionID(ctx context.Context, org, name string) (uint64, error)
+	// ListSSHKeys returns the private keys stored for one collection, in
+	// name order.
+	ListSSHKeys(ctx context.Context, collectionID uint64) ([]SSHKeyRecord, error)
+	// AddSSHKey stores a new private key for a collection; it fails with
+	// ErrSSHKeyExists when the collection already has a key of that name.
+	AddSSHKey(ctx context.Context, key SSHKeyRecord) error
+	// DeleteSSHKey removes one private key by name from a collection; it
+	// returns ErrNotFound when the collection has no key of that name.
+	DeleteSSHKey(ctx context.Context, collectionID uint64, name string) error
 	// Close releases underlying resources.
 	Close() error
 }

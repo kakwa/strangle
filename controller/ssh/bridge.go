@@ -6,19 +6,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
 
 type bridgeRequest struct {
-	ID       int      `json:"id"`
-	Op       string   `json:"op"`
-	Endpoint Endpoint `json:"endpoint"`
-	Command  string   `json:"command,omitempty"`
-	Stdin    string   `json:"stdin,omitempty"`
-	Path     string   `json:"path,omitempty"`
-	Content  string   `json:"content,omitempty"`
-	Mode     uint32   `json:"mode,omitempty"`
+	ID         int      `json:"id"`
+	Op         string   `json:"op"`
+	Endpoint   Endpoint `json:"endpoint"`
+	Command    string   `json:"command,omitempty"`
+	Stdin      string   `json:"stdin,omitempty"`
+	Path       string   `json:"path,omitempty"`
+	Content    string   `json:"content,omitempty"`
+	Mode       uint32   `json:"mode,omitempty"`
+	Args       []string `json:"args,omitempty"`
+	LocalPath  string   `json:"local_path,omitempty"`
+	RemotePath string   `json:"remote_path,omitempty"`
+	Sender     bool     `json:"sender,omitempty"`
+	RsyncPath  string   `json:"rsync_path,omitempty"`
 }
 
 type bridgeResponse struct {
@@ -38,6 +44,14 @@ type fetchResponse struct {
 	Content string `json:"content"`
 }
 
+type rsyncResponse struct {
+	ReturnCode int    `json:"return_code"`
+	Stderr     string `json:"stderr"`
+	Changed    bool   `json:"changed"`
+	Files      int64  `json:"files"`
+	Deletions  int64  `json:"deletions"`
+}
+
 // Bridge connects the (possibly forked) Ansible Python workers to the Go SSH
 // managers using inherited pipes. No Python code calls back into cgo.
 type Bridge struct {
@@ -52,9 +66,18 @@ type Bridge struct {
 
 // NewBridge creates the pipes used by the Ansible connection plugin and starts
 // serving requests. The returned fds are inherited by Ansible's forked workers.
-func NewBridge(multi *Multi) (*Bridge, error) {
+// The cross-fork lock file is created in dir, which must exist and be writable
+// by every process that inherits the plugin (the worker's per-collection
+// runtime directory). The lock path is passed to the Python side as an
+// absolute path: forked workers run with the playbook's directory as their
+// working directory.
+func NewBridge(multi *Multi, dir string) (*Bridge, error) {
 	if multi == nil {
 		return nil, fmt.Errorf("ssh bridge requires an SSH dispatcher")
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve bridge dir: %w", err)
 	}
 
 	reqFDs, err := blockingPipe()
@@ -65,7 +88,7 @@ func NewBridge(multi *Multi) (*Bridge, error) {
 	if err != nil {
 		return nil, err
 	}
-	lock, err := os.CreateTemp("", "strangle-ssh-lock-*")
+	lock, err := os.CreateTemp(abs, "strangle-ssh-lock-*")
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +194,20 @@ func (b *Bridge) handle(req bridgeRequest) bridgeResponse {
 			return resp
 		}
 		payload, _ := json.Marshal(fetchResponse{Content: base64.StdEncoding.EncodeToString(content)})
+		resp.OK, resp.Result = true, payload
+	case "rsync":
+		result, err := b.multi.Rsync(req.Endpoint, req.Args, req.LocalPath, req.RemotePath, req.Sender, req.RsyncPath)
+		if err != nil {
+			resp.Error = err.Error()
+			return resp
+		}
+		payload, _ := json.Marshal(rsyncResponse{
+			ReturnCode: result.ReturnCode,
+			Stderr:     base64.StdEncoding.EncodeToString(result.Stderr),
+			Changed:    result.Changed,
+			Files:      result.Files,
+			Deletions:  result.Deletions,
+		})
 		resp.OK, resp.Result = true, payload
 	default:
 		resp.Error = fmt.Sprintf("unknown operation %q", req.Op)

@@ -112,7 +112,8 @@ func newFakeManager(t *testing.T, n int, env map[string]string) *Manager {
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
-	m, err := NewManager(context.Background(), os.Args[0], "/dev/null", "/dev/null", n, zap.NewNop())
+	m, err := NewManager(context.Background(), os.Args[0], "/dev/null", "/dev/null", n, zap.NewNop(),
+		WithWorkdir(t.TempDir()))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -243,7 +244,8 @@ func TestNewManager(t *testing.T) {
 }
 
 func TestNewManagerSpawnFailure(t *testing.T) {
-	_, err := NewManager(context.Background(), "/nonexistent/strangle", "/dev/null", "/dev/null", 1, zap.NewNop())
+	_, err := NewManager(context.Background(), "/nonexistent/strangle", "/dev/null", "/dev/null", 1, zap.NewNop(),
+		WithWorkdir(t.TempDir()))
 	if err == nil {
 		t.Fatal("NewManager() error = nil, want an error")
 	}
@@ -283,6 +285,7 @@ func TestManagerRoutesSandboxedRunsByCollection(t *testing.T) {
 		"edge": {Collection: "edge"},
 	}
 	m, err := NewManager(context.Background(), os.Args[0], "/dev/null", "/dev/null", 1, zap.NewNop(),
+		WithWorkdir(t.TempDir()),
 		WithSandbox(manifests))
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)

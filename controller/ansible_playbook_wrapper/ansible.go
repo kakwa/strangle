@@ -222,11 +222,9 @@ func (a *Ansible) runTarget(ctx context.Context, t cfg.TargetConfig, only ...cfg
 			return err
 		}
 		// The worker's bridge carries no scope information, so tell it which
-		// SSH manager should serve this job.
-		sshScope := ""
-		if pb.Options.SSH.Enabled {
-			sshScope = pb.SSHKey()
-		}
+		// SSH manager should serve this job. Every playbook runs through the
+		// strangle_ssh connection, so every job has a scope.
+		sshScope := pb.SSHKey()
 		a.logger.Infow("running playbook",
 			"target", t.Name,
 			"playbook", pb.Name,
@@ -352,9 +350,16 @@ func (a *Ansible) runPlaybook(ctx context.Context, target cfg.TargetConfig, pb c
 	)
 
 	if runErr != nil {
+		if isSSHConnectionFailure(result) {
+			return fmt.Errorf("%w: %v", ErrSSHConnection, runErr)
+		}
 		return runErr
 	}
 	if result.ExitCode != 0 {
+		if isSSHConnectionFailure(result) {
+			return fmt.Errorf("%w: ansible-playbook exited with code %d",
+				ErrSSHConnection, result.ExitCode)
+		}
 		return fmt.Errorf("ansible-playbook exited with code %d", result.ExitCode)
 	}
 	return nil

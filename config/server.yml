@@ -21,10 +21,17 @@ schedule: "@every 1m"
 database:
   dsn: postgres://postgres@127.0.0.1:5432/strangle
 
-# How many worker child processes to spawn for running playbooks. Each worker
-# owns one embedded Ansible interpreter; runs on one worker are serialized,
-# so more workers allow more concurrent runs. Defaults to 1.
+# How many worker child processes to spawn per collection for running
+# playbooks. Each worker is pinned to one collection and owns one embedded
+# Ansible interpreter; runs on one worker are serialized, so more workers
+# allow more concurrent runs per collection. Defaults to 1.
 workers: 2
+
+# Base directory for strangle's runtime files: worker sockets, per-collection
+# runtime directories (embedded Ansible plugins, SSH bridge lock) and sandbox
+# scratch. An absolute path is used as-is; a relative path resolves against
+# this file's directory. Defaults to "workdir" next to this file.
+workdir: ../tests/workdir/
 
 # Webhook token for the git-collection hook endpoint. When set, the collection
 # hook (POST /api/v1/orgs/{org}/collections/{collection}/hook) without a UI

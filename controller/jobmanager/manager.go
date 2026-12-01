@@ -66,7 +66,8 @@ func restartDelay(fails int) time.Duration {
 type slot struct {
 	id         int
 	socket     string
-	collection string    // non-empty for sandboxed workers pinned to a collection
+	collection string    // the collection this worker serves; empty only in a shared pool
+	runtimeDir string    // per-collection directory for the worker's runtime files
 	manifest   string    // sandbox manifest path, empty when sandboxing is off
 	cmd        *exec.Cmd // current process, nil while (re)spawning or dead
 	cli        *Client
@@ -80,11 +81,26 @@ type slot struct {
 // ManagerOption customises a worker pool at construction time.
 type ManagerOption func(*Manager)
 
-// WithSandbox pins workers to collections and applies a Landlock manifest to
-// each worker process. The map is keyed by collection name; when set, the
-// manager spawns count workers per collection instead of one shared pool.
+// WithCollections pins every worker to one collection: for each given
+// collection the manager spawns count workers that serve only that
+// collection. Without it (or with an empty list) one shared pool serves all
+// collections.
+func WithCollections(names []string) ManagerOption {
+	return func(m *Manager) { m.collections = names }
+}
+
+// WithSandbox applies a Landlock manifest to each worker process. The map is
+// keyed by collection name; workers for a collection without a manifest are
+// not sandboxed.
 func WithSandbox(manifests map[string]sandboxing.Manifest) ManagerOption {
 	return func(m *Manager) { m.sandbox = manifests }
+}
+
+// WithWorkdir places the worker sockets, sandbox manifests and per-slot
+// scratch directories under dir. Without it they go to a "workdir"
+// subdirectory of the server configuration file's directory.
+func WithWorkdir(dir string) ManagerOption {
+	return func(m *Manager) { m.workdir = dir }
 }
 
 // Manager owns the worker child processes of the master: it spawns them,
@@ -108,28 +124,26 @@ type Manager struct {
 	downOnce sync.Once
 	stopCh   chan struct{}
 
-	sandbox map[string]sandboxing.Manifest // nil when sandboxing is disabled
+	sandbox     map[string]sandboxing.Manifest // nil when sandboxing is disabled
+	collections []string                       // pinned collections; empty for a shared pool
+	workdir     string                         // base for sockets, manifests, scratch and runtime dirs
 
-	dir string
-	wg  sync.WaitGroup // watch and supervise goroutines
+	base string // resolved workdir base (m.workdir or its default)
+	dir  string // per-instance subdirectory holding sockets, manifests and scratch
+	wg   sync.WaitGroup // watch and supervise goroutines
 }
 
-// NewManager spawns count worker child processes (binPath worker ...) and
-// dials each of their unix sockets. The socket directory is created in the
-// system temp dir and removed by Stop.
+// NewManager spawns count worker child processes per collection (binPath
+// worker ...) and dials each of their unix sockets. The socket directory is
+// created under the manager's workdir and removed by Stop, together with
+// each slot's per-collection runtime directory.
 func NewManager(ctx context.Context, binPath, serverConfig, collConfig string, count int, logger *zap.Logger, opts ...ManagerOption) (*Manager, error) {
-	dir, err := os.MkdirTemp("", "strangle-workers-")
-	if err != nil {
-		return nil, fmt.Errorf("create socket directory: %w", err)
-	}
-
 	m := &Manager{
 		binPath:      binPath,
 		serverConfig: serverConfig,
 		collConfig:   collConfig,
 		ctx:          ctx,
 		logger:       logging.WithComponent(logger, logging.ComponentWorkerManager),
-		dir:          dir,
 		jobs:         map[int]int64{},
 		down:         make(chan struct{}),
 		stopCh:       make(chan struct{}),
@@ -138,16 +152,40 @@ func NewManager(ctx context.Context, binPath, serverConfig, collConfig string, c
 		opt(m)
 	}
 
-	// Without sandboxing there is one shared pool. With sandboxing each
-	// collection gets count dedicated workers, each with its own manifest
-	// and scratch directory, so a playbook cannot see a sibling collection's
-	// files or credentials.
-	names := []string{""}
-	if m.sandbox != nil {
+	base := m.workdir
+	if base == "" {
+		base = filepath.Join(filepath.Dir(serverConfig), "workdir")
+	}
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return nil, fmt.Errorf("create workdir %q: %w", base, err)
+	}
+	m.base = base
+	// The instance directory holds worker sockets, sandbox manifests and
+	// scratch directories. Its name is kept short: unix socket paths are
+	// capped at 108 bytes, and a sandboxed worker's socket sits two levels
+	// below this directory.
+	dir, err := os.MkdirTemp(base, "w-")
+	if err != nil {
+		return nil, fmt.Errorf("create socket directory: %w", err)
+	}
+	m.dir = dir
+
+	// Every worker is pinned to one collection: for each collection the
+	// manager spawns count dedicated workers, each with its own runtime
+	// directory under the workdir and, when sandboxed, its own manifest and
+	// scratch directory, so a playbook cannot see a sibling collection's
+	// files or credentials. Without WithCollections there is one shared pool
+	// serving every collection.
+	names := m.collections
+	if names == nil && m.sandbox != nil {
 		names = make([]string, 0, len(m.sandbox))
 		for name := range m.sandbox {
 			names = append(names, name)
 		}
+	}
+	if len(names) == 0 {
+		names = []string{""}
+	} else {
 		sort.Strings(names)
 	}
 	for _, name := range names {
@@ -168,15 +206,33 @@ func NewManager(ctx context.Context, binPath, serverConfig, collConfig string, c
 }
 
 // newSlot builds the i'th slot of collection name ("" is the shared pool):
-// its socket path and, for sandboxed workers, its scratch directory and
-// sandbox manifest.
+// its socket path, its per-collection runtime directory and, for sandboxed
+// workers, its scratch directory and sandbox manifest.
 func (m *Manager) newSlot(name string, i int) (*slot, error) {
-	if name == "" {
-		return &slot{id: len(m.slots), socket: filepath.Join(m.dir, fmt.Sprintf("worker-%d.sock", i))}, nil
+	s := &slot{
+		id:         len(m.slots),
+		collection: name,
+		socket:     filepath.Join(m.dir, fmt.Sprintf("worker-%d.sock", len(m.slots))),
+	}
+	if name != "" {
+		// The runtime directory holds this worker's collection-specific
+		// files (the embedded Ansible plugins, the SSH bridge lock). It
+		// lives under the workdir, outside the instance directory.
+		runtimeDir := filepath.Join(m.base, name, fmt.Sprintf("worker-%d", i))
+		if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+			return nil, fmt.Errorf("create runtime dir %q: %w", runtimeDir, err)
+		}
+		s.runtimeDir = runtimeDir
+	}
+	if m.sandbox == nil {
+		return s, nil
+	}
+	if _, ok := m.sandbox[name]; !ok {
+		return nil, fmt.Errorf("no sandbox manifest for collection %q", name)
 	}
 	scratch := filepath.Join(m.dir, "scratch-"+safeName(name)+"-"+strconv.Itoa(i))
-	s := &slot{id: len(m.slots), collection: name, socket: filepath.Join(scratch, "worker.sock")}
-	manifest, err := m.slotManifest(name, scratch)
+	s.socket = filepath.Join(scratch, "worker.sock")
+	manifest, err := m.slotManifest(name, scratch, s.runtimeDir)
 	if err != nil {
 		return nil, err
 	}
@@ -226,18 +282,23 @@ func (s *slot) snapshot() (cli *Client, cmd *exec.Cmd, restarts int) {
 }
 
 // slotManifest clones the collection's base policy, adding this worker's
-// private scratch directory. The unix socket lives inside it, so granting
-// access to it does not expose another worker's scratch or socket.
-func (m *Manager) slotManifest(name, scratch string) (sandboxing.Manifest, error) {
+// private scratch directory and its per-collection runtime directory. The
+// unix socket lives inside the scratch directory, so granting access to it
+// does not expose another worker's scratch or socket.
+func (m *Manager) slotManifest(name, scratch, runtimeDir string) (sandboxing.Manifest, error) {
 	base := m.sandbox[name]
 	for _, dir := range []string{scratch, filepath.Join(scratch, "tmp"), filepath.Join(scratch, "home"), filepath.Join(scratch, "cache")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return base, fmt.Errorf("create sandbox scratch dir %q: %w", dir, err)
 		}
 	}
-	base.Rules = append(base.Rules,
-		sandboxing.Rule{Path: scratch, Mode: sandboxing.ModeRW, Kind: sandboxing.KindDir, Refer: true, ResolveUnix: true},
-	)
+	rules := []sandboxing.Rule{
+		{Path: scratch, Mode: sandboxing.ModeRW, Kind: sandboxing.KindDir, Refer: true, ResolveUnix: true},
+	}
+	if runtimeDir != "" {
+		rules = append(rules, sandboxing.Rule{Path: runtimeDir, Mode: sandboxing.ModeRW, Kind: sandboxing.KindDir})
+	}
+	base.Rules = append(base.Rules, rules...)
 	env := map[string]string{
 		"TMPDIR":              filepath.Join(scratch, "tmp"),
 		"HOME":                filepath.Join(scratch, "home"),
@@ -274,6 +335,9 @@ func (m *Manager) start(s *slot) error {
 		"-s", m.serverConfig, "-c", m.collConfig}
 	if s.manifest != "" {
 		args = append(args, "--sandbox", s.manifest)
+	}
+	if s.runtimeDir != "" {
+		args = append(args, "--runtime-dir", s.runtimeDir)
 	}
 	//nolint:gosec // G204: binPath and the arguments are built from operator configuration
 	cmd := exec.Command(m.binPath, args...)
@@ -498,7 +562,9 @@ func (m *Manager) checkHealth() {
 }
 
 // pickSlot returns the next live slot (round-robin) that can serve the
-// collection, counting its new in-flight run; nil when none is left.
+// collection, counting its new in-flight run; nil when none is left. A
+// worker pinned to a collection serves only that collection; a shared-pool
+// slot (no collection) serves everything.
 func (m *Manager) pickSlot(collection string) (*slot, *Client) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -511,7 +577,7 @@ func (m *Manager) pickSlot(collection string) (*slot, *Client) {
 		if c.dead || c.cli == nil {
 			continue
 		}
-		if m.sandbox != nil && c.collection != collection {
+		if c.collection != "" && c.collection != collection {
 			continue
 		}
 		m.rr = (m.rr + i + 1) % n
@@ -524,7 +590,7 @@ func (m *Manager) pickSlot(collection string) (*slot, *Client) {
 func (m *Manager) RunPlaybook(ctx context.Context, collection, scope, workingDir string, args ...string) (ansible.Result, error) {
 	s, cli := m.pickSlot(collection)
 	if cli == nil {
-		if m.sandbox != nil {
+		if m.collections != nil {
 			return ansible.Result{}, fmt.Errorf("no worker available for collection %q", collection)
 		}
 		return ansible.Result{}, fmt.Errorf("no workers available")
@@ -617,5 +683,15 @@ func (m *Manager) Stop() error {
 	m.wg.Wait()
 	//nolint:gosec // G703: m.dir is the operator-configured work directory
 	_ = os.RemoveAll(m.dir)
+	// Remove the per-collection runtime directories of this instance's slots;
+	// a collection directory left empty is removed as well.
+	for _, s := range m.slots {
+		if s.runtimeDir == "" {
+			continue
+		}
+		//nolint:gosec // G703: runtimeDir was built from operator configuration
+		_ = os.RemoveAll(s.runtimeDir)
+		_ = os.Remove(filepath.Dir(s.runtimeDir))
+	}
 	return nil
 }

@@ -75,6 +75,13 @@ type ServerConfig struct {
 	// execute playbook jobs. Each worker owns one embedded Ansible
 	// interpreter, so more workers allow more concurrent runs. Defaults to 1.
 	Workers int `yaml:"workers,omitempty"`
+	// Workdir is the base directory for strangle's runtime files: the
+	// worker socket tree, sandbox manifests, per-collection scratch
+	// directories and each worker's embedded Ansible plugins. An absolute
+	// path is used as-is; a relative path resolves against the server
+	// configuration file's directory. Defaults to "workdir" next to
+	// server.yml.
+	Workdir string `yaml:"workdir,omitempty"`
 	// AuthDisable forces UI authentication off even when accounts exist. It
 	// is opt-in (false by default) for local/dev setups where the UI should
 	// stay open to anonymous visitors.
@@ -94,6 +101,22 @@ type ServerConfig struct {
 	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
 	// TLS enables HTTPS for the HTTP server. Both files must be set.
 	TLS TLSConfig `yaml:"tls,omitempty"`
+}
+
+// WorkdirPath resolves Workdir to an absolute path: an absolute value is
+// used as-is, a relative one against the server configuration file's
+// directory. An empty value defaults to the "workdir" subdirectory of that
+// directory, so strangle's runtime files live next to its configuration by
+// default.
+func (s *ServerConfig) WorkdirPath(serverPath string) (string, error) {
+	dir := strings.TrimSpace(s.Workdir)
+	if dir == "" {
+		dir = "workdir"
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(filepath.Dir(serverPath), dir)
+	}
+	return filepath.Clean(dir), nil
 }
 
 // RiverLogsConfig is the `river_logs` block of server.yml. It only applies to
@@ -327,6 +350,10 @@ type PlaybookSpec struct {
 // defaults can be overridden explicitly.
 type OptionsSpec struct {
 	User                   string   `yaml:"user,omitempty"`
+	// Connection is the Ansible connection plugin used for the run. It
+	// defaults to strangle_ssh, the bridge into the process's SSH
+	// multiplexer; other values (e.g. local) are passed through as-is.
+	Connection             string   `yaml:"connection,omitempty"`
 	Become                 *bool    `yaml:"become,omitempty"`
 	BecomeMethod           string   `yaml:"become_method,omitempty"`
 	BecomeUser             string   `yaml:"become_user,omitempty"`
@@ -338,6 +365,8 @@ type OptionsSpec struct {
 
 // SSHSpec is the YAML shape of the SSH transport options.
 type SSHSpec struct {
+	// Enabled is accepted for backward compatibility but has no effect:
+	// every playbook runs through the strangle_ssh connection.
 	Enabled              *bool            `yaml:"enabled,omitempty"`
 	User                 string           `yaml:"user,omitempty"`
 	Port                 *int             `yaml:"port,omitempty"`
@@ -388,6 +417,10 @@ type VaultCertificateSpec struct {
 // PlaybookOptions holds the resolved Ansible and SSH options of one playbook.
 type PlaybookOptions struct {
 	User                   string
+	// Connection is the Ansible connection plugin for the run. Always set:
+	// it defaults to the strangle_ssh bridge into the process's SSH
+	// multiplexer.
+	Connection             string
 	Become                 bool
 	BecomeMethod           string
 	BecomeUser             string
@@ -461,6 +494,9 @@ func (p PlaybookConfig) ArgsWithLimit(check bool, limit string) []string {
 	}
 	if limit != "" {
 		args = append(args, "--limit", limit)
+	}
+	if p.Options.Connection != "" {
+		args = append(args, "--connection", p.Options.Connection)
 	}
 
 	if p.Options.User != "" {
@@ -943,12 +979,20 @@ func fieldSet(v reflect.Value) bool {
 	}
 }
 
+// DefaultConnection is the connection plugin every playbook runs with. It is
+// the bridge into the process's Go SSH multiplexer, so no playbook ever
+// shells out to the ssh, sftp or rsync binaries.
+const DefaultConnection = "strangle_ssh"
+
 // resolveOptions turns a YAML options block into concrete values and applies
-// the SSH defaults. Host-key files are scoped per playbook so two jobs with
-// different policies cannot overwrite each other's trust decisions.
+// the SSH defaults. Every playbook is resolved to a complete SSH
+// configuration, even without an ssh block, because the strangle_ssh
+// connection is always used. Host-key files are scoped per playbook so two
+// jobs with different policies cannot overwrite each other's trust decisions.
 func resolveOptions(spec OptionsSpec, targetPath, playbookName string) (PlaybookOptions, error) {
 	o := PlaybookOptions{
 		User:                   spec.User,
+		Connection:             spec.Connection,
 		Become:                 or(spec.Become, false),
 		BecomeMethod:           spec.BecomeMethod,
 		BecomeUser:             spec.BecomeUser,
@@ -956,13 +1000,16 @@ func resolveOptions(spec OptionsSpec, targetPath, playbookName string) (Playbook
 		ConnectionPasswordFile: spec.ConnectionPasswordFile,
 		VaultPasswordFile:      spec.VaultPasswordFile,
 	}
-	if spec.SSH == nil {
-		return o, nil
+	if o.Connection == "" {
+		o.Connection = DefaultConnection
 	}
 
-	s := spec.SSH
+	s := SSHSpec{}
+	if spec.SSH != nil {
+		s = *spec.SSH
+	}
 	o.SSH = SSHConfig{
-		Enabled:              or(s.Enabled, false),
+		Enabled:              true,
 		User:                 s.User,
 		Port:                 or(s.Port, 0),
 		PrivateKeyFile:       s.PrivateKeyFile,
@@ -974,9 +1021,6 @@ func resolveOptions(spec OptionsSpec, targetPath, playbookName string) (Playbook
 		CAFiles:              s.CAFiles,
 		AutoAcceptFile:       s.AutoAcceptFile,
 		PendingFile:          s.PendingFile,
-	}
-	if !o.SSH.Enabled {
-		return o, nil
 	}
 	if s.Certificate != nil {
 		cert, err := resolveCertificate(*s.Certificate)

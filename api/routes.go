@@ -62,6 +62,9 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	coll.GET("/tokens", api.ListTokens)
 	coll.POST("/tokens", api.CreateToken)
 	coll.DELETE("/tokens/:name", api.DeleteToken)
+	coll.GET("/ssh-keys", api.ListSSHKeys)
+	coll.POST("/ssh-keys", api.CreateSSHKey)
+	coll.DELETE("/ssh-keys/:name", api.DeleteSSHKey)
 
 	// --- playbook-scoped run resources -------------------------------------
 	playbook := e.Group(apiPrefix + "/orgs/:org/collections/:collection/playbooks/:playbook")
