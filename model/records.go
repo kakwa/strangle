@@ -184,6 +184,17 @@ type Store interface {
 	// DeleteSSHKey removes one private key by name from a collection; it
 	// returns ErrNotFound when the collection has no key of that name.
 	DeleteSSHKey(ctx context.Context, collectionID uint64, name string) error
+	// ListHostKeys returns all host keys of one collection, in host order.
+	ListHostKeys(ctx context.Context, collectionID uint64) ([]HostKeyRecord, error)
+	// SaveHostKey inserts or replaces the host key record of one host in a
+	// collection.
+	SaveHostKey(ctx context.Context, key HostKeyRecord) error
+	// ApproveHostKey trusts one outstanding host key, optionally checking
+	// its fingerprint. It returns ErrNoPendingHostKey or
+	// ErrHostKeyFingerprintMismatch when the decision cannot be made.
+	ApproveHostKey(ctx context.Context, collectionID uint64, host, fingerprint string) error
+	// RejectHostKey removes one outstanding host key.
+	RejectHostKey(ctx context.Context, collectionID uint64, host string) error
 	// Close releases underlying resources.
 	Close() error
 }

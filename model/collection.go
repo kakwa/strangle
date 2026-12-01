@@ -116,7 +116,7 @@ func syncCollection(tx *gorm.DB, t cfg.TargetConfig, orgID uint64) error {
 			return fmt.Errorf("update collection %q: %w", t.Name, err)
 		}
 	}
-	return nil
+	return syncSSHKeys(tx, coll.ID, t.SSHKeys)
 }
 
 // deleteStaleCollections drops collections removed from the file, with their
@@ -137,28 +137,10 @@ func deleteStaleCollections(tx *gorm.DB, kept map[string]struct{}) error {
 	return nil
 }
 
+// deleteCollection removes one collection; the foreign keys cascade to its
+// hosts, runs, per-host history and SSH key material, so the collection row
+// itself is all that needs deleting.
 func deleteCollection(tx *gorm.DB, id uint64) error {
-	var hosts []Host
-	if err := tx.Where("collection_id = ?", id).Find(&hosts).Error; err != nil {
-		return err
-	}
-	ids := make([]uint64, 0, len(hosts))
-	for _, h := range hosts {
-		ids = append(ids, h.ID)
-	}
-	if len(ids) > 0 {
-		for _, tbl := range []any{&HostRun{}, &TaskState{}, &TaskRunResult{}} {
-			if err := tx.Where("host_id IN ?", ids).Delete(tbl).Error; err != nil {
-				return err
-			}
-		}
-	}
-	if err := tx.Delete(&Host{}, "collection_id = ?", id).Error; err != nil {
-		return err
-	}
-	if err := tx.Delete(&SSHKeyRecord{}, "collection_id = ?", id).Error; err != nil {
-		return err
-	}
 	return tx.Delete(&Collection{}, "id = ?", id).Error
 }
 

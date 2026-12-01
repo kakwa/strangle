@@ -8,15 +8,17 @@ import (
 
 	"github.com/kakwa/strangle/config"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SSHKeyRecord is one private key stored in the database, scoped to a
 // collection. Workers offer these keys when they dial hosts over the
 // Go-managed SSH transport, so key material never has to live on disk.
 type SSHKeyRecord struct {
-	ID           uint64 `gorm:"primaryKey"`
-	CollectionID uint64 `gorm:"not null;index;uniqueIndex:idx_ssh_keys_collection_name,priority:1"`
-	Name         string `gorm:"size:255;not null;uniqueIndex:idx_ssh_keys_collection_name,priority:2"`
+	ID           uint64     `gorm:"primaryKey"`
+	CollectionID uint64     `gorm:"not null;index;uniqueIndex:idx_ssh_keys_collection_name,priority:1"`
+	Collection   Collection `gorm:"foreignKey:CollectionID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
+	Name         string     `gorm:"size:255;not null;uniqueIndex:idx_ssh_keys_collection_name,priority:2"`
 	// PrivateKey holds the full PEM-encoded private key.
 	PrivateKey string `gorm:"type:text;not null"`
 	// Passphrase decrypts PrivateKey when it is passphrase-protected.
@@ -79,6 +81,29 @@ func (d *DB) AddSSHKey(ctx context.Context, key SSHKeyRecord) error {
 			return fmt.Errorf("ssh key %q: %w", key.Name, ErrSSHKeyExists)
 		}
 		return fmt.Errorf("insert ssh key %q: %w", key.Name, err)
+	}
+	return nil
+}
+
+// syncSSHKeys upserts the private keys declared in collection.yml. Keys added
+// through the API are left alone, so operators can still manage keys without
+// editing the file. The file is authoritative for the keys it does declare:
+// changing a key's material in YAML overwrites the stored value at startup.
+func syncSSHKeys(tx *gorm.DB, collectionID uint64, keys []cfg.SSHKeySpec) error {
+	for _, key := range keys {
+		record := SSHKeyRecord{
+			CollectionID: collectionID,
+			Name:         key.Name,
+			PrivateKey:   key.PrivateKey,
+			Passphrase:   key.Passphrase,
+		}
+		err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "collection_id"}, {Name: "name"}},
+			DoUpdates: clause.AssignmentColumns([]string{"private_key", "passphrase"}),
+		}).Create(&record).Error
+		if err != nil {
+			return fmt.Errorf("sync ssh key %q: %w", key.Name, err)
+		}
 	}
 	return nil
 }

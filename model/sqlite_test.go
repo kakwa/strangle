@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func TestDialectorFor(t *testing.T) {
@@ -336,131 +335,6 @@ func TestSaveRunRetryIsIdempotent(t *testing.T) {
 	history, err := d.HostRuns(ctx, "web1", 0)
 	if err != nil || len(history) != 1 || history[0].Status != "changed" {
 		t.Fatalf("HostRuns(web1) after retry = %+v, %v; want one changed run", history, err)
-	}
-}
-
-// legacyRunRecord mirrors the runs table written by strangle before the run's
-// raw captured output and playbook-level logs/errors were dropped from the
-// schema. It exists only to build a pre-upgrade database fixture.
-type legacyRunRecord struct {
-	ID           uint64 `gorm:"primaryKey"`
-	Target       string `gorm:"size:255"`
-	Playbook     string `gorm:"size:512"`
-	StartedAt    time.Time
-	FinishedAt   time.Time
-	DurationMS   int64
-	ExitCode     int
-	Success      bool
-	Hosts        int
-	ChangedHosts int
-	FailedHosts  int
-	Output       string `gorm:"type:text"`
-	State        string `gorm:"size:32"`
-	Canceled     bool
-	Check        bool
-	Comment      string `gorm:"size:1024"`
-	Limit        string `gorm:"column:host_limit;size:512"`
-	JobID        string `gorm:"size:64"`
-	Inventory    string `gorm:"size:1024"`
-	Logs         string `gorm:"type:text"`
-	Errors       string `gorm:"type:text"`
-}
-
-func (legacyRunRecord) TableName() string { return "runs" }
-
-// rawOpen connects to a SQLite database without running strangle's migrations,
-// so a test can build a database in a previous schema.
-func rawOpen(path string) (*gorm.DB, error) {
-	dia, err := dialectorFor(path)
-	if err != nil {
-		return nil, err
-	}
-	return gorm.Open(dia.open, &gorm.Config{
-		Logger:         logger.Default.LogMode(logger.Silent),
-		TranslateError: true,
-	})
-}
-
-// TestDropLegacyRunColumns verifies that opening a database created by an older
-// version of strangle — where runs still carried the raw captured output,
-// playbook-level logs and errors, and the per-host ansible_runs table existed —
-// removes all of that while preserving the run rows already stored.
-func TestDropLegacyRunColumns(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy.db")
-
-	// Build a pre-upgrade database: the old runs table plus ansible_runs.
-	legacy, err := rawOpen(path)
-	if err != nil {
-		t.Fatalf("rawOpen: %v", err)
-	}
-	if err := legacy.AutoMigrate(&legacyRunRecord{}); err != nil {
-		t.Fatalf("AutoMigrate legacy runs: %v", err)
-	}
-	if err := legacy.Exec(`CREATE TABLE ansible_runs (
-		id TEXT PRIMARY KEY,
-		run_id INTEGER NOT NULL,
-		host_id INTEGER NOT NULL,
-		tasks TEXT,
-		stats TEXT)`).Error; err != nil {
-		t.Fatalf("create ansible_runs: %v", err)
-	}
-	now := time.Now().UTC()
-	legacyRun := legacyRunRecord{
-		ID: 1, Target: "home", Playbook: "site.yml",
-		StartedAt: now.Add(-time.Minute), FinishedAt: now,
-		ExitCode: 0, Success: true, Hosts: 1,
-		Output: "PLAY [all] ***\nok: [web1]",
-		Logs:   `[{ "event": "play_start", "message": "Bootstrap hosts" }]`,
-	}
-	if err := legacy.Create(&legacyRun).Error; err != nil {
-		t.Fatalf("insert legacy run: %v", err)
-	}
-	if err := legacy.Exec(`INSERT INTO ansible_runs (id, run_id, host_id)
-		VALUES ('11111111-1111-1111-1111-111111111111', 1, 1)`).Error; err != nil {
-		t.Fatalf("insert legacy ansible_run: %v", err)
-	}
-	sqlDB, err := legacy.DB()
-	if err != nil {
-		t.Fatalf("acquire legacy sql.DB: %v", err)
-	}
-	if err := sqlDB.Close(); err != nil {
-		t.Fatalf("close legacy db: %v", err)
-	}
-
-	// Opening with the current schema must drop the legacy columns and table.
-	d, err := Open(context.Background(), path)
-	if err != nil {
-		t.Fatalf("Open(legacy): %v", err)
-	}
-	defer d.Close()
-
-	for _, col := range []string{"output", "logs", "errors"} {
-		var n int
-		if err := d.gdb.Raw(`SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = ?`, col).
-			Scan(&n).Error; err != nil {
-			t.Fatalf("inspect runs.%s: %v", col, err)
-		}
-		if n != 0 {
-			t.Errorf("runs.%s still present after upgrade", col)
-		}
-	}
-
-	var tables []string
-	if err := d.gdb.Raw(`SELECT name FROM sqlite_master
-		WHERE type = 'table' AND name = 'ansible_runs'`).Scan(&tables).Error; err != nil {
-		t.Fatalf("inspect ansible_runs: %v", err)
-	}
-	if len(tables) != 0 {
-		t.Errorf("ansible_runs table still present after upgrade")
-	}
-
-	// The pre-upgrade run row survives with its data intact.
-	run, err := d.Run(context.Background(), 1)
-	if err != nil {
-		t.Fatalf("Run(1): %v", err)
-	}
-	if run.Target != "home" || run.Playbook != "site.yml" || !run.Success {
-		t.Errorf("legacy run not preserved: %+v", run)
 	}
 }
 

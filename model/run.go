@@ -7,18 +7,23 @@ import "time"
 // run listing APIs. Per-host results live in host_runs and the ordered per-run
 // task outcomes in task_run_results.
 type RunRecord struct {
-	ID           uint64    `gorm:"primaryKey" json:"id"`
-	Target       string    `gorm:"size:255;index" json:"target"`
-	Playbook     string    `gorm:"size:512;index" json:"playbook"`
-	StartedAt    time.Time `json:"started_at"`
-	FinishedAt   time.Time `gorm:"index" json:"finished_at"`
-	DurationMS   int64     `json:"duration_ms"`
-	ExitCode     int       `json:"exit_code"`
-	Success      bool      `json:"success"`
-	Hosts        int       `json:"hosts"`
-	ChangedHosts int       `json:"changed_hosts"`
-	FailedHosts  int       `json:"failed_hosts"`
-	State        string    `gorm:"size:32;index" json:"state,omitempty"`
+	ID uint64 `gorm:"primaryKey" json:"id"`
+	// CollectionID links the run to its collection so deleting a collection
+	// removes its run history with it. It is filled in by CreateRun and
+	// SaveRun through ensureCollection.
+	CollectionID *uint64     `gorm:"index"`
+	Collection   *Collection `gorm:"foreignKey:CollectionID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
+	Target       string      `gorm:"size:255;index" json:"target"`
+	Playbook     string      `gorm:"size:512;index" json:"playbook"`
+	StartedAt    time.Time   `json:"started_at"`
+	FinishedAt   time.Time   `gorm:"index" json:"finished_at"`
+	DurationMS   int64       `json:"duration_ms"`
+	ExitCode     int         `json:"exit_code"`
+	Success      bool        `json:"success"`
+	Hosts        int         `json:"hosts"`
+	ChangedHosts int         `json:"changed_hosts"`
+	FailedHosts  int         `json:"failed_hosts"`
+	State        string      `gorm:"size:32;index" json:"state,omitempty"`
 	// Canceled records when cancellation was requested for the run.
 	Canceled bool `json:"canceled,omitempty"`
 	// Check records a dry run triggered with --check.

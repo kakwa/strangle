@@ -17,7 +17,7 @@ import (
 	"github.com/kakwa/strangle/config"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 // DB is a Store backed by PostgreSQL or SQLite.
@@ -30,13 +30,31 @@ type DB struct {
 type OpenOption func(*openConfig)
 
 type openConfig struct {
-	logger *zap.Logger
+	logger      *zap.Logger
+	queryLogger *zap.Logger
 }
 
 // WithLogger makes the store emit component-tagged structured logs through the
 // given logger. The default is a no-op logger.
 func WithLogger(logger *zap.Logger) OpenOption {
 	return func(c *openConfig) { c.logger = logger }
+}
+
+// WithQueryLogger makes the store route gorm's SQL statements and errors
+// through the given logger, at a level that is independent of the store's own
+// component logs. The default is a silent gorm logger.
+func WithQueryLogger(logger *zap.Logger) OpenOption {
+	return func(c *openConfig) { c.queryLogger = logger }
+}
+
+// queryLoggerFor returns the gorm logger to install: a zap-backed logger when
+// a query logger was configured, otherwise gorm's silent default so stores
+// opened without one (tests, the CLI) log nothing.
+func queryLoggerFor(conf openConfig) gormlogger.Interface {
+	if conf.queryLogger == nil {
+		return gormlogger.Default.LogMode(gormlogger.Silent)
+	}
+	return newZapGormLogger(conf.queryLogger)
 }
 
 // Connection retry tuning for Open. A transient database outage (for example
@@ -65,6 +83,11 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve database dialect: %w", err)
 	}
+	// The gorm SQL logger is fixed for the lifetime of the handle: it
+	// reflects the separately configured database_logs level, or stays silent
+	// when no query logger was provided.
+	gl := queryLoggerFor(conf)
+
 	// Open with backoff: a transient database outage must not immediately
 	// fail startup. Each attempt opens a fresh pool and pings it; on failure
 	// the pool is closed and the next attempt waits longer before retrying.
@@ -84,7 +107,7 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 				backoff = connectBackoffMax
 			}
 		}
-		gdb, err = openOnce(ctx, d)
+		gdb, err = openOnce(ctx, d, gl)
 		if err == nil {
 			break
 		}
@@ -95,35 +118,16 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	}
 
 	// Associations are migrated too: orgs/groups/users (and their join
-	// tables), collections and context-scoped hosts.
+	// tables), collections and context-scoped hosts. Runs, per-host recaps,
+	// task history and the SSH tables all carry foreign keys to collections,
+	// hosts or runs, so deleting a collection removes its key material,
+	// host-key trust decisions and run history with it.
 	if err := gdb.WithContext(ctx).AutoMigrate(
 		&Org{}, &Group{}, &UserRecord{}, &Collection{}, &Host{},
 		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &CollectionMemberRecord{},
-		&SSHKeyRecord{},
+		&SSHKeyRecord{}, &HostKeyRecord{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)
-	}
-
-	// AutoMigrate never drops indexes. On an upgraded PostgreSQL install,
-	// replace the old per-target host index with the context key (collection,
-	// hostname, playbook, inventory), and the old unscoped token index with
-	// one that includes the token's scope. Fresh SQLite databases have none
-	// of these, so the step is skipped there.
-	if d.name == "postgres" {
-		for _, idx := range []string{"idx_hosts_name", "idx_host_target_name", "idx_api_tokens_owner_name"} {
-			if err := gdb.WithContext(ctx).Exec("DROP INDEX IF EXISTS " + idx).Error; err != nil {
-				return nil, fmt.Errorf("drop legacy index %s: %w", idx, err)
-			}
-		}
-	}
-
-	// AutoMigrate also never drops columns or tables. The run's raw captured
-	// output and playbook-level logs are no longer stored (per-host task
-	// results live in task_run_results), and the per-host ansible_runs table
-	// was superseded by host_runs plus task_run_results. Drop all of it on
-	// every backend; each statement is a no-op on a fresh database.
-	if err := dropLegacyRunColumns(ctx, gdb, d.name); err != nil {
-		return nil, fmt.Errorf("drop legacy run columns: %w", err)
 	}
 
 	// Every installation has the default org, even before the collection
@@ -138,10 +142,11 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 
 // openOnce makes a single attempt to open the database and ping it. On failure
 // any resources acquired by the attempt are released so the next attempt
-// starts from a clean state.
-func openOnce(ctx context.Context, d dialect) (*gorm.DB, error) {
+// starts from a clean state. gl is the gorm SQL logger to install on the
+// handle.
+func openOnce(ctx context.Context, d dialect, gl gormlogger.Interface) (*gorm.DB, error) {
 	gdb, err := gorm.Open(d.open, &gorm.Config{
-		Logger:         logger.Default.LogMode(logger.Silent),
+		Logger:         gl,
 		TranslateError: true,
 	})
 	if err != nil {
@@ -180,44 +185,6 @@ func sleepFor(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// dropLegacyRunColumns removes the runs.output, runs.logs and runs.errors
-// columns and the ansible_runs table left over from earlier versions. GORM's
-// AutoMigrate only adds, so these must be dropped by hand. The statements are
-// idempotent: on a fresh install the table never existed (dropped with IF
-// EXISTS) and the columns are guarded by a per-dialect existence check so a
-// first run on a fresh SQLite database does not error on the missing column.
-func dropLegacyRunColumns(ctx context.Context, gdb *gorm.DB, backend string) error {
-	if err := gdb.WithContext(ctx).Exec("DROP TABLE IF EXISTS ansible_runs").Error; err != nil {
-		return fmt.Errorf("drop ansible_runs: %w", err)
-	}
-	if backend == "postgres" {
-		for _, col := range []string{"output", "logs", "errors"} {
-			if err := gdb.WithContext(ctx).Exec(
-				"ALTER TABLE runs DROP COLUMN IF EXISTS " + col).Error; err != nil {
-				return fmt.Errorf("drop runs.%s: %w", col, err)
-			}
-		}
-		return nil
-	}
-	// SQLite has no DROP COLUMN IF EXISTS before 3.35, so check information
-	// first and only drop columns that still exist.
-	for _, col := range []string{"output", "logs", "errors"} {
-		var n int
-		if err := gdb.WithContext(ctx).
-			Raw("SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = ?", col).
-			Scan(&n).Error; err != nil {
-			return fmt.Errorf("inspect runs.%s: %w", col, err)
-		}
-		if n == 0 {
-			continue
-		}
-		if err := gdb.WithContext(ctx).Exec("ALTER TABLE runs DROP COLUMN " + col).Error; err != nil {
-			return fmt.Errorf("drop runs.%s: %w", col, err)
-		}
-	}
-	return nil
-}
-
 // runIDCounter allocates run IDs before the database assigns them. Runs are
 // created before their queue job is inserted, so the ID must come from here.
 var runIDCounter atomic.Uint64
@@ -235,6 +202,16 @@ func (d *DB) CreateRun(ctx context.Context, in *RunRecord) error {
 	}
 	if in.State == "" {
 		in.State = RunStateQueued
+	}
+	// The foreign key to collections requires a collection row before the run
+	// can be inserted; create the placeholder when the startup sync has not
+	// run yet (tests, ad-hoc targets).
+	if in.CollectionID == nil {
+		id, err := ensureCollection(d.gdb.WithContext(ctx), in.Target)
+		if err != nil {
+			return err
+		}
+		in.CollectionID = &id
 	}
 	if err := d.gdb.WithContext(ctx).Create(in).Error; err != nil {
 		return fmt.Errorf("insert run: %w", err)
@@ -274,6 +251,16 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 		in.Run.ID = runIDCounter.Add(1)
 	}
 	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Resolved before the run row is inserted or updated: the foreign key
+		// to collections requires the collection to exist first.
+		collectionID, err := ensureCollection(tx, in.Run.Target)
+		if err != nil {
+			return err
+		}
+		if in.Run.CollectionID == nil {
+			in.Run.CollectionID = &collectionID
+		}
+
 		run, err := finalizeRun(tx, in.Run)
 		if err != nil {
 			return err
@@ -290,10 +277,6 @@ func (d *DB) SaveRun(ctx context.Context, in RunInput) error {
 			}
 		}
 
-		collectionID, err := ensureCollection(tx, in.Run.Target)
-		if err != nil {
-			return err
-		}
 		hostIDs, err := ensureRunHosts(tx, collectionID, in.Run, runHostNames(in), run.FinishedAt)
 		if err != nil {
 			return err
@@ -459,7 +442,7 @@ func saveTaskResults(tx *gorm.DB, in RunInput, run RunRecord, hostIDs map[string
 		} else if err != nil {
 			return nil, err
 		}
-		ts.LastRunID = run.ID
+		ts.LastRunID = &run.ID
 		ts.LastRunAt = run.FinishedAt
 		ts.LastStatus = t.Status
 		if t.Status == "changed" {
@@ -736,7 +719,7 @@ func (d *DB) HostChanges(ctx context.Context, host string, limit int) ([]TaskSta
 			Host:          r.HostName,
 			Task:          r.Task,
 			Status:        r.LastStatus,
-			LastRunID:     r.LastRunID,
+			LastRunID:     deref(r.LastRunID),
 			LastRunAt:     r.LastRunAt,
 			LastChangedAt: r.LastChangedAt,
 			LastDiff:      r.LastDiff,
@@ -790,7 +773,9 @@ func (d *DB) RunTasks(ctx context.Context, runID uint64) ([]TaskRunRecord, error
 // PruneRuns removes finished runs of one collection that exceed the policy.
 // Queued and running runs are kept so an in-flight River job cannot recreate
 // a purged record when it finishes. Child rows are removed in the same
-// transaction: the schema declares no cascading foreign keys.
+// transaction; the foreign keys cascade the same, and the ON DELETE SET NULL
+// on task_states.last_run_id clears the run link of surviving latest-state
+// rows.
 func (d *DB) PruneRuns(ctx context.Context, target string, policy RetentionPolicy) (PruneResult, error) {
 	var out PruneResult
 	if !policy.Enabled() {
@@ -841,9 +826,11 @@ func (d *DB) PruneRuns(ctx context.Context, target string, policy RetentionPolic
 	if tx.Error != nil {
 		return out, fmt.Errorf("begin retention transaction: %w", tx.Error)
 	}
-	// Latest-state rows are kept, but must not link to a deleted run.
+	// Latest-state rows are kept, but must not link to a deleted run. The
+	// foreign key is ON DELETE SET NULL, so clearing the reference to NULL
+	// (0 is no longer a valid run ID) keeps them consistent.
 	if err := tx.Model(&TaskState{}).Where("last_run_id IN ?", ids).
-		Update("last_run_id", 0).Error; err != nil {
+		Update("last_run_id", nil).Error; err != nil {
 		tx.Rollback()
 		return out, fmt.Errorf("clear task state run links: %w", err)
 	}

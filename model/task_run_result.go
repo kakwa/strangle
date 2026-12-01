@@ -14,4 +14,6 @@ type TaskRunResult struct {
 	Diff       string `gorm:"type:text"`
 	Error      string
 	FinishedAt time.Time
+	Run        *RunRecord `gorm:"foreignKey:RunID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
+	Host       *Host      `gorm:"foreignKey:HostID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 }
