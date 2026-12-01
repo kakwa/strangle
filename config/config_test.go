@@ -1,6 +1,9 @@
 package cfg
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +13,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestCfg(t *testing.T) {
@@ -107,6 +111,8 @@ listen_addr: ":9000"
 log_level: debug
 river_logs:
   level: error
+database_logs:
+  level: debug
 schedule: "@every 5m"
 database:
   dsn: postgres://u:p@localhost/db
@@ -125,6 +131,7 @@ auth:
 		Expect(got.ListenAddr).To(Equal(":9000"))
 		Expect(got.LogLevel).To(Equal("debug"))
 		Expect(got.RiverLogs.Level).To(Equal("error"))
+		Expect(got.DatabaseLogs.Level).To(Equal("debug"))
 		Expect(got.Schedule).To(Equal("@every 5m"))
 		Expect(got.Database.DSN).To(Equal("postgres://u:p@localhost/db"))
 		Expect(got.Auth.Token).To(Equal("abc"))
@@ -158,8 +165,6 @@ auth:
 		Expect(site.Options.SSH.HostKeyPolicy).To(Equal(PolicyAuto))
 		Expect(site.Options.SSH.User).To(Equal("deploy"))
 		prefix := filepath.Join(targetDir, "strangle.site")
-		Expect(site.Options.SSH.AutoAcceptFile).To(Equal(prefix + ".auto.json"))
-		Expect(site.Options.SSH.PendingFile).To(Equal(prefix + ".pending.json"))
 		Expect(site.Options.SSH.KnownHostsFile).To(Equal(prefix + ".known_hosts"))
 
 		dns := tr.Playbooks[1]
@@ -336,6 +341,7 @@ playbooks:
 		Expect(cfg.Server.ListenAddr).To(Equal(":8080"))
 		Expect(cfg.Server.LogLevel).To(Equal("info"))
 		Expect(cfg.Server.RiverLogs.Level).To(Equal("warn"))
+		Expect(cfg.Server.DatabaseLogs.Level).To(Equal("warn"))
 		Expect(cfg.Server.Schedule).To(Equal("@every 15m"))
 		targetDir := filepath.Join(filepath.Dir(collectionPath), "proj")
 		Expect(cfg.Targets[0].WorkingDir).To(Equal(targetDir))
@@ -343,8 +349,8 @@ playbooks:
 		Expect(pb.Schedule).To(BeEmpty())
 		// Every playbook resolves to a complete SSH configuration: the
 		// strangle_ssh connection is always used, so even a playbook without
-		// an ssh block gets defaults (user fallback, port, policy, trust
-		// files).
+		// an ssh block gets defaults (user fallback, port, policy, known
+		// hosts path).
 		Expect(pb.Options.Connection).To(Equal("strangle_ssh"))
 		Expect(pb.Options.SSH.Enabled).To(BeTrue())
 		Expect(pb.Options.SSH.User).To(BeEmpty())
@@ -352,8 +358,6 @@ playbooks:
 		Expect(pb.Options.SSH.HostKeyPolicy).To(Equal(PolicyAPI))
 		prefix := filepath.Join(targetDir, "strangle.site")
 		Expect(pb.Options.SSH.KnownHostsFile).To(Equal(prefix + ".known_hosts"))
-		Expect(pb.Options.SSH.AutoAcceptFile).To(Equal(prefix + ".auto.json"))
-		Expect(pb.Options.SSH.PendingFile).To(Equal(prefix + ".pending.json"))
 		Expect(pb.Options.Become).To(BeFalse())
 		Expect(pb.Options.User).To(BeEmpty())
 		Expect(pb.PlaybookPath()).To(Equal("/abs/site.yml"))
@@ -637,6 +641,13 @@ var _ = Describe("TestLoadErrors", func() {
 			want:     "river_logs.level",
 		},
 		{
+			name:     "invalid database log level",
+			server:   "database_logs:\n  level: verbose\n",
+			coll:     collOK,
+			strangle: strOK,
+			want:     "database_logs.level",
+		},
+		{
 			name:     "invalid host key policy",
 			server:   serverOK,
 			coll:     collOK,
@@ -737,6 +748,71 @@ collections:
 		Expect(specs).To(HaveLen(2))
 		Expect(specs[0].Org).To(Equal(DefaultOrg))
 		Expect(specs[1].Org).To(Equal("lab"))
+	})
+})
+
+var _ = Describe("TestLoadSSHKeys", func() {
+	// testPEM returns an unencrypted ed25519 private key in PEM form.
+	testPEM := func() string {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		Expect(err).NotTo(HaveOccurred())
+		block, err := ssh.MarshalPrivateKey(priv, "")
+		Expect(err).NotTo(HaveOccurred())
+		return string(pem.EncodeToMemory(block))
+	}
+
+	It("loads inline and file-based keys into the resolved target", func() {
+		material := testPEM()
+		inline := strings.ReplaceAll(strings.TrimSpace(material), "\n", "\n          ")
+		serverPath, collectionPath, err := writeTree("", fmt.Sprintf(`
+collections:
+  - name: one
+    path: __TARGET__
+    ssh_keys:
+      - name: inline
+        private_key: |
+          %s
+      - name: from_file
+        private_key_file: keys/id_ed25519
+`, inline), strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		dir := filepath.Dir(collectionPath)
+		Expect(writeFile(filepath.Join(dir, "keys", "id_ed25519"), material)).To(Succeed())
+
+		config, err := Load(serverPath, collectionPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(config.Targets).To(HaveLen(1))
+		keys := config.Targets[0].SSHKeys
+		Expect(keys).To(HaveLen(2))
+		Expect(keys[0].Name).To(Equal("inline"))
+		Expect(keys[0].PrivateKeyFile).To(BeEmpty())
+		Expect(strings.TrimSpace(keys[0].PrivateKey)).To(Equal(strings.TrimSpace(material)))
+		Expect(keys[1].Name).To(Equal("from_file"))
+		Expect(keys[1].PrivateKeyFile).To(BeEmpty())
+		Expect(strings.TrimSpace(keys[1].PrivateKey)).To(Equal(strings.TrimSpace(material)))
+	})
+
+	It("rejects invalid key declarations", func() {
+		tests := []struct {
+			name       string
+			collection string
+			contains   string
+		}{
+			{"missing name", "ssh_keys:\n      - private_key: abc\n", "needs a name"},
+			{"duplicate name", "ssh_keys:\n      - name: dup\n        private_key: abc\n      - name: dup\n        private_key: abc\n", "duplicate ssh key name"},
+			{"both sources", "ssh_keys:\n      - name: both\n        private_key: abc\n        private_key_file: key.pem\n", "exactly one"},
+			{"no material", "ssh_keys:\n      - name: empty\n", "exactly one"},
+			{"bad PEM", "ssh_keys:\n      - name: bad\n        private_key: nope\n", "ssh_keys[0] (\"bad\")"},
+			{"missing file", "ssh_keys:\n      - name: missing\n        private_key_file: keys/nope\n", "read private key"},
+		}
+		for _, tc := range tests {
+			collection := "collections:\n  - name: one\n    path: __TARGET__\n    " + tc.collection
+			serverPath, collectionPath, err := writeTree("", collection, strangleMinimal)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = Load(serverPath, collectionPath)
+			Expect(err).To(HaveOccurred(), tc.name)
+			Expect(err.Error()).To(ContainSubstring(tc.contains), tc.name)
+		}
 	})
 })
 

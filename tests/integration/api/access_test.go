@@ -2,7 +2,6 @@ package api_test
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -26,6 +25,9 @@ func newAccessTestServer(st store.Store, users auth.UserStore, tokens auth.Token
 
 func TestCollectionRestrictions(t *testing.T) {
 	st := testutil.OpenDB(t, "server")
+	if err := st.SyncCollections(context.Background(), orgTargets); err != nil {
+		t.Fatalf("SyncCollections: %v", err)
+	}
 	base := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	seedRunAt(t, st, "home", "site", "web1", base)
 	seedRunAt(t, st, "edge", "site", "web1", base.Add(time.Hour))
@@ -43,10 +45,7 @@ func TestCollectionRestrictions(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET orgs: status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	var orgs []orgInfo
-	if err := json.Unmarshal(rec.Body.Bytes(), &orgs); err != nil {
-		t.Fatalf("decode orgs: %v", err)
-	}
+	orgs, _ := decodeList[orgInfo](t, rec.Body.Bytes())
 	if len(orgs) != 1 || orgs[0].Name != "lab" || len(orgs[0].Collections) != 1 || orgs[0].Collections[0].Name != "edge" {
 		t.Fatalf("visible orgs = %+v, want only lab/edge", orgs)
 	}
@@ -64,7 +63,8 @@ func TestCollectionRestrictions(t *testing.T) {
 		{"/api/v1/orgs/lab/collections/edge/playbooks", http.StatusOK},
 		{"/api/v1/orgs/default/collections/home/playbooks/site/hosts/web1/runs", http.StatusForbidden},
 		{"/api/v1/orgs/lab/collections/edge/playbooks/site/hosts/web1/runs", http.StatusOK},
-		{"/api/v1/orgs/default/collections/home/playbooks/site/hosts/web1/hostkeys", http.StatusForbidden},
+		{"/api/v1/orgs/default/collections/home/hostkeys", http.StatusForbidden},
+		{"/api/v1/orgs/lab/collections/edge/hostkeys", http.StatusOK},
 	} {
 		if rec := getWith(t, s, tc.path, h); rec.Code != tc.code {
 			t.Errorf("GET %s: status = %d, want %d (body %s)", tc.path, rec.Code, tc.code, rec.Body.String())
@@ -85,11 +85,11 @@ func TestCollectionRestrictions(t *testing.T) {
 	// Host-key decisions are scoped too. The access check runs before SSH
 	// availability checks, so a foreign collection is denied with 403.
 	patch := `[{"op":"replace","path":"/status","value":"approved"}]`
-	foreign := "/api/v1/orgs/default/collections/home/playbooks/site/hosts/web1"
+	foreign := "/api/v1/orgs/default/collections/home/hosts/web1"
 	if rec := patchJSON(t, s, foreign, patch, h); rec.Code != http.StatusForbidden {
 		t.Errorf("PATCH foreign host = %d, want %d", rec.Code, http.StatusForbidden)
 	}
-	allowed := "/api/v1/orgs/lab/collections/edge/playbooks/site/hosts/web1"
+	allowed := "/api/v1/orgs/lab/collections/edge/hosts/web1"
 	if rec := patchJSON(t, s, allowed, patch, h); rec.Code != http.StatusBadRequest {
 		t.Errorf("PATCH allowed host without SSH = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
@@ -148,10 +148,7 @@ func TestNoMembershipsMeansUnrestricted(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET orgs: status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	var orgs []orgInfo
-	if err := json.NewDecoder(rec.Body).Decode(&orgs); err != nil {
-		t.Fatalf("decode orgs: %v", err)
-	}
+	orgs, _ := decodeList[orgInfo](t, rec.Body.Bytes())
 	if len(orgs) != 2 {
 		t.Errorf("orgs = %+v, want both collections while no membership is configured", orgs)
 	}

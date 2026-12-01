@@ -200,40 +200,56 @@ func (a *API) HostRuns(c *echo.Context) error {
 	return c.JSON(http.StatusOK, hostRunListResponse(page))
 }
 
-// HostKeys godoc
+// ListHostKeys godoc
 //
-// @ID      get_playbooks_playbook_hosts_host_hostkeys
-// @Summary Pending SSH host keys of one host for one playbook
+// @ID      get_orgs_org_collections_collection_hostkeys
+// @Summary SSH host keys of a collection awaiting a trust decision
 // @Tags    ssh
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
 // @Param   org path string true "Organization name"
 // @Param   collection path string true "Collection (target) name"
-// @Param   playbook path string true "Playbook (job) name from strangle.yml"
-// @Param   host path string true "Inventory host name"
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
-// @Success 200 {object} hostKeyListResponse "Host keys"
+// @Success 200 {object} hostKeyListResponse "Host keys awaiting a decision"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown collection or playbook"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host}/hostkeys [get]
-func (a *API) HostKeys(c *echo.Context) error {
-	scope, err := a.playbookScope(c)
-	if err != nil {
+// @Failure 404 {object} apiError "unknown collection"
+// @Router  /api/v1/orgs/{org}/collections/{collection}/hostkeys [get]
+func (a *API) ListHostKeys(c *echo.Context) error {
+	r := c.Request()
+	if _, err := a.requireCollection(c); err != nil {
 		return err
 	}
-	keys := []ssh.HostKey{}
-	if a.SSH != nil {
-		for _, key := range a.SSH.PendingHostKeys() {
-			if key.Target == scope && key.Host == c.Param("host") {
-				keys = append(keys, key)
-			}
+	id, err := a.Store.CollectionID(r.Context(), c.Param("org"), c.Param("collection"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return apiStatus(http.StatusNotFound, err)
 		}
+		return apiStatus(http.StatusInternalServerError, err)
 	}
-	page, err := paginate(c.Request(), keys, defaultListLimit,
+	records, err := a.Store.ListHostKeys(r.Context(), id)
+	if err != nil {
+		return apiStatus(http.StatusInternalServerError, err)
+	}
+	// Approved keys are out of scope: only the keys that still need an
+	// operator decision (pending or rejected) are listed.
+	keys := make([]ssh.HostKey, 0, len(records))
+	for _, rec := range records {
+		if rec.Status == store.HostKeyApproved {
+			continue
+		}
+		keys = append(keys, ssh.HostKey{
+			Host:        rec.Host,
+			Fingerprint: rec.Fingerprint,
+			PublicKey:   rec.PublicKey,
+			Status:      rec.Status,
+			FirstSeen:   rec.FirstSeen,
+		})
+	}
+	page, err := paginate(r, keys, defaultListLimit,
 		func(k ssh.HostKey) cursorKey { return stringKey(k.Host + "\x00" + k.Fingerprint) })
 	if err != nil {
 		return err
@@ -243,29 +259,24 @@ func (a *API) HostKeys(c *echo.Context) error {
 
 // PatchHost godoc
 //
-// @ID      patch_playbooks_playbook_hosts_host
-// @Summary Update a host's SSH key trust status with JSON Patch
+// @ID      patch_orgs_org_collections_collection_hosts_host
+// @Summary Approve or reject a host's pending SSH key with JSON Patch
 // @Tags    ssh
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
 // @Param   org path string true "Organization name"
 // @Param   collection path string true "Collection (target) name"
-// @Param   playbook path string true "Playbook (job) name from strangle.yml"
 // @Param   host path string true "Inventory host name"
 // @Param   request body []patchOperation true "JSON Patch operations on /status and /fingerprint"
 // @Success 200 {object} hostStatusResponse "Updated"
-// @Failure 400 {object} apiError "invalid patch or status"
+// @Failure 400 {object} apiError "invalid patch or status, or SSH approval disabled"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "no pending key or unknown collection/playbook"
+// @Failure 404 {object} apiError "no pending key or unknown collection"
 // @Failure 409 {object} apiError "fingerprint mismatch"
-// @Router  /api/v1/orgs/{org}/collections/{collection}/playbooks/{playbook}/hosts/{host} [patch]
+// @Router  /api/v1/orgs/{org}/collections/{collection}/hosts/{host} [patch]
 func (a *API) PatchHost(c *echo.Context) error {
-	scope, err := a.playbookScope(c)
-	if err != nil {
-		return err
-	}
 	var ops []patchOperation
 	if err := c.Bind(&ops); err != nil {
 		return apiStatus(http.StatusBadRequest, fmt.Errorf("invalid JSON Patch: %w", err))
@@ -292,20 +303,28 @@ func (a *API) PatchHost(c *echo.Context) error {
 	if a.SSH == nil {
 		return apiStatus(http.StatusBadRequest, errors.New("SSH host key approval is not enabled"))
 	}
+	r := c.Request()
+	id, err := a.Store.CollectionID(r.Context(), c.Param("org"), c.Param("collection"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return apiStatus(http.StatusNotFound, err)
+		}
+		return apiStatus(http.StatusInternalServerError, err)
+	}
 	host := c.Param("host")
 	if status == "approved" {
-		err = a.SSH.ApproveHostKey(scope, host, fingerprint)
+		err = a.Store.ApproveHostKey(r.Context(), id, host, fingerprint)
 	} else {
-		err = a.SSH.RejectHostKey(scope, host)
+		err = a.Store.RejectHostKey(r.Context(), id, host)
 	}
 	if err != nil {
 		switch {
-		case errors.Is(err, ssh.ErrNoPendingKey):
+		case errors.Is(err, store.ErrNoPendingHostKey):
 			return apiStatus(http.StatusNotFound, err)
-		case errors.Is(err, ssh.ErrFingerprintMismatch):
+		case errors.Is(err, store.ErrHostKeyFingerprintMismatch):
 			return apiStatus(http.StatusConflict, err)
 		default:
-			return apiStatus(http.StatusBadRequest, err)
+			return apiStatus(http.StatusInternalServerError, err)
 		}
 	}
 	return c.JSON(http.StatusOK, hostStatusResponse{Status: status, Host: host})

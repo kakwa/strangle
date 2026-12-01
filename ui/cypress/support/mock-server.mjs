@@ -8,7 +8,7 @@
 
 import { createServer } from 'node:http'
 import { readFile, stat } from 'node:fs/promises'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -357,19 +357,43 @@ function resetRuns() {
 
 const HOSTKEY_FIXTURES = [
   {
-    org: 'default', collection: 'alpha', playbook: 'web', host: '10.0.1.10',
+    org: 'default', collection: 'alpha', host: '10.0.1.10',
     fingerprint: 'SHA256:mock-alpha-key',
     public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAlpha',
     status: 'pending', first_seen: iso(5 * MIN),
   },
   {
-    org: 'lab', collection: 'beta', playbook: 'databases', host: '10.0.2.20',
+    org: 'lab', collection: 'beta', host: '10.0.2.20',
     fingerprint: 'SHA256:mock-beta-key',
     public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBeta',
     status: 'pending', first_seen: iso(HOUR),
   },
 ]
 let hostkeys = HOSTKEY_FIXTURES.map((k) => ({ ...k }))
+
+// Stored SSH private keys, per collection. The material stays in the mock
+// only so the fingerprint can be derived; like the real API, responses expose
+// names and fingerprints only.
+const SSH_KEY_FIXTURES = [
+  {
+    org: 'default', collection: 'alpha', name: 'deploy',
+    private_key: '-----BEGIN OPENSSH PRIVATE KEY-----\nmock-deploy-key-material\n-----END OPENSSH PRIVATE KEY-----\n',
+  },
+]
+const mockFingerprint = (material) =>
+  `SHA256:${createHash('sha256').update(material).digest('base64').replace(/=+$/, '')}`
+
+let sshKeys = new Map() // "org/collection" -> [{ name, fingerprint, private_key, passphrase }]
+
+function resetSSHKeys() {
+  sshKeys = new Map()
+  for (const f of SSH_KEY_FIXTURES) {
+    const bucket = `${f.org}/${f.collection}`
+    if (!sshKeys.has(bucket)) sshKeys.set(bucket, [])
+    sshKeys.get(bucket).push({ ...f, fingerprint: mockFingerprint(f.private_key) })
+  }
+}
+resetSSHKeys()
 
 function collectionExists(org, collection) {
   return COLLECTIONS.some((c) => c.org === org && c.name === collection)
@@ -518,17 +542,19 @@ function publicToken({ owner, ...rest }) {
 
 // --- host keys -------------------------------------------------------------
 
-function patchHostKeys(req, res, org, collection, playbook, host) {
+// Approve or reject the key awaiting a decision for one host of a collection.
+// /fingerprint is a guard, not an update: a non-empty value must match the
+// pending key or the decision is a conflict. Approving keeps the row (now
+// out of the list); rejecting discards it, mirroring the Go store.
+function patchHostKeys(req, res, org, collection, host) {
   readJSON(req, res, (patch) => {
     if (!Array.isArray(patch)) return json(res, 400, { error: 'JSON Patch array required' })
-    const key = hostkeys.find((k) =>
-      k.org === org && k.collection === collection && k.playbook === playbook && k.host === host,
-    )
-    if (!key) return json(res, 404, { error: `no host key for ${playbook}:${host}` })
-    let status = key.status
-    let fingerprint = key.fingerprint
+    let status = ''
+    let fingerprint = ''
     for (const op of patch) {
-      if (op?.op !== 'replace') return json(res, 400, { error: `unsupported operation ${op?.op}` })
+      if (op?.op !== 'replace' && op?.op !== 'add') {
+        return json(res, 400, { error: `unsupported operation ${op?.op}` })
+      }
       if (op.path === '/status') {
         if (op.value !== 'approved' && op.value !== 'rejected') {
           return json(res, 400, { error: 'status must be approved or rejected' })
@@ -543,8 +569,21 @@ function patchHostKeys(req, res, org, collection, playbook, host) {
         return json(res, 400, { error: `unknown path ${op.path}` })
       }
     }
-    key.status = status
-    key.fingerprint = fingerprint
+    if (status !== 'approved' && status !== 'rejected') {
+      return json(res, 400, { error: 'status must be "approved" or "rejected"' })
+    }
+    const key = hostkeys.find((k) =>
+      k.org === org && k.collection === collection && k.host === host && k.status !== 'approved',
+    )
+    if (!key) return json(res, 404, { error: `no host key awaiting a decision for ${host}` })
+    if (fingerprint && fingerprint !== key.fingerprint) {
+      return json(res, 409, { error: 'fingerprint does not match the pending host key' })
+    }
+    if (status === 'approved') {
+      key.status = 'approved'
+    } else {
+      hostkeys = hostkeys.filter((k) => k !== key)
+    }
     return json(res, 200, { status, host })
   })
 }
@@ -921,6 +960,7 @@ function handleApi(req, res, url) {
   if (p.startsWith(`${V1}/_mock/`)) {
     if (req.method === 'POST' && p === `${V1}/_mock/reset-hostkeys`) {
       hostkeys = HOSTKEY_FIXTURES.map((k) => ({ ...k }))
+      resetSSHKeys()
       return json(res, 200, { status: 'reset' })
     }
     if (req.method === 'POST' && p === `${V1}/_mock/reset-tokens`) {
@@ -1044,7 +1084,7 @@ function handleApi(req, res, url) {
   }
 
   const hostResource = p.match(
-    /^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/playbooks\/([^/]+)\/hosts\/([^/]+)\/(runs|hostkeys)(?:\/([^/]+)(?:\/(tasks))?)?$/,
+    /^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/playbooks\/([^/]+)\/hosts\/([^/]+)\/runs(?:\/([^/]+)(?:\/(tasks))?)?$/,
   )
   if (hostResource) {
     if (!collectionExists(decodeURIComponent(hostResource[1]), decodeURIComponent(hostResource[2]))) {
@@ -1054,41 +1094,98 @@ function handleApi(req, res, url) {
     const hColl = decodeURIComponent(hostResource[2])
     const playbook = decodeURIComponent(hostResource[3])
     const host = decodeURIComponent(hostResource[4])
-    const kind = hostResource[5]
-    const id = hostResource[6] ? decodeURIComponent(hostResource[6]) : null
-    const tasks = hostResource[7] === 'tasks'
-    if (kind === 'runs') {
-      const key = `${hOrg}/${hColl}/${playbook}/${host}`
-      if (!id && req.method === 'POST') {
-        return triggerRun(req, res, hOrg, hColl, playbook, host)
-      }
-      if (!id && req.method === 'GET') {
-        return json(res, 200, paged(url, HOST_RUNS[key] || [], 10))
-      }
-      const detail = id ? RUN_DETAILS.get(id) : null
-      const inScope = detail && detail.target === hColl && detail.playbook === playbook
-        && hostHasRun(hOrg, hColl, playbook, host, id)
-      if (inScope && req.method === 'GET' && tasks) {
-        return json(res, 200, paged(url, (RUN_TASKS[id] || []).filter((t) => t.host === host)))
-      }
-      if (inScope && req.method === 'GET') {
-        return json(res, 200, {
-          ...detail,
-          tasks: (RUN_TASKS[id] || []).filter((task) => task.host === host),
-        })
-      }
-      return json(res, id ? 404 : 405, { error: id ? 'unknown run or host' : 'method not allowed' })
+    const id = hostResource[5] ? decodeURIComponent(hostResource[5]) : null
+    const tasks = hostResource[6] === 'tasks'
+    const key = `${hOrg}/${hColl}/${playbook}/${host}`
+    if (!id && req.method === 'POST') {
+      return triggerRun(req, res, hOrg, hColl, playbook, host)
     }
-    if (kind === 'hostkeys' && !id) {
-      if (req.method === 'GET') {
-        return json(res, 200, paged(url, hostkeys.filter((k) =>
-          k.org === hOrg && k.collection === hColl && k.playbook === playbook && k.host === host,
-        ).map(({ org: _o, collection: _c, ...pub }) => pub)))
-      }
-      if (req.method === 'PATCH') {
-        return patchHostKeys(req, res, hOrg, hColl, playbook, host)
-      }
+    if (!id && req.method === 'GET') {
+      return json(res, 200, paged(url, HOST_RUNS[key] || [], 10))
     }
+    const detail = id ? RUN_DETAILS.get(id) : null
+    const inScope = detail && detail.target === hColl && detail.playbook === playbook
+      && hostHasRun(hOrg, hColl, playbook, host, id)
+    if (inScope && req.method === 'GET' && tasks) {
+      return json(res, 200, paged(url, (RUN_TASKS[id] || []).filter((t) => t.host === host)))
+    }
+    if (inScope && req.method === 'GET') {
+      return json(res, 200, {
+        ...detail,
+        tasks: (RUN_TASKS[id] || []).filter((task) => task.host === host),
+      })
+    }
+    return json(res, id ? 404 : 405, { error: id ? 'unknown run or host' : 'method not allowed' })
+  }
+
+  // Collection-scoped SSH host keys: the keys awaiting a decision, and the
+  // per-host approve/reject target.
+  const hostkeyList = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/hostkeys$/)
+  if (hostkeyList) {
+    const org = decodeURIComponent(hostkeyList[1])
+    const collection = decodeURIComponent(hostkeyList[2])
+    if (!collectionExists(org, collection)) {
+      return json(res, 404, { error: `unknown collection ${org}/${collection}` })
+    }
+    if (req.method === 'GET') {
+      return json(res, 200, paged(url, hostkeys
+        .filter((k) => k.org === org && k.collection === collection && k.status !== 'approved')
+        .map(({ org: _o, collection: _c, ...pub }) => pub)))
+    }
+    return json(res, 405, { error: 'method not allowed' })
+  }
+
+  const hostkeyDecision = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/hosts\/([^/]+)$/)
+  if (hostkeyDecision) {
+    const org = decodeURIComponent(hostkeyDecision[1])
+    const collection = decodeURIComponent(hostkeyDecision[2])
+    if (!collectionExists(org, collection)) {
+      return json(res, 404, { error: `unknown collection ${org}/${collection}` })
+    }
+    if (req.method === 'PATCH') {
+      return patchHostKeys(req, res, org, collection, decodeURIComponent(hostkeyDecision[3]))
+    }
+    return json(res, 405, { error: 'method not allowed' })
+  }
+
+  // Collection-scoped SSH private keys: list, store, delete.
+  const sshKey = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/ssh-keys(?:\/([^/]+))?$/)
+  if (sshKey) {
+    const org = decodeURIComponent(sshKey[1])
+    const collection = decodeURIComponent(sshKey[2])
+    const keyName = sshKey[3] ? decodeURIComponent(sshKey[3]) : null
+    if (!collectionExists(org, collection)) {
+      return json(res, 404, { error: `unknown collection ${org}/${collection}` })
+    }
+    const bucket = `${org}/${collection}`
+    const stored = sshKeys.get(bucket) || []
+    if (req.method === 'GET' && !keyName) {
+      return json(res, 200, paged(url, stored.map(({ name, fingerprint }) => ({ name, fingerprint }))))
+    }
+    if (req.method === 'POST' && !keyName) {
+      return readJSON(req, res, (body) => {
+        const name = typeof body.name === 'string' ? body.name.trim() : ''
+        const material = typeof body.private_key === 'string' ? body.private_key : ''
+        const passphrase = typeof body.passphrase === 'string' ? body.passphrase : ''
+        if (!name || !material) return json(res, 400, { error: 'name and private_key are required' })
+        if (stored.some((k) => k.name === name)) {
+          return json(res, 409, { error: `key "${name}" already exists` })
+        }
+        if (!sshKeys.has(bucket)) sshKeys.set(bucket, [])
+        const rec = { name, private_key: material, passphrase, fingerprint: mockFingerprint(material) }
+        sshKeys.get(bucket).push(rec)
+        return json(res, 201, { name, fingerprint: rec.fingerprint })
+      })
+    }
+    if (req.method === 'DELETE' && keyName) {
+      const list = sshKeys.get(bucket)
+      const idx = list ? list.findIndex((k) => k.name === keyName) : -1
+      if (idx === -1) return json(res, 404, { error: `key "${keyName}" not found` })
+      list.splice(idx, 1)
+      res.writeHead(204)
+      return res.end()
+    }
+    return json(res, 405, { error: 'method not allowed' })
   }
 
   const sub = p.match(/^\/api\/v1\/orgs\/([^/]+)\/collections\/([^/]+)\/([^/]+(?:\/[^/]+)?)$/)

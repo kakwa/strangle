@@ -78,6 +78,13 @@ func (a *API) triggerRun(c *echo.Context, limit string) error {
 		Check:    req.Check,
 		State:    store.RunStateQueued,
 	}
+	// Link the run to its collection row so deleting the collection removes
+	// the run history. The scope check above guarantees the pair is
+	// configured; if the row is missing (sync not run yet) CreateRun falls
+	// back to creating it.
+	if id, err := a.Store.CollectionID(c.Request().Context(), c.Param("org"), target); err == nil {
+		record.CollectionID = &id
+	}
 	if err := a.Store.CreateRun(c.Request().Context(), &record); err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}

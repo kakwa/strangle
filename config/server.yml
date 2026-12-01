@@ -12,6 +12,12 @@ log_level: debug
 river_logs:
   level: warn
 
+# The database store's own SQL statements have a separate level. At warn (the
+# default) only errors and slow queries (>200ms) are logged; set to debug to
+# log every statement. Defaults to warn (warning).
+database_logs:
+  level: warn
+
 # Fallback for jobs that do not define their own schedule in strangle.yml.
 # Uses robfig/cron v3 format (five-field cron or a descriptor such as
 # "@every 30m"). Defaults to "@every 15m".

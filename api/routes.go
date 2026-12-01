@@ -66,6 +66,13 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	coll.POST("/ssh-keys", api.CreateSSHKey)
 	coll.DELETE("/ssh-keys/:name", api.DeleteSSHKey)
 
+	// --- host key resources -------------------------------------------------
+	// Host keys are stored per collection: the pending/rejected list and the
+	// approve/reject patch live on the collection, not on a playbook.
+	host := e.Group(apiPrefix + "/orgs/:org/collections/:collection/hosts/:host")
+	host.PATCH("", api.PatchHost)
+	coll.GET("/hostkeys", api.ListHostKeys)
+
 	// --- playbook-scoped run resources -------------------------------------
 	playbook := e.Group(apiPrefix + "/orgs/:org/collections/:collection/playbooks/:playbook")
 	playbook.GET("/runs", api.PlaybookRuns)
@@ -74,11 +81,9 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	playbook.GET("/runs/:run/tasks", api.PlaybookRunTasks)
 
 	// --- playbook-scoped host resources ------------------------------------
-	host := e.Group(apiPrefix + "/orgs/:org/collections/:collection/playbooks/:playbook/hosts/:host")
-	host.GET("/hostkeys", api.HostKeys)
-	host.GET("/runs", api.HostRuns)
-	host.POST("/runs", api.TriggerHostRun)
-	host.GET("/runs/:run", api.HostRun)
-	host.GET("/runs/:run/tasks", api.HostRunTasks)
-	host.PATCH("", api.PatchHost)
+	pbHost := e.Group(apiPrefix + "/orgs/:org/collections/:collection/playbooks/:playbook/hosts/:host")
+	pbHost.GET("/runs", api.HostRuns)
+	pbHost.POST("/runs", api.TriggerHostRun)
+	pbHost.GET("/runs/:run", api.HostRun)
+	pbHost.GET("/runs/:run/tasks", api.HostRunTasks)
 }

@@ -164,10 +164,7 @@ func TestTokenBearerIsScopedToItsCollection(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET orgs with bearer = %d, want %d (body %s)", rec.Code, http.StatusOK, rec.Body.String())
 	}
-	var orgs []orgInfo
-	if err := json.NewDecoder(rec.Body).Decode(&orgs); err != nil {
-		t.Fatalf("decode orgs: %v", err)
-	}
+	orgs, _ := decodeList[orgInfo](t, rec.Body.Bytes())
 	if len(orgs) != 1 || orgs[0].Name != "default" || len(orgs[0].Collections) != 1 || orgs[0].Collections[0].Name != "home" {
 		t.Errorf("visible orgs = %+v, want only default/home", orgs)
 	}

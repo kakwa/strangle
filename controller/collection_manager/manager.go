@@ -212,6 +212,7 @@ func (m *Manager) loadTargetLocked(name, ref string) (cfg.TargetConfig, error) {
 		Git:         previous.Git,
 		Retention:   previous.Retention,
 		HostCleanup: previous.HostCleanup,
+		SSHKeys:     previous.SSHKeys,
 	}
 	return cfg.LoadTarget(spec, previous.Path, map[string]string{
 		"Name":   previous.Name,

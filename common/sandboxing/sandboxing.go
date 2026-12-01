@@ -221,11 +221,9 @@ func buildManifest(conf cfg.SandboxConfig, t cfg.TargetConfig, serverAbs, collAb
 	return b.manifest, nil
 }
 
-// addSSHPaths grants access to the credential material and host-key trust
-// files used by a playbook's SSH manager. Every playbook has a manager (the
-// strangle_ssh connection is always used), and the trust files live in the
-// collection but are managed by strangle, so the worker must be able to
-// write them.
+// addSSHPaths grants read access to the credential material used by a
+// playbook's SSH manager. Host-key trust decisions live in the database and
+// need no filesystem rules.
 func (b *manifestBuilder) addSSHPaths(t cfg.TargetConfig) error {
 	for _, pb := range t.Playbooks {
 		// Credential and certificate material can live outside the
@@ -240,19 +238,6 @@ func (b *manifestBuilder) addSSHPaths(t cfg.TargetConfig) error {
 			} {
 				b.addRO(p)
 			}
-		}
-		for _, p := range []string{pb.Options.SSH.AutoAcceptFile, pb.Options.SSH.PendingFile} {
-			if p == "" {
-				continue
-			}
-			if err := ensureFile(p); err != nil {
-				return fmt.Errorf("collection %q: prepare host-key file %q: %w", t.Name, p, err)
-			}
-			abs, kind, err := normalize(p, KindFile)
-			if err != nil {
-				return err
-			}
-			b.add(Rule{Path: abs, Mode: ModeRW, Kind: kind})
 		}
 	}
 	return nil
@@ -320,18 +305,4 @@ func pathInsideAny(path string, roots ...string) bool {
 		}
 	}
 	return false
-}
-
-// ensureFile creates an empty host-key database so a Landlock rule can be
-// attached to the inode before the worker starts.
-func ensureFile(path string) error {
-	if _, err := os.Stat(path); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(`{"approved":{},"pending":{}}`), 0o600)
 }

@@ -190,8 +190,7 @@ func TestBuildKeepsCollectionsReadOnly(t *testing.T) {
 		Playbooks: []cfg.PlaybookConfig{{
 			Name: "site",
 			Options: cfg.PlaybookOptions{SSH: cfg.SSHConfig{
-				Enabled:        true,
-				AutoAcceptFile: keyFile,
+				Enabled: true,
 			}},
 		}},
 	}
@@ -204,8 +203,8 @@ func TestBuildKeepsCollectionsReadOnly(t *testing.T) {
 	}
 	m := manifests["home"]
 
-	if _, err := os.Stat(keyFile); err != nil {
-		t.Fatalf("host-key file was not created: %v", err)
+	if _, err := os.Stat(keyFile); !os.IsNotExist(err) {
+		t.Fatalf("legacy host-key file exists or stat failed: %v", err)
 	}
 	for _, r := range m.Rules {
 		if r.Path == collDir {
@@ -214,17 +213,8 @@ func TestBuildKeepsCollectionsReadOnly(t *testing.T) {
 			}
 			continue
 		}
-		if r.Mode == ModeRW && strings.HasPrefix(r.Path, collDir+string(filepath.Separator)) && r.Path != keyFile {
+		if r.Mode == ModeRW && strings.HasPrefix(r.Path, collDir+string(filepath.Separator)) {
 			t.Errorf("unexpected writable path inside collection: %q", r.Path)
 		}
-	}
-	var keyRule bool
-	for _, r := range m.Rules {
-		if r.Path == keyFile && r.Mode == ModeRW {
-			keyRule = true
-		}
-	}
-	if !keyRule {
-		t.Error("worker host-key file is not writable")
 	}
 }

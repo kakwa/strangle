@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
+	"golang.org/x/crypto/ssh"
 	"gopkg.in/yaml.v3"
 )
 
@@ -66,6 +67,11 @@ type ServerConfig struct {
 	// It is independent of LogLevel so River's internal chatter can be
 	// quietened without hiding strangle's own logs. Defaults to warn.
 	RiverLogs RiverLogsConfig `yaml:"river_logs,omitempty"`
+	// DatabaseLogs holds the logging settings for the GORM SQL statements the
+	// run-history store emits. It is independent of LogLevel so query chatter
+	// can be quietened (or turned on at debug) without affecting strangle's
+	// own logs. Defaults to warn: errors and slow queries, nothing else.
+	DatabaseLogs DatabaseLogsConfig `yaml:"database_logs,omitempty"`
 	// Schedule is the fallback schedule for jobs that do not set one in
 	// strangle.yml, in robfig/cron v3 format. Defaults to @every 15m.
 	Schedule string `yaml:"schedule,omitempty"`
@@ -125,6 +131,16 @@ func (s *ServerConfig) WorkdirPath(serverPath string) (string, error) {
 type RiverLogsConfig struct {
 	// Level is debug, info, warn (also accepted: warning) or error.
 	// Defaults to warn.
+	Level string `yaml:"level,omitempty"`
+}
+
+// DatabaseLogsConfig is the `database_logs` block of server.yml. It only
+// applies to the GORM SQL statements logged by the run-history store; the
+// store's own lifecycle entries still follow server.log_level.
+type DatabaseLogsConfig struct {
+	// Level is debug, info, warn (also accepted: warning) or error. At warn
+	// (the default) only errors and slow queries are logged; debug logs every
+	// statement. Defaults to warn.
 	Level string `yaml:"level,omitempty"`
 }
 
@@ -249,6 +265,20 @@ type TargetSpec struct {
 	// HostCleanup overrides the server's host-cleanup delay for this
 	// collection. Only Delay is used here.
 	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
+	// SSHKeys are private keys loaded into the database at startup and
+	// offered to workers dialing hosts of this collection.
+	SSHKeys []SSHKeySpec `yaml:"ssh_keys,omitempty"`
+}
+
+// SSHKeySpec is one private key declared in collection.yml. PrivateKey may
+// hold the PEM material inline, or PrivateKeyFile may point at a file (paths
+// resolve against collection.yml). Managers load the resolved key into the
+// database at startup, so the YAML stays the source of truth for these keys.
+type SSHKeySpec struct {
+	Name           string `yaml:"name"`
+	PrivateKey     string `yaml:"private_key,omitempty"`
+	PrivateKeyFile string `yaml:"private_key_file,omitempty"`
+	Passphrase     string `yaml:"passphrase,omitempty"`
 }
 
 // GitConfig describes the upstream git repository of a target. When set,
@@ -306,6 +336,9 @@ type TargetConfig struct {
 	Schedule string
 	// Playbooks are the resolved, ordered jobs of this target.
 	Playbooks []PlaybookConfig
+	// SSHKeys are the resolved private keys to load into the database at
+	// startup. PrivateKeyFile has been replaced by the file's contents.
+	SSHKeys []SSHKeySpec
 }
 
 // Playbook returns the named playbook of the target.
@@ -349,7 +382,7 @@ type PlaybookSpec struct {
 // per-playbook override. Pointer scalars distinguish "unset" from false/0 so
 // defaults can be overridden explicitly.
 type OptionsSpec struct {
-	User                   string   `yaml:"user,omitempty"`
+	User string `yaml:"user,omitempty"`
 	// Connection is the Ansible connection plugin used for the run. It
 	// defaults to strangle_ssh, the bridge into the process's SSH
 	// multiplexer; other values (e.g. local) are passed through as-is.
@@ -377,8 +410,6 @@ type SSHSpec struct {
 	HostKeyPolicy        HostKeyPolicy    `yaml:"host_key_policy,omitempty"`
 	KnownHostsFile       string           `yaml:"known_hosts_file,omitempty"`
 	CAFiles              []string         `yaml:"ca_files,omitempty"`
-	AutoAcceptFile       string           `yaml:"auto_accept_file,omitempty"`
-	PendingFile          string           `yaml:"pending_file,omitempty"`
 	Certificate          *CertificateSpec `yaml:"certificate,omitempty"`
 }
 
@@ -416,7 +447,7 @@ type VaultCertificateSpec struct {
 
 // PlaybookOptions holds the resolved Ansible and SSH options of one playbook.
 type PlaybookOptions struct {
-	User                   string
+	User string
 	// Connection is the Ansible connection plugin for the run. Always set:
 	// it defaults to the strangle_ssh bridge into the process's SSH
 	// multiplexer.
@@ -607,8 +638,6 @@ type SSHConfig struct {
 	HostKeyPolicy        HostKeyPolicy      `yaml:"host_key_policy,omitempty"`
 	KnownHostsFile       string             `yaml:"known_hosts_file,omitempty"`
 	CAFiles              []string           `yaml:"ca_files,omitempty"`
-	AutoAcceptFile       string             `yaml:"auto_accept_file,omitempty"`
-	PendingFile          string             `yaml:"pending_file,omitempty"`
 	Certificate          *CertificateConfig `yaml:"certificate,omitempty"`
 }
 
@@ -670,6 +699,56 @@ func normalizeTargetSpecs(coll *CollectionConfig) error {
 	return nil
 }
 
+// resolveSSHKeys reads the key material of one collection's ssh_keys list
+// and validates that every entry parses as an SSH private key. Relative
+// private_key_file paths resolve against collection.yml's directory, the same
+// way target paths do.
+func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error) {
+	out := make([]SSHKeySpec, 0, len(specs))
+	seen := map[string]struct{}{}
+	for i, spec := range specs {
+		where := fmt.Sprintf("%s: ssh_keys[%d]", label, i)
+		if spec.Name == "" {
+			return nil, errors.New(where + " needs a name")
+		}
+		if _, dup := seen[spec.Name]; dup {
+			return nil, fmt.Errorf("%s: duplicate ssh key name %q", where, spec.Name)
+		}
+		seen[spec.Name] = struct{}{}
+		if (spec.PrivateKey == "") == (spec.PrivateKeyFile == "") {
+			return nil, errors.New(where + " needs exactly one of private_key or private_key_file")
+		}
+		if spec.PrivateKeyFile != "" {
+			path := spec.PrivateKeyFile
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(dir, path)
+			}
+			//nolint:gosec // G304: path is an operator-specified configuration file
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil, fmt.Errorf("%s: read private key: %w", where, err)
+			}
+			spec.PrivateKey = string(data)
+		}
+		spec.PrivateKeyFile = ""
+		out = append(out, spec)
+	}
+	// Parse after every entry has been checked so structural mistakes (such
+	// as duplicate names) are reported before any key material error.
+	for i, spec := range out {
+		var err error
+		if spec.Passphrase != "" {
+			_, err = ssh.ParsePrivateKeyWithPassphrase([]byte(spec.PrivateKey), []byte(spec.Passphrase))
+		} else {
+			_, err = ssh.ParsePrivateKey([]byte(spec.PrivateKey))
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: ssh_keys[%d] (%q): %w", label, i, spec.Name, err)
+		}
+	}
+	return out, nil
+}
+
 // Load reads the server.yml and collection.yml files and resolves each
 // target's strangle.yml, applying defaults.
 func Load(serverPath, collectionPath string) (Config, error) {
@@ -712,6 +791,11 @@ func Load(serverPath, collectionPath string) (Config, error) {
 			return Config{}, fmt.Errorf("%s: %w", label, err)
 		}
 		spec.Path = path
+		keys, err := resolveSSHKeys(spec.SSHKeys, collDir, label)
+		if err != nil {
+			return Config{}, err
+		}
+		spec.SSHKeys = keys
 		if spec.Git.IsSet() {
 			// A git-backed target's strangle.yml lives inside the repository
 			// and may not exist before the first clone; the collection
@@ -724,6 +808,7 @@ func Load(serverPath, collectionPath string) (Config, error) {
 				Retention:   spec.Retention,
 				HostCleanup: spec.HostCleanup,
 				WorkingDir:  path,
+				SSHKeys:     keys,
 			})
 			continue
 		}
@@ -814,6 +899,7 @@ func LoadTarget(spec TargetSpec, path string, vars map[string]string) (TargetCon
 		Retention:   spec.Retention,
 		HostCleanup: spec.HostCleanup,
 		Schedule:    targetSchedule,
+		SSHKeys:     spec.SSHKeys,
 	}
 	switch {
 	case file.WorkingDir == "":
@@ -987,8 +1073,8 @@ const DefaultConnection = "strangle_ssh"
 // resolveOptions turns a YAML options block into concrete values and applies
 // the SSH defaults. Every playbook is resolved to a complete SSH
 // configuration, even without an ssh block, because the strangle_ssh
-// connection is always used. Host-key files are scoped per playbook so two
-// jobs with different policies cannot overwrite each other's trust decisions.
+// connection is always used. Host-key trust decisions live in the database,
+// scoped per collection, so only the known_hosts file policy needs a path.
 func resolveOptions(spec OptionsSpec, targetPath, playbookName string) (PlaybookOptions, error) {
 	o := PlaybookOptions{
 		User:                   spec.User,
@@ -1019,8 +1105,6 @@ func resolveOptions(spec OptionsSpec, targetPath, playbookName string) (Playbook
 		HostKeyPolicy:        s.HostKeyPolicy,
 		KnownHostsFile:       s.KnownHostsFile,
 		CAFiles:              s.CAFiles,
-		AutoAcceptFile:       s.AutoAcceptFile,
-		PendingFile:          s.PendingFile,
 	}
 	if s.Certificate != nil {
 		cert, err := resolveCertificate(*s.Certificate)
@@ -1056,12 +1140,6 @@ func resolveOptions(spec OptionsSpec, targetPath, playbookName string) (Playbook
 	prefix := filepath.Join(targetPath, "strangle."+playbookName)
 	if o.SSH.KnownHostsFile == "" {
 		o.SSH.KnownHostsFile = prefix + ".known_hosts"
-	}
-	if o.SSH.AutoAcceptFile == "" {
-		o.SSH.AutoAcceptFile = prefix + ".auto.json"
-	}
-	if o.SSH.PendingFile == "" {
-		o.SSH.PendingFile = prefix + ".pending.json"
 	}
 	return o, nil
 }
@@ -1164,6 +1242,9 @@ func (s *ServerConfig) validate() error {
 		return err
 	}
 	if err := validateLogLevel("server", "river_logs.level", &s.RiverLogs.Level, "warn"); err != nil {
+		return err
+	}
+	if err := validateLogLevel("server", "database_logs.level", &s.DatabaseLogs.Level, "warn"); err != nil {
 		return err
 	}
 	if strings.TrimSpace(s.Schedule) == "" {

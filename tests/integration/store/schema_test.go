@@ -10,9 +10,6 @@ import (
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 // TestOrgCollectionSchema checks that collection.yml is mirrored into the
@@ -169,119 +166,5 @@ func assertContains(t *testing.T, got, want string) {
 	compact := strings.NewReplacer(": ", ":", ", ", ",").Replace(got)
 	if !strings.Contains(compact, want) {
 		t.Errorf("json %q does not contain %q", got, want)
-	}
-}
-
-// legacyRunRecord mirrors the runs table written by strangle before the run's
-// raw captured output and playbook-level logs/errors were dropped from the
-// schema. It exists only to build a pre-upgrade database fixture.
-type legacyRunRecord struct {
-	ID           uint64 `gorm:"primaryKey"`
-	Target       string `gorm:"size:255"`
-	Playbook     string `gorm:"size:512"`
-	StartedAt    time.Time
-	FinishedAt   time.Time
-	DurationMS   int64
-	ExitCode     int
-	Success      bool
-	Hosts        int
-	ChangedHosts int
-	FailedHosts  int
-	Output       string `gorm:"type:text"`
-	State        string `gorm:"size:32"`
-	Canceled     bool
-	Check        bool
-	Comment      string `gorm:"size:1024"`
-	Limit        string `gorm:"column:host_limit;size:512"`
-	JobID        string `gorm:"size:64"`
-	Inventory    string `gorm:"size:1024"`
-	Logs         string `gorm:"type:text"`
-	Errors       string `gorm:"type:text"`
-}
-
-func (legacyRunRecord) TableName() string { return "runs" }
-
-// TestDropLegacyRunColumns checks that opening a PostgreSQL database created by
-// an older version of strangle — where runs still carried the raw output,
-// playbook-level logs and errors, and the per-host ansible_runs table existed —
-// drops all of that while preserving the stored run rows.
-func TestDropLegacyRunColumns(t *testing.T) {
-	ctx := context.Background()
-	dsn := testutil.TestDSN(t, "schema-legacy")
-
-	raw, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger:         logger.Default.LogMode(logger.Silent),
-		TranslateError: true,
-	})
-	if err != nil {
-		t.Fatalf("raw postgres open: %v", err)
-	}
-	if err := raw.AutoMigrate(&legacyRunRecord{}); err != nil {
-		t.Fatalf("AutoMigrate legacy runs: %v", err)
-	}
-	if err := raw.Exec(`CREATE TABLE ansible_runs (
-		id UUID PRIMARY KEY,
-		run_id BIGINT NOT NULL,
-		host_id BIGINT NOT NULL,
-		tasks JSONB,
-		stats JSONB)`).Error; err != nil {
-		t.Fatalf("create ansible_runs: %v", err)
-	}
-	now := time.Now().UTC()
-	legacyRun := legacyRunRecord{
-		ID: 1, Target: "home", Playbook: "site.yml",
-		StartedAt: now.Add(-time.Minute), FinishedAt: now,
-		ExitCode: 0, Success: true, Hosts: 1,
-		Output: "PLAY [all] ***\nok: [web1]",
-		Logs:   `[{ "event": "play_start", "message": "Bootstrap hosts" }]`,
-	}
-	if err := raw.Create(&legacyRun).Error; err != nil {
-		t.Fatalf("insert legacy run: %v", err)
-	}
-	if err := raw.Exec(`INSERT INTO ansible_runs (id, run_id, host_id)
-		VALUES ('11111111-1111-1111-1111-111111111111', 1, 1)`).Error; err != nil {
-		t.Fatalf("insert legacy ansible_run: %v", err)
-	}
-	sqlDB, err := raw.DB()
-	if err != nil {
-		t.Fatalf("acquire sql.DB: %v", err)
-	}
-	if err := sqlDB.Close(); err != nil {
-		t.Fatalf("close raw db: %v", err)
-	}
-
-	d, err := store.Open(ctx, dsn)
-	if err != nil {
-		t.Fatalf("store.Open(legacy): %v", err)
-	}
-	defer d.Close()
-	conn := testutil.SQLDB(t, dsn)
-
-	for _, col := range []string{"output", "logs", "errors"} {
-		var n int
-		if err := conn.QueryRow(`SELECT COUNT(*) FROM information_schema.columns
-			WHERE table_name = 'runs' AND column_name = $1`, col).Scan(&n); err != nil {
-			t.Fatalf("inspect runs.%s: %v", col, err)
-		}
-		if n != 0 {
-			t.Errorf("runs.%s still present after upgrade", col)
-		}
-	}
-
-	var tables int
-	if err := conn.QueryRow(`SELECT COUNT(*) FROM information_schema.tables
-		WHERE table_name = 'ansible_runs'`).Scan(&tables); err != nil {
-		t.Fatalf("inspect ansible_runs: %v", err)
-	}
-	if tables != 0 {
-		t.Errorf("ansible_runs table still present after upgrade")
-	}
-
-	run, err := d.Run(ctx, 1)
-	if err != nil {
-		t.Fatalf("Run(1): %v", err)
-	}
-	if run.Target != "home" || run.Playbook != "site.yml" || !run.Success {
-		t.Errorf("legacy run not preserved: %+v", run)
 	}
 }

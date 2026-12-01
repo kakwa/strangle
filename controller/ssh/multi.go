@@ -123,45 +123,6 @@ func (m *Multi) Fetch(ep Endpoint, remotePath string) ([]byte, error) {
 	return mgr.Fetch(ep, remotePath)
 }
 
-// PendingHostKeys aggregates the pending host keys of every playbook scope,
-// tagged with their scope key (<target>/<playbook name>).
-func (m *Multi) PendingHostKeys() []HostKey {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []HostKey
-	for name, mgr := range m.managers {
-		for _, key := range mgr.HostKeys().Pending() {
-			key.Target = name
-			out = append(out, key)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Target != out[j].Target {
-			return out[i].Target < out[j].Target
-		}
-		return out[i].Host < out[j].Host
-	})
-	return out
-}
-
-// ApproveHostKey approves a pending host key of one playbook scope.
-func (m *Multi) ApproveHostKey(scope, host, fingerprint string) error {
-	mgr, ok := m.manager(scope)
-	if !ok {
-		return fmt.Errorf("ssh: no SSH manager for scope %q", scope)
-	}
-	return mgr.HostKeys().Approve(host, fingerprint)
-}
-
-// RejectHostKey removes a pending host key of one playbook scope.
-func (m *Multi) RejectHostKey(scope, host string) error {
-	mgr, ok := m.manager(scope)
-	if !ok {
-		return fmt.Errorf("ssh: no SSH manager for scope %q", scope)
-	}
-	return mgr.HostKeys().Reject(host)
-}
-
 // Stats returns the pool counters of every playbook scope, keyed by scope.
 func (m *Multi) Stats() map[string]Stats {
 	m.mu.Lock()

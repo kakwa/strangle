@@ -120,6 +120,13 @@ func TestTriggerPlaybookRunQueuesCommentedRun(t *testing.T) {
 	enq := &recordingEnqueuer{}
 	s := newRunTestServer(t, st, enq)
 
+	// An older run of the same playbook, so the list below has a next page.
+	if err := st.SaveRun(context.Background(), store.RunInput{Run: store.RunRecord{
+		Target: "home", Playbook: "site",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
 	rec := postJSON(t, s, siteRunsPath,
 		`{"comment":"deploy hotfix","check":true,"limit":"web1"}`, nil)
 	if rec.Code != http.StatusAccepted {

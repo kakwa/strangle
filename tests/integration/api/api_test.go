@@ -82,7 +82,6 @@ func TestVersionedRoutesAndFlatAliases(t *testing.T) {
 		"/api/hostkeys", "/api/v1/hostkeys", "/api/ssh/stats", "/api/hostkeys/accept",
 		"/api/v1/orgs/default/collections/home/runs",
 		"/api/v1/orgs/default/collections/home/stats",
-		"/api/v1/orgs/default/collections/home/hostkeys",
 		"/api/v1/orgs/default/collections/home/ssh/stats",
 	} {
 		assertAPIGone(t, doGet(t, s, path), "GET "+path)
@@ -245,10 +244,7 @@ func TestCollectionScopedResources(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s: status = %d, body %s", path, rec.Code, rec.Body.String())
 		}
-		var hosts []store.HostRecord
-		if err := json.Unmarshal(rec.Body.Bytes(), &hosts); err != nil {
-			t.Fatalf("decode hosts: %v", err)
-		}
+		hosts, _ := decodeList[store.HostRecord](t, rec.Body.Bytes())
 		names := make([]string, 0, len(hosts))
 		for _, h := range hosts {
 			if h.Target != "home" && h.Target != "edge" {

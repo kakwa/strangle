@@ -120,6 +120,15 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = riverLG.Sync() }()
 
+	// GORM's SQL statements are logged at a separately configurable level, so
+	// query chatter can be quietened (or turned on at debug) while strangle's
+	// own logs stay verbose.
+	dbQueryLG, err := logging.New(conf.Server.DatabaseLogs.Level)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dbQueryLG.Sync() }()
+
 	// Each subsystem tags its own entries; these component loggers are for
 	// the master/worker process-level entries that sit outside them.
 	apiLG := logging.WithComponent(lg, logging.ComponentAPI)
@@ -137,15 +146,6 @@ func run(cmd *cobra.Command, args []string) error {
 			apiLG.Errorw("collection sync failed at startup", "error", err)
 		}
 	}
-
-	// The master keeps its own SSH multi for the host-key approval API; the
-	// trust decisions are shared with the workers through the per-scope
-	// files on disk. The master never dials, so no key provider is needed.
-	multi, err := ssh.BuildMulti(collMgr.Targets(), nil)
-	if err != nil {
-		return fmt.Errorf("failed to initialize SSH transport: %w", err)
-	}
-	defer multi.Close()
 
 	// Spawn the worker child processes that actually run the playbooks.
 	binPath, err := os.Executable()
@@ -190,7 +190,7 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	d, err = store.Open(dctx, conf.Server.Database.DSN, store.WithLogger(lg))
+	d, err = store.Open(dctx, conf.Server.Database.DSN, store.WithLogger(lg), store.WithQueryLogger(dbQueryLG))
 	cancel()
 	if err != nil {
 		return fail("failed to open database: %w", err)
@@ -205,6 +205,16 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fail("failed to load collections into database: %w", err)
 	}
+
+	// The master keeps its own SSH multi for the host-key approval API. It
+	// needs the store because trust decisions now live in the database, so it
+	// is built after the database and collection sync. The master never dials,
+	// hence no signer provider.
+	multi, err := ssh.BuildMulti(collMgr.Targets(), nil, d)
+	if err != nil {
+		return fail("failed to initialize SSH transport: %w", err)
+	}
+	defer multi.Close()
 
 	var st store.Store = d
 	var users auth.UserStore = d.Users()
@@ -319,6 +329,17 @@ func scheduleCallbacks(collMgr *collection_manager.Manager, st store.Store, jobQ
 			return nil
 		}
 		record := store.RunRecord{Target: target, Playbook: playbook, State: store.RunStateQueued}
+		// Link the run to its collection row so deleting the collection
+		// removes the run history. The provider reads the same target list,
+		// so the org is known; a missing row falls back to CreateRun.
+		for _, t := range collMgr.Targets() {
+			if t.Name == target {
+				if id, err := st.CollectionID(ctx, t.Org, target); err == nil {
+					record.CollectionID = &id
+				}
+				break
+			}
+		}
 		if err := st.CreateRun(ctx, &record); err != nil {
 			return err
 		}
@@ -380,10 +401,20 @@ func runWorker(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer func() { _ = lg.Sync() }()
+
+	// The worker's GORM statements (SSH key lookups on every dial) log at the
+	// configured database_logs level.
+	dbQueryLG, err := logging.New(conf.Server.DatabaseLogs.Level)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dbQueryLG.Sync() }()
+
 	// Every component created inside this process inherits the worker id and
 	// pid, so their entries can be matched with the manager's logs even as
 	// the slot's process is restarted.
 	workerBase := logging.WithWorker(lg, workerID)
+	workerQueryLG := logging.WithWorker(dbQueryLG, workerID)
 	workerLG := logging.WithComponent(workerBase, logging.ComponentWorker)
 
 	if sandboxManifestPath != "" {
@@ -408,7 +439,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// collection rows themselves are resolved lazily per dial: the master's
 	// startup sync can still be in flight when this process opens.
 	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	keyStore, err := store.Open(sctx, conf.Server.Database.DSN, store.WithLogger(workerBase))
+	keyStore, err := store.Open(sctx, conf.Server.Database.DSN, store.WithLogger(workerBase), store.WithQueryLogger(workerQueryLG))
 	cancel()
 	if err != nil {
 		return fmt.Errorf("failed to open database: %w", err)
@@ -425,7 +456,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 			providers[pb.SSHKey()] = ssh.NewStoredKeyProvider(keyStore, org, t.Name)
 		}
 	}
-	multi, err := ssh.BuildMulti(collMgr.Targets(), providers)
+	multi, err := ssh.BuildMulti(collMgr.Targets(), providers, keyStore)
 	if err != nil {
 		return fmt.Errorf("failed to initialize SSH transport: %w", err)
 	}

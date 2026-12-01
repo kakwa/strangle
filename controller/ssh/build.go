@@ -19,16 +19,22 @@ import (
 //
 // Both the master (for the host-key approval API, which never dials) and
 // every worker (for the connections themselves) build their own Multi from
-// the same target configuration; the host-key decisions are shared through
-// the per-scope files on disk.
-func BuildMulti(targets []cfg.TargetConfig, keyProviders map[string]SignerProvider) (*Multi, error) {
+// the same target configuration; host-key trust decisions are shared through
+// database rows scoped by collection. hostKeyDB may be nil for callers that
+// only use file-based host-key policies.
+func BuildMulti(targets []cfg.TargetConfig, keyProviders map[string]SignerProvider, hostKeyDB HostKeyDB) (*Multi, error) {
 	managers := map[string]*Manager{}
 	for _, t := range targets {
+		org := t.Org
+		if org == "" {
+			org = cfg.DefaultOrg
+		}
 		for _, pb := range t.Playbooks {
 			var opts []ManagerOption
 			if provider, ok := keyProviders[pb.SSHKey()]; ok && provider != nil {
 				opts = append(opts, WithSigners(provider))
 			}
+			opts = append(opts, WithHostKeys(hostKeyDB, org, t.Name))
 			mgr, err := New(pb.Options.SSH, opts...)
 			if err != nil {
 				return nil, fmt.Errorf("target %q playbook %q: %w", t.Name, pb.Name, err)

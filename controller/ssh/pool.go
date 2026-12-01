@@ -64,6 +64,17 @@ func WithSigners(provider SignerProvider) ManagerOption {
 	}
 }
 
+// WithHostKeys sets the database and collection scope used for host-key
+// trust decisions. Every manager of the same collection shares the stored
+// decisions, regardless of playbook.
+func WithHostKeys(st HostKeyDB, org, collection string) ManagerOption {
+	return func(m *Manager) {
+		m.hostKeyDB = st
+		m.hostKeyOrg = org
+		m.hostKeyCollection = collection
+	}
+}
+
 // Manager is a pool of persistent SSH clients.
 type Manager struct {
 	conf      cfg.SSHConfig
@@ -71,6 +82,10 @@ type Manager struct {
 	providers []SignerProvider
 	password  string
 	hostKeys  *HostKeyStore
+
+	hostKeyDB         HostKeyDB
+	hostKeyOrg        string
+	hostKeyCollection string
 
 	mu         sync.Mutex
 	dialMu     sync.Mutex
@@ -100,6 +115,9 @@ func New(conf cfg.SSHConfig, opts ...ManagerOption) (*Manager, error) {
 		retired:    map[string][]*ssh.Client{},
 		authExpiry: map[string]time.Time{},
 		inUse:      map[string]int{},
+	}
+	for _, opt := range opts {
+		opt(m)
 	}
 
 	// Static credentials are only used when certificate issuance is not
@@ -140,25 +158,14 @@ func New(conf cfg.SSHConfig, opts ...ManagerOption) (*Manager, error) {
 	}
 	m.provider = provider
 
-	hostKeys, err := NewHostKeyStore(conf)
+	hostKeys, err := NewHostKeyStore(conf, m.hostKeyDB, m.hostKeyOrg, m.hostKeyCollection)
 	if err != nil {
 		_ = provider.Close()
 		return nil, err
 	}
 	m.hostKeys = hostKeys
 
-	for _, opt := range opts {
-		opt(m)
-	}
 	return m, nil
-}
-
-// HostKeys returns the host key store for the API.
-func (m *Manager) HostKeys() *HostKeyStore {
-	if m == nil {
-		return nil
-	}
-	return m.hostKeys
 }
 
 // Stats returns pool counters, useful for confirming connections are reused.

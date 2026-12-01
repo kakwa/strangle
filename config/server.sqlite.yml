@@ -5,6 +5,10 @@ log_level: info
 # River's own logs use a separate level; warning by default.
 river_logs:
   level: warn
+# The store's SQL statements use a separate level; warn logs errors and slow
+# queries, debug logs every statement.
+database_logs:
+  level: warn
 # Short cadence so runs appear quickly in the demo UI.
 schedule: "@every 30s"
 workers: 1

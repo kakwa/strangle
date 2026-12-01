@@ -7,9 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +15,7 @@ import (
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/controller/collection_manager"
 	"github.com/kakwa/strangle/controller/ssh"
+	store "github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
 	"go.uber.org/zap"
 )
@@ -167,28 +165,56 @@ func TestHookStaticTokenWithoutUsers(t *testing.T) {
 	}
 }
 
-func writeFixture(t *testing.T, path, content string) {
+func newSSHServerWithStore(t *testing.T, st *store.DB, pool *ssh.Multi) *api.Server {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatalf("write fixture %s: %v", path, err)
-	}
-}
-
-func newSSHServer(t *testing.T, pool *ssh.Multi) *api.Server {
-	t.Helper()
-	st := testutil.OpenDB(t, "server")
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
 	return api.New("test", apr, st, pool, nil, nil, nil, nil, "", zap.NewNop())
 }
 
+// hostKeysPath is the collection-scoped list of keys awaiting a decision.
+func hostKeysPath() string {
+	return "/api/v1/orgs/default/collections/home/hostkeys"
+}
+
+// hostKeyPath is the collection-scoped target of the approve/reject patch.
 func hostKeyPath(host string) string {
-	return "/api/v1/orgs/default/collections/home/playbooks/site/hosts/" + host
+	return "/api/v1/orgs/default/collections/home/hosts/" + host
+}
+
+// hostKeyServer builds a server with a live SSH pool and the seeded pending
+// host keys of the home collection.
+func hostKeyServer(t *testing.T, st *store.DB) *api.Server {
+	t.Helper()
+	conf := cfg.SSHConfig{
+		Enabled:       true,
+		Password:      "secret",
+		HostKeyPolicy: cfg.PolicyAPI,
+	}
+	mgr, err := ssh.New(conf, ssh.WithHostKeys(st, cfg.DefaultOrg, "home"))
+	if err != nil {
+		t.Fatalf("ssh.New: %v", err)
+	}
+	pool, err := ssh.NewMulti(map[string]*ssh.Manager{"home/site": mgr})
+	if err != nil {
+		t.Fatalf("ssh.NewMulti: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return newSSHServerWithStore(t, st, pool)
 }
 
 func TestHostKeysWithoutSSH(t *testing.T) {
-	s := newTestServer(t) // no SSH pool
+	// No SSH pool; the collection row still exists, as it does after a
+	// server start.
+	ctx := context.Background()
+	st := testutil.OpenDB(t, "hostkeynossh")
+	if err := st.SyncCollections(ctx, []cfg.TargetConfig{{
+		Name: "home", Org: cfg.DefaultOrg, Path: "/tmp/home",
+	}}); err != nil {
+		t.Fatalf("SyncCollections: %v", err)
+	}
+	s := newSSHServerWithStore(t, st, nil)
 
-	rec := doGet(t, s, hostKeyPath("web1")+"/hostkeys")
+	rec := doGet(t, s, hostKeysPath())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET hostkeys: status = %d, body %s", rec.Code, rec.Body.String())
 	}
@@ -204,41 +230,37 @@ func TestHostKeysWithoutSSH(t *testing.T) {
 }
 
 func TestHostKeyApprovalViaNewAPI(t *testing.T) {
-	dir := t.TempDir()
-	writeFixture(t, filepath.Join(dir, "pending.json"), `{
-  "10.0.0.9": {"host":"10.0.0.9","fingerprint":"SHA256:abc","public_key":"ssh-ed25519 AAAA","status":"pending","first_seen":"2026-11-25T00:00:00Z"},
-  "10.0.0.10": {"host":"10.0.0.10","fingerprint":"SHA256:def","public_key":"ssh-ed25519 BBBB","status":"pending","first_seen":"2026-11-25T00:00:00Z"}
-}`)
-	conf := cfg.SSHConfig{
-		Enabled:        true,
-		Password:       "secret",
-		HostKeyPolicy:  cfg.PolicyAPI,
-		AutoAcceptFile: filepath.Join(dir, "accepted.json"),
-		PendingFile:    filepath.Join(dir, "pending.json"),
+	ctx := context.Background()
+	st := testutil.OpenDB(t, "hostkeys")
+	if err := st.SyncCollections(ctx, []cfg.TargetConfig{{
+		Name: "home", Org: cfg.DefaultOrg, Path: "/tmp/home",
+	}}); err != nil {
+		t.Fatalf("SyncCollections: %v", err)
 	}
-	mgr, err := ssh.New(conf)
+	collectionID, err := st.CollectionID(ctx, cfg.DefaultOrg, "home")
 	if err != nil {
-		t.Fatalf("ssh.New: %v", err)
+		t.Fatalf("CollectionID: %v", err)
 	}
-	pool, err := ssh.NewMulti(map[string]*ssh.Manager{"home/site": mgr})
-	if err != nil {
-		t.Fatalf("ssh.NewMulti: %v", err)
+	for _, key := range []store.HostKeyRecord{
+		{CollectionID: collectionID, Host: "10.0.0.9", Fingerprint: "SHA256:abc", PublicKey: "ssh-ed25519 AAAA", Status: store.HostKeyPending, FirstSeen: time.Now().UTC()},
+		{CollectionID: collectionID, Host: "10.0.0.10", Fingerprint: "SHA256:def", PublicKey: "ssh-ed25519 BBBB", Status: store.HostKeyPending, FirstSeen: time.Now().UTC()},
+	} {
+		if err := st.SaveHostKey(ctx, key); err != nil {
+			t.Fatalf("SaveHostKey: %v", err)
+		}
 	}
-	defer pool.Close()
-	s := newSSHServer(t, pool)
+	s := hostKeyServer(t, st)
 
-	// The hostkeys sub-resource is playbook- and host-scoped.
-	rec := doGet(t, s, hostKeyPath("10.0.0.9")+"/hostkeys")
+	// The list is collection-scoped: every key awaiting a decision, in host
+	// order ("10.0.0.10" sorts before "10.0.0.9" as a string).
+	rec := doGet(t, s, hostKeysPath())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET hostkeys: status = %d, body %s", rec.Code, rec.Body.String())
 	}
 	keys, _ := decodeList[ssh.HostKey](t, rec.Body.Bytes())
-	if len(keys) != 1 || keys[0].Target != "home/site" || keys[0].Host != "10.0.0.9" || keys[0].Fingerprint != "SHA256:abc" {
-		t.Fatalf("hostkeys = %+v, want the pending 10.0.0.9 key of home/site", keys)
-	}
-	if rec := doGet(t, s, hostKeyPath("other-host")+"/hostkeys"); rec.Code != http.StatusOK ||
-		!strings.Contains(rec.Body.String(), "[]") {
-		t.Errorf("unknown host hostkeys = %s, want an empty list", rec.Body.String())
+	if len(keys) != 2 || keys[0].Host != "10.0.0.10" || keys[0].Fingerprint != "SHA256:def" ||
+		keys[1].Host != "10.0.0.9" || keys[1].Fingerprint != "SHA256:abc" {
+		t.Fatalf("hostkeys = %+v, want both pending keys in host order", keys)
 	}
 
 	// A wrong fingerprint is a conflict, not an approval.
@@ -246,9 +268,8 @@ func TestHostKeyApprovalViaNewAPI(t *testing.T) {
 	if rec := patchJSON(t, s, hostKeyPath("10.0.0.9"), wrong, nil); rec.Code != http.StatusConflict {
 		t.Errorf("PATCH with wrong fingerprint = %d, want %d", rec.Code, http.StatusConflict)
 	}
-	if rec := doGet(t, s, hostKeyPath("10.0.0.9")+"/hostkeys"); rec.Code != http.StatusOK ||
-		!strings.Contains(rec.Body.String(), "10.0.0.9") {
-		t.Errorf("key must still be pending after a failed approval: %s", rec.Body.String())
+	if keys, _ := decodeList[ssh.HostKey](t, doGet(t, s, hostKeysPath()).Body.Bytes()); len(keys) != 2 {
+		t.Errorf("key must still be pending after a failed approval: %+v", keys)
 	}
 
 	// Approval is a JSON Patch on /status, with an optional fingerprint guard.
@@ -264,9 +285,8 @@ func TestHostKeyApprovalViaNewAPI(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil || out.Status != "approved" || out.Host != "10.0.0.9" {
 		t.Errorf("approve response = %+v (%v), want approved/10.0.0.9", out, err)
 	}
-	if rec := doGet(t, s, hostKeyPath("10.0.0.9")+"/hostkeys"); rec.Code != http.StatusOK ||
-		!strings.Contains(rec.Body.String(), "[]") {
-		t.Errorf("approved key is still pending: %s", rec.Body.String())
+	if keys, _ := decodeList[ssh.HostKey](t, doGet(t, s, hostKeysPath()).Body.Bytes()); len(keys) != 1 || keys[0].Host != "10.0.0.10" {
+		t.Errorf("approved key is still listed: %+v", keys)
 	}
 	if rec := patchJSON(t, s, hostKeyPath("10.0.0.9"), approve, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("PATCH already-approved host = %d, want %d", rec.Code, http.StatusNotFound)
@@ -278,15 +298,17 @@ func TestHostKeyApprovalViaNewAPI(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH reject: status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	if rec := doGet(t, s, hostKeyPath("10.0.0.10")+"/hostkeys"); rec.Code != http.StatusOK ||
-		!strings.Contains(rec.Body.String(), "[]") {
-		t.Errorf("rejected key is still pending: %s", rec.Body.String())
+	if keys, _ := decodeList[ssh.HostKey](t, doGet(t, s, hostKeysPath()).Body.Bytes()); len(keys) != 0 {
+		t.Errorf("rejected key is still listed: %+v", keys)
 	}
 }
 
 func TestHostKeyPatchValidation(t *testing.T) {
-	s := newTestServer(t) // no SSH pool; validation happens first
-	base := hostKeyPath("web1")
+	// A live pool so the 404 checks reach the collection lookup instead of
+	// the "SSH approval is not enabled" 400.
+	st := testutil.OpenDB(t, "hostkeypatch")
+	s := hostKeyServer(t, st)
+
 	for _, body := range []string{
 		`not json`,
 		`[{"op":"remove","path":"/status"}]`,
@@ -294,21 +316,26 @@ func TestHostKeyPatchValidation(t *testing.T) {
 		`[{"op":"replace","path":"/status","value":"maybe"}]`,
 		`[]`,
 	} {
-		if rec := patchJSON(t, s, base, body, nil); rec.Code != http.StatusBadRequest {
+		if rec := patchJSON(t, s, hostKeyPath("web1"), body, nil); rec.Code != http.StatusBadRequest {
 			t.Errorf("PATCH %s: status = %d, want %d", body, rec.Code, http.StatusBadRequest)
 		}
 	}
 
-	for _, path := range []string{
-		"/api/v1/orgs/default/collections/home/playbooks/nope/hosts/web1",
-		"/api/v1/orgs/default/collections/nope/playbooks/site/hosts/web1",
-		"/api/v1/orgs/lab/collections/home/playbooks/site/hosts/web1",
+	for _, unknown := range []struct{ patch, list string }{
+		{
+			patch: "/api/v1/orgs/default/collections/nope/hosts/web1",
+			list:  "/api/v1/orgs/default/collections/nope/hostkeys",
+		},
+		{
+			patch: "/api/v1/orgs/lab/collections/home/hosts/web1",
+			list:  "/api/v1/orgs/lab/collections/home/hostkeys",
+		},
 	} {
-		if rec := patchJSON(t, s, path, `[{"op":"replace","path":"/status","value":"approved"}]`, nil); rec.Code != http.StatusNotFound {
-			t.Errorf("PATCH %s: status = %d, want 404", path, rec.Code)
+		if rec := patchJSON(t, s, unknown.patch, `[{"op":"replace","path":"/status","value":"approved"}]`, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("PATCH %s: status = %d, want 404", unknown.patch, rec.Code)
 		}
-		if rec := doGet(t, s, path+"/hostkeys"); rec.Code != http.StatusNotFound {
-			t.Errorf("GET %s/hostkeys: status = %d, want 404", path, rec.Code)
+		if rec := doGet(t, s, unknown.list); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s: status = %d, want 404", unknown.list, rec.Code)
 		}
 	}
 }

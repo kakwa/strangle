@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/kakwa/strangle/config"
+	store "github.com/kakwa/strangle/model"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -32,15 +34,31 @@ func testAddr(host string) net.Addr {
 	return &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 22, Zone: host}
 }
 
-func TestHostKeyStoreAPI(t *testing.T) {
-	dir := t.TempDir()
-	conf := cfg.SSHConfig{
-		HostKeyPolicy:  "api",
-		AutoAcceptFile: filepath.Join(dir, "accepted.json"),
-		PendingFile:    filepath.Join(dir, "pending.json"),
+// newHostKeyTestDB opens a SQLite store with the given collections already
+// synced, so host-key stores can resolve their collection ID.
+func newHostKeyTestDB(t *testing.T, names ...string) *store.DB {
+	t.Helper()
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "hostkeys.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
+	targets := make([]cfg.TargetConfig, 0, len(names))
+	for _, name := range names {
+		targets = append(targets, cfg.TargetConfig{Name: name, Org: cfg.DefaultOrg, Path: "/tmp/" + name})
+	}
+	if err := db.SyncCollections(ctx, targets); err != nil {
+		t.Fatalf("SyncCollections: %v", err)
+	}
+	return db
+}
 
-	store, err := NewHostKeyStore(conf)
+func TestHostKeyStoreAPI(t *testing.T) {
+	db := newHostKeyTestDB(t, "home")
+	conf := cfg.SSHConfig{HostKeyPolicy: cfg.PolicyAPI}
+
+	keys, err := NewHostKeyStore(conf, db, cfg.DefaultOrg, "home")
 	if err != nil {
 		t.Fatalf("NewHostKeyStore: %v", err)
 	}
@@ -48,27 +66,30 @@ func TestHostKeyStoreAPI(t *testing.T) {
 	fingerprint := ssh.FingerprintSHA256(key)
 
 	// First connection: key is pending.
-	if err := store.Callback()("example.com:22", testAddr("example.com"), key); err == nil {
+	if err := keys.Callback()("example.com:22", testAddr("example.com"), key); err == nil {
 		t.Fatal("first connection succeeded, want pending error")
 	}
-	pending := store.Pending()
+	pending := keys.Pending()
 	if len(pending) != 1 || pending[0].Fingerprint != fingerprint {
 		t.Fatalf("Pending() = %v, want 1 key with fingerprint %s", pending, fingerprint)
 	}
+	if pending[0].Status != store.HostKeyPending {
+		t.Fatalf("pending status = %q, want %q", pending[0].Status, store.HostKeyPending)
+	}
 
 	// Approve and reconnect.
-	if err := store.Approve("example.com", fingerprint); err != nil {
+	if err := keys.Approve("example.com", fingerprint); err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
-	if err := store.Callback()("example.com:22", testAddr("example.com"), key); err != nil {
+	if err := keys.Callback()("example.com:22", testAddr("example.com"), key); err != nil {
 		t.Fatalf("approved key rejected: %v", err)
 	}
-	if len(store.Pending()) != 0 {
-		t.Errorf("Pending() after approve = %v, want empty", store.Pending())
+	if len(keys.Pending()) != 0 {
+		t.Errorf("Pending() after approve = %v, want empty", keys.Pending())
 	}
 
-	// Persisted across restarts.
-	reloaded, err := NewHostKeyStore(conf)
+	// Persisted across restarts: a new store on the same database sees it.
+	reloaded, err := NewHostKeyStore(conf, db, cfg.DefaultOrg, "home")
 	if err != nil {
 		t.Fatalf("NewHostKeyStore (reload): %v", err)
 	}
@@ -76,23 +97,20 @@ func TestHostKeyStoreAPI(t *testing.T) {
 		t.Fatalf("persisted key rejected: %v", err)
 	}
 
-	// Changed key is rejected.
+	// Changed key is rejected and queued for approval.
 	other := testKey(t)
 	err = reloaded.Callback()("example.com:22", testAddr("example.com"), other)
 	if err == nil || !strings.Contains(err.Error(), "changed") {
 		t.Fatalf("changed key error = %v, want 'changed'", err)
 	}
+	if pending := reloaded.Pending(); len(pending) != 1 || pending[0].Status != "rejected" {
+		t.Fatalf("Pending() after change = %v, want one rejected key", pending)
+	}
 }
 
 func TestHostKeyStoreAuto(t *testing.T) {
-	dir := t.TempDir()
-	conf := cfg.SSHConfig{
-		HostKeyPolicy:  "auto",
-		AutoAcceptFile: filepath.Join(dir, "accepted.json"),
-		PendingFile:    filepath.Join(dir, "pending.json"),
-	}
-
-	store, err := NewHostKeyStore(conf)
+	db := newHostKeyTestDB(t, "home")
+	store, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: cfg.PolicyAuto}, db, cfg.DefaultOrg, "home")
 	if err != nil {
 		t.Fatalf("NewHostKeyStore: %v", err)
 	}
@@ -110,13 +128,8 @@ func TestHostKeyStoreAuto(t *testing.T) {
 }
 
 func TestHostKeyStoreReject(t *testing.T) {
-	dir := t.TempDir()
-	conf := cfg.SSHConfig{
-		HostKeyPolicy:  "api",
-		AutoAcceptFile: filepath.Join(dir, "accepted.json"),
-		PendingFile:    filepath.Join(dir, "pending.json"),
-	}
-	store, err := NewHostKeyStore(conf)
+	db := newHostKeyTestDB(t, "home")
+	store, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: cfg.PolicyAPI}, db, cfg.DefaultOrg, "home")
 	if err != nil {
 		t.Fatalf("NewHostKeyStore: %v", err)
 	}
@@ -130,23 +143,66 @@ func TestHostKeyStoreReject(t *testing.T) {
 	}
 }
 
+func TestHostKeyStorePerCollection(t *testing.T) {
+	db := newHostKeyTestDB(t, "home", "lab")
+	conf := cfg.SSHConfig{HostKeyPolicy: cfg.PolicyAPI}
+	home, err := NewHostKeyStore(conf, db, cfg.DefaultOrg, "home")
+	if err != nil {
+		t.Fatalf("NewHostKeyStore(home): %v", err)
+	}
+	lab, err := NewHostKeyStore(conf, db, cfg.DefaultOrg, "lab")
+	if err != nil {
+		t.Fatalf("NewHostKeyStore(lab): %v", err)
+	}
+	key := testKey(t)
+
+	// The same host in two collections has independent pending decisions.
+	if err := home.Callback()("host:22", testAddr("host"), key); err == nil {
+		t.Fatal("home: first connection succeeded")
+	}
+	if err := lab.Callback()("host:22", testAddr("host"), key); err == nil {
+		t.Fatal("lab: first connection succeeded")
+	}
+	if err := home.Approve("host", ssh.FingerprintSHA256(key)); err != nil {
+		t.Fatalf("Approve(home): %v", err)
+	}
+	if err := home.Callback()("host:22", testAddr("host"), key); err != nil {
+		t.Fatalf("home key not approved: %v", err)
+	}
+	if err := lab.Callback()("host:22", testAddr("host"), key); err == nil {
+		t.Fatal("lab key was approved by home's decision")
+	}
+	if pending := lab.Pending(); len(pending) != 1 {
+		t.Fatalf("lab Pending() = %v, want one pending key", pending)
+	}
+}
+
 func TestHostKeyStorePolicies(t *testing.T) {
+	db := newHostKeyTestDB(t, "home")
 	for _, policy := range []cfg.HostKeyPolicy{"api", "auto", "insecure"} {
-		conf := cfg.SSHConfig{HostKeyPolicy: policy, AutoAcceptFile: filepath.Join(t.TempDir(), "keys.json")}
-		if _, err := NewHostKeyStore(conf); err != nil {
+		conf := cfg.SSHConfig{HostKeyPolicy: policy}
+		if _, err := NewHostKeyStore(conf, db, cfg.DefaultOrg, "home"); err != nil {
 			t.Errorf("policy %q: %v", policy, err)
 		}
 	}
 
+	// API and auto policies need a store and a collection.
+	if _, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: "api"}, nil, cfg.DefaultOrg, "home"); err == nil {
+		t.Error("api policy without a store succeeded, want error")
+	}
+	if _, err := NewHostKeyStore(cfg.SSHConfig{HostKeyPolicy: "auto"}, db, cfg.DefaultOrg, ""); err == nil {
+		t.Error("auto policy without a collection succeeded, want error")
+	}
+
 	// CA policy without any CA files is an error.
 	conf := cfg.SSHConfig{HostKeyPolicy: "ca"}
-	if _, err := NewHostKeyStore(conf); err == nil {
+	if _, err := NewHostKeyStore(conf, nil, "", ""); err == nil {
 		t.Error("ca policy without ca_files succeeded, want error")
 	}
 
 	// Unknown policy is an error.
 	conf.HostKeyPolicy = "bogus"
-	if _, err := NewHostKeyStore(conf); err == nil {
+	if _, err := NewHostKeyStore(conf, nil, "", ""); err == nil {
 		t.Error("unknown policy succeeded, want error")
 	}
 }

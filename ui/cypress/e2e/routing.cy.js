@@ -32,7 +32,6 @@ describe('Routing', () => {
   it('does not serve removed or flattened API endpoints', () => {
     for (const path of [
       '/api/runs',
-      '/api/v1/orgs/default/collections/alpha/hostkeys',
       '/api/v1/workers',
       '/api/v1/hosts/web-01/changes',
     ]) {
