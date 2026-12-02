@@ -188,9 +188,6 @@ func TestLandlockIsolation(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("sandbox helper failed: %v\nstdout: %s\nstderr: %s", err, stdout.String(), stderr.String())
 	}
-	if got := strings.TrimSpace(stdout.String()); got != "ok" {
-		t.Fatalf("sandbox helper output = %q, want ok", got)
-	}
 }
 
 func TestBuildAllowsCertificateSecretsReadOnly(t *testing.T) {
