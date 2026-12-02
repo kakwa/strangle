@@ -107,7 +107,9 @@ class CallbackModule(CallbackBase):
         task = getattr(result._task, 'name', None) or result._task.get_name()
         diff = ''
         error = ''
-        if status in ('changed', 'failed'):
+        # The synchronize action returns a prepared diff summary even when the
+        # transfer changed nothing, so record it regardless of the status.
+        if status in ('changed', 'failed') or result._result.get('summary'):
             try:
                 # Ansible's own helper renders 'prepared' diffs and unified
                 # diffs from before/after, with the same headers as stdout.

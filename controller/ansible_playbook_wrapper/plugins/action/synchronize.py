@@ -4,7 +4,8 @@ This overrides ``ansible.posix.synchronize``. Instead of exec'ing the ``rsync``
 and ``ssh`` binaries, it performs the transfer natively: it computes the rsync
 flag set (mirroring the stock module) and hands it to the Go process over the
 bridge, which drives the gokrazy/rsync client locally and the system rsync on
-the remote host. Only the summary (changed/files/deletions) crosses back.
+the remote host. Only the summary (changed plus created/deleted/modified/
+metadata counters) crosses back.
 """
 
 from __future__ import annotations
@@ -212,14 +213,34 @@ class ActionModule(ActionBase):
             rsync_path=rsync_path,
         )
         stderr = base64.b64decode(result.get("stderr", ""))
+        stderr_text = stderr.decode("utf-8", "replace")
+        created = int(result.get("files_created", 0))
+        deleted = int(result.get("files_deleted", result.get("deletions", 0)))
+        modified = int(result.get("files_modified", 0))
+        metadata = int(result.get("metadata_modified", 0))
+        summary = result.get("summary") or (
+            "+add %d files -removed %d files ~modified %d files ~perms %d files"
+            % (created, deleted, modified, metadata)
+        )
+        msg = summary
+        if stderr_text:
+            msg = "%s\n%s" % (summary, stderr_text)
         return {
             "changed": bool(result.get("changed", False)),
             "rc": int(result.get("return_code", 0)),
-            "files": int(result.get("files", 0)),
-            "deletions": int(result.get("deletions", 0)),
-            "msg": stderr.decode("utf-8", "replace"),
+            "files": int(result.get("files", created + modified)),
+            "deletions": deleted,
+            "files_created": created,
+            "files_deleted": deleted,
+            "files_modified": modified,
+            "metadata_modified": metadata,
+            "summary": summary,
+            # A prepared diff surfaces the same summary in --diff output and
+            # in strangle's per-task details, even when rsync has no file diff.
+            "diff": {"prepared": summary},
+            "msg": msg,
             "stdout": "",
-            "stderr": stderr.decode("utf-8", "replace"),
+            "stderr": stderr_text,
         }
 
     def run(self, tmp: str | None = None, task_vars: dict[str, Any] | None = None) -> dict[str, Any]:

@@ -46,8 +46,15 @@ type RsyncResult struct {
 	ReturnCode int    `json:"return_code"`
 	Stderr     []byte `json:"stderr"`
 	Changed    bool   `json:"changed"`
-	Files      int64  `json:"files"`
-	Deletions  int64  `json:"deletions"`
+	// Files is the number of files whose contents changed (created plus
+	// modified); Deletions is kept as an alias of FilesDeleted.
+	Files            int64  `json:"files"`
+	Deletions        int64  `json:"deletions"`
+	FilesCreated     int64  `json:"files_created"`
+	FilesDeleted     int64  `json:"files_deleted"`
+	FilesModified    int64  `json:"files_modified"`
+	MetadataModified int64  `json:"metadata_modified"`
+	Summary          string `json:"summary"`
 }
 
 // ManagerOption customizes a manager once its static credentials are
@@ -494,9 +501,37 @@ func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string
 			return fmt.Errorf("rsync wait: %w", waitErr)
 		}
 
-		// FIXME upstream stats don't expose file counts currently
-		// need to create a PR and leverage that
-		result.Changed = (res.Stats != nil && res.Stats.Written > 0) || (sender && countDeletions(remoteStderr.String()) > 0)
+		// The receiver-side counters are populated when this process runs
+		// the receiver (a pull). On a push the receiver is the remote system
+		// rsync, whose counters are not part of the protocol, so deletions
+		// fall back to the "deleting" lines it writes to stderr.
+		var created, deleted, modified, metadata int64
+		if res.Stats != nil {
+			created = res.Stats.FilesCreated
+			deleted = res.Stats.FilesDeleted
+			modified = res.Stats.FilesModified
+			metadata = res.Stats.MetadataModified
+		}
+		if sender && deleted == 0 {
+			deleted = countDeletions(remoteStderr.String())
+		}
+
+		result.FilesCreated = created
+		result.FilesDeleted = deleted
+		result.FilesModified = modified
+		result.MetadataModified = metadata
+		result.Files = created + modified
+		result.Deletions = deleted
+		result.Changed = created > 0 || deleted > 0 || modified > 0 || metadata > 0
+		if sender && !result.Changed && res.Stats != nil && res.Stats.Written > 0 {
+			// The sender-side stats do not expose the remote receiver's file
+			// counters, so keep the previous byte-based heuristic for pushes.
+			result.Changed = true
+		}
+		result.Summary = fmt.Sprintf(
+			"+add %d files -removed %d files ~modified %d files ~perms %d files",
+			created, deleted, modified, metadata,
+		)
 		result.Stderr = append(append([]byte{}, remoteStderr.Bytes()...), localStderr.Bytes()...)
 		return nil
 	})

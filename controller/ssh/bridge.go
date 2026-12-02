@@ -45,11 +45,16 @@ type fetchResponse struct {
 }
 
 type rsyncResponse struct {
-	ReturnCode int    `json:"return_code"`
-	Stderr     string `json:"stderr"`
-	Changed    bool   `json:"changed"`
-	Files      int64  `json:"files"`
-	Deletions  int64  `json:"deletions"`
+	ReturnCode       int    `json:"return_code"`
+	Stderr           string `json:"stderr"`
+	Changed          bool   `json:"changed"`
+	Files            int64  `json:"files"`
+	Deletions        int64  `json:"deletions"`
+	FilesCreated     int64  `json:"files_created"`
+	FilesDeleted     int64  `json:"files_deleted"`
+	FilesModified    int64  `json:"files_modified"`
+	MetadataModified int64  `json:"metadata_modified"`
+	Summary          string `json:"summary"`
 }
 
 // Bridge connects the (possibly forked) Ansible Python workers to the Go SSH
@@ -202,11 +207,16 @@ func (b *Bridge) handle(req bridgeRequest) bridgeResponse {
 			return resp
 		}
 		payload, _ := json.Marshal(rsyncResponse{
-			ReturnCode: result.ReturnCode,
-			Stderr:     base64.StdEncoding.EncodeToString(result.Stderr),
-			Changed:    result.Changed,
-			Files:      result.Files,
-			Deletions:  result.Deletions,
+			ReturnCode:       result.ReturnCode,
+			Stderr:           base64.StdEncoding.EncodeToString(result.Stderr),
+			Changed:          result.Changed,
+			Files:            result.Files,
+			Deletions:        result.Deletions,
+			FilesCreated:     result.FilesCreated,
+			FilesDeleted:     result.FilesDeleted,
+			FilesModified:    result.FilesModified,
+			MetadataModified: result.MetadataModified,
+			Summary:          result.Summary,
 		})
 		resp.OK, resp.Result = true, payload
 	default:
