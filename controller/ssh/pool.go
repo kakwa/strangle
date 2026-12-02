@@ -503,8 +503,11 @@ func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string
 
 		// The receiver-side counters are populated when this process runs
 		// the receiver (a pull). On a push the receiver is the remote system
-		// rsync, whose counters are not part of the protocol, so deletions
-		// fall back to the "deleting" lines it writes to stderr.
+		// rsync, whose counters are not part of the protocol: only deletions
+		// can be recovered, from the "deleting" lines it writes to stderr.
+		// Push creations and modifications therefore leave the counters at
+		// zero; do not infer "changed" from the sender byte counts, which are
+		// non-zero even for a no-op sync.
 		var created, deleted, modified, metadata int64
 		if res.Stats != nil {
 			created = res.Stats.FilesCreated
@@ -523,15 +526,12 @@ func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string
 		result.Files = created + modified
 		result.Deletions = deleted
 		result.Changed = created > 0 || deleted > 0 || modified > 0 || metadata > 0
-		if sender && !result.Changed && res.Stats != nil && res.Stats.Written > 0 {
-			// The sender-side stats do not expose the remote receiver's file
-			// counters, so keep the previous byte-based heuristic for pushes.
-			result.Changed = true
-		}
 		result.Summary = fmt.Sprintf(
 			"+add %d files -removed %d files ~modified %d files ~perms %d files",
 			created, deleted, modified, metadata,
 		)
+		// Keep the raw diagnostics separate from Summary; the Ansible action
+		// plugin combines both in the task output.
 		result.Stderr = append(append([]byte{}, remoteStderr.Bytes()...), localStderr.Bytes()...)
 		return nil
 	})
