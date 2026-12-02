@@ -11,7 +11,7 @@ describe('Hosts', () => {
   })
 
   const selectCollection = (name) =>
-    cy.contains('label', 'Collection').parent().find('select').select(name)
+    cy.get('nav select[aria-label="Project"]').select(name)
 
   it('lists the hosts of the default project with their details', () => {
     for (const name of ['web-01', 'web-02']) {

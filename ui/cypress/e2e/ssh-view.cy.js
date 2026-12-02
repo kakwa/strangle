@@ -11,7 +11,7 @@ describe('SSH view', () => {
   })
 
   const selectCollection = (name) =>
-    cy.contains('label', 'Collection').parent().find('select').select(name)
+    cy.get('nav select[aria-label="Project"]').select(name)
 
   it('lists the stored private keys of the project', () => {
     cy.contains('[role="tab"]', 'SSH keys').should('be.visible')

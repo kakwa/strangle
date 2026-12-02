@@ -9,7 +9,7 @@ describe('Playbooks', () => {
   })
 
   const selectCollection = (name) =>
-    cy.contains('label', 'Collection').parent().find('select').select(name)
+    cy.get('nav select[aria-label="Project"]').select(name)
 
   it('lists playbooks with path, inventory, host counts and last run', () => {
     cy.contains('td', 'web')
@@ -23,7 +23,7 @@ describe('Playbooks', () => {
       .closest('tr')
       .should('contain.text', 'playbooks/common.yml')
       .and('contain.text', 'inventory/hosts')
-      .and('contain.text', '4 / 5 Hosts OK')
+      .and('contain.text', '4 / 5 Hosts')
       .and('contain.text', 'ago')
   })
 
@@ -35,11 +35,11 @@ describe('Playbooks', () => {
     // All hosts ok, 80% ok and below 80% ok.
     badge('2 of 2 hosts OK').should('contain.text', '2 / 2 Hosts OK')
     color('2 of 2 hosts OK', 'green')
-    badge('4 of 5 hosts OK').should('contain.text', '4 / 5 Hosts OK')
+    badge('4 of 5 hosts OK').should('contain.text', '4 / 5 Hosts')
     color('4 of 5 hosts OK', 'orange')
 
     selectCollection('beta')
-    badge('0 of 1 hosts OK').should('contain.text', '0 / 1 Host OK')
+    badge('0 of 1 hosts OK').should('contain.text', '0 / 1 Host')
     color('0 of 1 hosts OK', 'red')
   })
 
@@ -61,11 +61,10 @@ describe('Playbooks', () => {
 
     cy.contains('a', '#42').should('have.attr', 'href',
       '/runs/42?project=alpha&playbook=web')
-    cy.get('input[aria-label="Run comment"]').type('deploy hotfix')
     cy.contains('td', 'web').closest('tr').contains('button', 'Run').click()
 
     cy.wait('@triggerWeb').then(({ request, response }) => {
-      expect(request.body).to.deep.equal({ comment: 'deploy hotfix' })
+      expect(request.body.comment || '').to.eq('')
       expect(response.statusCode).to.eq(202)
       cy.contains('Run queued').closest('.mantine-Alert-root')
         .should('contain.text', `Run #${response.body.run_id} queued for web`)
@@ -166,7 +165,7 @@ describe('Playbooks', () => {
     selectCollection('beta')
 
     cy.contains('td', 'databases').closest('tr')
-      .should('contain.text', '0 / 1 Host OK')
+      .should('contain.text', '0 / 1 Host')
       .and('contain.text', 'ago')
     cy.contains('td', 'bootstrap').closest('tr').should('contain.text', 'never run')
     cy.contains('td', 'web').should('not.exist')

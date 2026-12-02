@@ -12,7 +12,7 @@ describe('Tokens', () => {
   })
 
   const selectCollection = (name) =>
-    cy.contains('label', 'Collection').parent().find('select').select(name)
+    cy.get('nav select[aria-label="Project"]').select(name)
 
   it('shows the empty state with no tokens', () => {
     cy.contains('No tokens yet — create one above.')

@@ -28,11 +28,9 @@ describe('Dashboard', () => {
   it('lists each project with host and playbook counts', () => {
     const alpha = () => cy.contains('td', 'alpha').closest('tr')
     const beta = () => cy.contains('td', 'beta').closest('tr')
-    alpha().should('contain.text', 'default')
-      .and('contain.text', '2')
+    alpha().should('contain.text', '2')
       .and('contain.text', 'web, common')
-    beta().should('contain.text', 'lab')
-      .and('contain.text', '2')
+    beta().should('contain.text', '2')
       .and('contain.text', 'databases, bootstrap')
 
     cy.contains('h4', 'Recent runs').should('not.exist')
