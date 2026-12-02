@@ -596,7 +596,7 @@ function Dashboard({ data, onRefresh }) {
 
 function HostsTable({
   hosts, playbooks, playbook, onPlaybookChange, onHost,
-  match, onMatchChange, loadMore, hasMore, loading, loadingMore, listError,
+  match, onMatchChange, loadMore, hasMore, loading, loadingMore, listError, onRefresh,
 }) {
   const [search, setSearch] = useState(match)
 
@@ -619,16 +619,30 @@ function HostsTable({
   return (
     <Card withBorder style={{ overflow: 'visible' }}>
       <Group justify="space-between" mb="md" wrap="wrap">
-        <Group gap="sm" align="flex-end">
+        <Group gap="xs" align="center" wrap="wrap">
+          <Text component="label" htmlFor="hosts-playbook-select" size="sm" fw={500}>
+            Playbook
+          </Text>
           <NativeSelect
+            id="hosts-playbook-select"
             aria-label="Playbook"
-            label="Playbook"
             data={options}
             value={playbook}
             onChange={(event) => onPlaybookChange(event.currentTarget.value)}
             disabled={options.length === 0}
             style={{ minWidth: 220 }}
           />
+          {onRefresh && (
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              aria-label="Refresh hosts"
+              title="Refresh"
+              onClick={onRefresh}
+            >
+              <IconRefresh size={16} />
+            </ActionIcon>
+          )}
         </Group>
         <Input
           aria-label="Search hosts by name"
@@ -986,13 +1000,12 @@ function PlaybooksView({
 // when the initial playbook has no runs we probe the other playbooks once and
 // switch to the first one that has runs for this host. Per-task results live on
 // the run detail screen linked from each row.
-function HostDetail({ host, record, project, playbooks, runHref, onBack }) {
-  const [playbook, setPlaybook] = useState('')
+function HostDetail({ host, record, project, playbooks, runHref, onBack, initialPlaybook = '' }) {
+  const [playbook, setPlaybook] = useState(initialPlaybook || '')
   const [runs, setRuns] = useState([])
   const [error, setError] = useState(null)
-  const [manualPlaybook, setManualPlaybook] = useState(false)
+  const [manualPlaybook, setManualPlaybook] = useState(Boolean(initialPlaybook))
   const [autoChecked, setAutoChecked] = useState(false)
-  const [comment, setComment] = useState('')
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState(null)
   const [notice, setNotice] = useState(null)
@@ -1001,13 +1014,12 @@ function HostDetail({ host, record, project, playbooks, runHref, onBack }) {
   const optionsKey = options.join('\u0000')
 
   useEffect(() => {
-    setPlaybook('')
-    setManualPlaybook(false)
+    setPlaybook(initialPlaybook || '')
+    setManualPlaybook(Boolean(initialPlaybook))
     setAutoChecked(false)
-    setComment('')
     setActionError(null)
     setNotice(null)
-  }, [project, host])
+  }, [project, host, initialPlaybook])
 
   const runOnHost = async () => {
     setBusy(true)
@@ -1015,7 +1027,7 @@ function HostDetail({ host, record, project, playbooks, runHref, onBack }) {
     setNotice(null)
     try {
       const result = await triggerRun(
-        playbookHostPath(project, playbook, host, 'runs'), comment.trim(),
+        playbookHostPath(project, playbook, host, 'runs'),
       )
       setNotice(`Run #${result.run_id} queued on ${host}`)
       setRuns((current) => [{
@@ -1031,8 +1043,15 @@ function HostDetail({ host, record, project, playbooks, runHref, onBack }) {
   }
 
   useEffect(() => {
+    if (initialPlaybook && options.includes(initialPlaybook)) {
+      if (playbook !== initialPlaybook) {
+        setManualPlaybook(true)
+        setPlaybook(initialPlaybook)
+      }
+      return
+    }
     if (!playbook && options.length > 0) setPlaybook(options[0])
-  }, [optionsKey, playbook])
+  }, [optionsKey, playbook, initialPlaybook])
 
   useEffect(() => {
     setRuns([])
@@ -1116,31 +1135,23 @@ function HostDetail({ host, record, project, playbooks, runHref, onBack }) {
         <Tabs.Panel value="runs" pt="md">
           <Card withBorder>
             <Group justify="space-between" mb="sm" wrap="wrap">
-              <Group gap="sm" align="flex-end" wrap="wrap">
-                <NativeSelect
-                  aria-label="Playbook"
-                  label="Playbook"
-                  data={options}
-                  value={playbook}
-                  onChange={(event) => {
-                    setPlaybook(event.currentTarget.value)
-                    setManualPlaybook(true)
-                  }}
-                  style={{ minWidth: 220 }}
-                />
-                <Input
-                  aria-label="Run comment"
-                  placeholder="Comment (optional)"
-                  value={comment}
-                  onChange={(event) => setComment(event.currentTarget.value)}
-                  style={{ width: 200 }}
-                />
+              <Group gap="xs" align="center" wrap="wrap">
+                <Title order={5}>Playbook runs</Title>
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  aria-label="Refresh host runs"
+                  title="Refresh"
+                  onClick={() => setRefreshKey((n) => n + 1)}
+                >
+                  <IconRefresh size={16} />
+                </ActionIcon>
               </Group>
               <Button
                 aria-label={`Run ${playbook} on ${host}`}
                 size="sm"
                 variant="light"
-                color="green"
+                color="blue"
                 leftSection={<IconPlayerPlay size={14} />}
                 loading={busy}
                 disabled={!playbook}
@@ -2043,6 +2054,8 @@ function sectionFromPath(pathname) {
 
 function HostDetailRoute({ hosts, project, playbooks, runHref, loading, onBack }) {
   const { host } = useParams()
+  const [params] = useSearchParams()
+  const initialPlaybook = params.get('playbook') || ''
   if (loading) {
     return <Center py="xl"><Loader /></Center>
   }
@@ -2062,6 +2075,7 @@ function HostDetailRoute({ hosts, project, playbooks, runHref, loading, onBack }
       playbooks={playbooks}
       runHref={runHref}
       onBack={onBack}
+      initialPlaybook={initialPlaybook}
     />
   )
 }
@@ -2382,6 +2396,7 @@ function AppInner({ onLogout }) {
                   listError={hostsPage.error}
                   loading={hostsPage.loading || !scopeLoaded}
                   loadingMore={hostsPage.loadingMore}
+                  onRefresh={refreshData}
                 />
               }
             />

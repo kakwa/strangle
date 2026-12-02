@@ -6,9 +6,6 @@ describe('Host detail', () => {
     cy.login()
   })
 
-  const selectPlaybook = (name) =>
-    cy.contains('label', 'Playbook').parent().find('select').select(name)
-
   it('renders runs for the selected playbook and the host facts', () => {
     cy.intercept(
       'GET',
@@ -69,10 +66,9 @@ describe('Host detail', () => {
     ).as('triggerHostRun')
     cy.visit('/hosts/web-01?project=alpha')
 
-    cy.get('input[aria-label="Run comment"]').type('one host')
     cy.contains('button', 'Run on this host').click()
     cy.wait('@triggerHostRun').then(({ request, response }) => {
-      expect(request.body).to.deep.equal({ comment: 'one host' })
+      expect(request.body.comment || '').to.eq('')
       expect(response.statusCode).to.eq(202)
       expect(response.body.limit).to.eq('web-01')
       cy.contains('Run queued').closest('.mantine-Alert-root')
@@ -82,19 +78,12 @@ describe('Host detail', () => {
     })
   })
 
-  it('refetches runs when another playbook is selected', () => {
-    cy.intercept(
-      'GET',
-      '/api/v1/projects/alpha/playbooks/*/hosts/web-01/runs?limit=10',
-    ).as('hostRuns')
-    cy.visit('/hosts/web-01?project=alpha')
-    cy.wait('@hostRuns')
-    cy.get('table').contains('td', '#3')
-
-    selectPlaybook('common')
-    cy.wait('@hostRuns')
-    cy.get('table').contains('td', '#1')
-    cy.get('table').contains('td', '#3').should('not.exist')
+  it('shows runs for the playbook selected in the URL', () => {
+    cy.intercept('GET', '/api/v1/projects/alpha/playbooks/common/hosts/web-01/runs*').as('commonRuns')
+    cy.visit('/hosts/web-01?project=alpha&playbook=common')
+    cy.wait('@commonRuns')
+    cy.contains('td', '#1')
+    cy.contains('td', '#3').should('not.exist')
   })
 
   it('auto-selects the first playbook with runs for the host', () => {
@@ -105,7 +94,6 @@ describe('Host detail', () => {
     cy.visit('/hosts/adhoc-01?project=beta')
     cy.wait('@bootstrapRuns')
 
-    cy.contains('label', 'Playbook').parent().find('select').should('have.value', 'bootstrap')
     cy.get('table').contains('td', '#5')
     cy.get('table').contains('td', 'changed')
   })
