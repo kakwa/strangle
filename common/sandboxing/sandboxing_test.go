@@ -13,10 +13,12 @@ import (
 )
 
 const (
-	helperManifestEnv = "STRANGLE_SANDBOX_TEST_MANIFEST"
-	helperProjectEnv  = "STRANGLE_SANDBOX_TEST_COLLECTION"
-	helperNeighborEnv = "STRANGLE_SANDBOX_TEST_NEIGHBOR"
-	helperScratchEnv  = "STRANGLE_SANDBOX_TEST_SCRATCH"
+	helperManifestEnv  = "STRANGLE_SANDBOX_TEST_MANIFEST"
+	helperProjectEnv   = "STRANGLE_SANDBOX_TEST_COLLECTION"
+	helperNeighborEnv  = "STRANGLE_SANDBOX_TEST_NEIGHBOR"
+	helperScratchEnv   = "STRANGLE_SANDBOX_TEST_SCRATCH"
+	helperAllowedEnv   = "STRANGLE_SANDBOX_TEST_EXEC_ALLOWED"
+	helperForbiddenEnv = "STRANGLE_SANDBOX_TEST_EXEC_FORBIDDEN"
 )
 
 // TestSandboxHelperProcess is run as a child process by TestLandlockIsolation.
@@ -54,9 +56,39 @@ func TestSandboxHelperProcess(t *testing.T) {
 		fmt.Println("cannot write to scratch:", err)
 		return
 	}
+	// Execution: an allow-listed binary must run (its exit status may be
+	// non-zero, but it must not be denied), and a binary outside the allow
+	// list must be denied by Landlock.
+	if allowed := os.Getenv(helperAllowedEnv); allowed != "" {
+		cmd := exec.Command(allowed)
+		cmd.Stdin = strings.NewReader("") // do not let exec open /dev/null
+		if err := cmd.Run(); err != nil && isPermissionDenied(err) {
+			fmt.Println("allowed binary denied:", err)
+			return
+		}
+	}
+	if forbidden := os.Getenv(helperForbiddenEnv); forbidden != "" {
+		cmd := exec.Command(forbidden)
+		cmd.Stdin = strings.NewReader("")
+		if err := cmd.Run(); !isPermissionDenied(err) {
+			fmt.Println("non-allow-listed binary executable:", err)
+			return
+		}
+	}
 	fmt.Println("ok")
 	// Avoid the test harness's PASS line; the parent compares exact output.
 	os.Exit(0)
+}
+
+// isPermissionDenied reports whether err carries a kernel access denial.
+// Landlock denials surface as EACCES ("permission denied"); older kernels or
+// other LSMs may report EPERM ("operation not permitted").
+func isPermissionDenied(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "permission denied") || strings.Contains(msg, "operation not permitted")
 }
 
 func TestLandlockIsolation(t *testing.T) {
@@ -102,12 +134,48 @@ func TestLandlockIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Pick an allow-listed binary (first existing exec rule) and a binary
+	// that exists but is not allow-listed (for the exec-denied check).
+	allowed, forbidden := "", ""
+	for _, r := range m.Rules {
+		if r.Mode == ModeExec {
+			if _, err := os.Stat(r.Path); err == nil {
+				allowed = r.Path
+				break
+			}
+		}
+	}
+	allowSet := map[string]bool{}
+	for _, r := range m.Rules {
+		if r.Mode == ModeExec {
+			allowSet[r.Path] = true
+			if resolved, err := filepath.EvalSymlinks(r.Path); err == nil {
+				allowSet[resolved] = true
+			}
+		}
+	}
+	for _, c := range []string{"/usr/bin/ls", "/bin/ls", "/usr/bin/find", "/bin/find"} {
+		if _, err := os.Stat(c); err != nil {
+			continue
+		}
+		resolved := c
+		if r, err := filepath.EvalSymlinks(c); err == nil {
+			resolved = r
+		}
+		if !allowSet[c] && !allowSet[resolved] {
+			forbidden = c
+			break
+		}
+	}
+
 	cmd := exec.Command(os.Args[0], "-test.run=^TestSandboxHelperProcess$")
 	cmd.Env = append(os.Environ(),
 		helperManifestEnv+"="+mPath,
 		helperProjectEnv+"="+project,
 		helperNeighborEnv+"="+neighbor,
 		helperScratchEnv+"="+scratch,
+		helperAllowedEnv+"="+allowed,
+		helperForbiddenEnv+"="+forbidden,
 	)
 	// Only the helper's stdout carries the verdict: it prints exactly one of
 	// the "cannot ..."/"can ..."/"ok" lines above. Under -cover the re-run
@@ -215,6 +283,32 @@ func TestBuildKeepsProjectsReadOnly(t *testing.T) {
 		}
 		if r.Mode == ModeRW && strings.HasPrefix(r.Path, collDir+string(filepath.Separator)) {
 			t.Errorf("unexpected writable path inside project: %q", r.Path)
+		}
+	}
+}
+
+func TestBuildEtcAllow(t *testing.T) {
+	projectDir := t.TempDir()
+	project := cfg.ProjectConfig{
+		Name: "home", Path: projectDir, WorkingDir: projectDir,
+	}
+	manifests, err := Build(cfg.SandboxConfig{
+		Enabled:  true,
+		EtcAllow: []string{"machine-id", "/etc/ssl/certs"},
+	}, []cfg.ProjectConfig{project}, filepath.Join(t.TempDir(), "server.yml"), filepath.Join(t.TempDir(), "project.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes := map[string]string{}
+	for _, r := range manifests["home"].Rules {
+		modes[r.Path] = r.Mode
+	}
+	// Relative entries resolve under /etc; absolute entries pass through.
+	// Neither path exists in a container, so the rules must still be
+	// present (marked ignore-missing) and read-only.
+	for _, p := range []string{"/etc/machine-id", "/etc/ssl/certs"} {
+		if modes[p] != ModeRO {
+			t.Errorf("rule for %q = %q, want %q", p, modes[p], ModeRO)
 		}
 	}
 }

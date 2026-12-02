@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -359,9 +360,21 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 			return fmt.Errorf("%w: ansible-playbook exited with code %d",
 				ErrSSHConnection, result.ExitCode)
 		}
-		return fmt.Errorf("ansible-playbook exited with code %d", result.ExitCode)
+		return playbookError(result)
 	}
 	return nil
+}
+
+// playbookError renders a non-zero exit code together with the tail of the
+// display output, so the failure is diagnosable from the returned error
+// alone. The tail is empty when nothing was displayed (e.g. the run died
+// before producing output).
+func playbookError(result Result) error {
+	tail := strings.TrimSpace(result.DisplayTail)
+	if tail == "" {
+		return fmt.Errorf("ansible-playbook exited with code %d", result.ExitCode)
+	}
+	return fmt.Errorf("ansible-playbook exited with code %d; last output:\n%s", result.ExitCode, tail)
 }
 
 // logTaskEvents emits one structured event per task. Ansible reports one

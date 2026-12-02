@@ -29,6 +29,10 @@ rejected.
 | `auth.token`                      | —            | Static hook-only token (`Bearer` or `X-Strangle-Token`)                                                                                     |
 | `auth.cli_token`                  | —            | User token used by the CLI; override with `--token`                                                                                         |
 | `sandbox.enabled`                 | `false`      | Landlock isolation, one worker set per project                                                                                           |
+| `sandbox.read_only`               | —            | Extra absolute paths every sandboxed worker may read                                                                                     |
+| `sandbox.writable`                | —            | Extra absolute paths a sandboxed worker may write; project directories stay read-only                                                     |
+| `sandbox.exec_allow`              | —            | Extra binaries a sandboxed worker may execute on localhost (defaults: sh wrapper, mkdir, rm, chmod, sudo, python3)                          |
+| `sandbox.etc_allow`               | —            | Extra `/etc` entries a sandboxed worker may read, beyond the default set                                                                  |
 | `retention.interval`              | `1h`         | Prune cadence when `max_age`/`max_count` is set                                                                                             |
 | `retention.max_age` / `max_count` | —            | Delete finished runs older than the duration / beyond the newest N per project                                                           |
 | `host_cleanup.interval`           | `1h`         | Stale-host cleanup cadence when `delay` is set                                                                                              |
@@ -58,6 +62,29 @@ playbooks cannot read another project's credentials. The policy is
 best-effort Landlock — kernels without support log a warning and run without
 isolation. The [validation project](../tests/sandbox/validate/README.md)
 checks it from inside a worker.
+
+The per-worker policy, in full:
+
+- **Reads** are limited to the project's checkout and working directory,
+  `/usr`, the strangle binary's directory, a small `/etc` set (`passwd`,
+  `group`, `hosts`, `resolv.conf`, `nsswitch.conf`, `services`, `protocols`,
+  `localtime`, `sudoers`, `sudoers.d` and `ssl`), the SSH/certificate paths
+  the project configures, and `sandbox.read_only`. Everything else under
+  `/etc` is denied; extend it with `sandbox.etc_allow`.
+- **Writes** go only to the worker's private scratch directory (Ansible temp
+  files, HOME and cache are redirected into it) and its per-project runtime
+  directory, plus `sandbox.writable`. The project checkout is never writable.
+- **Execution** is denied everywhere except an allow list: the `/bin/sh`
+  wrapper, `mkdir`, `rm`, `chmod`, `sudo` and the local `python3`
+  interpreters (the versioned ones included, because interpreter discovery
+  may pick a different one than `/usr/bin/python3` points at). Commands that
+  a playbook runs on `localhost` need an entry in `sandbox.exec_allow` — and
+  so do the interpreters of scripts they invoke through a shebang (e.g.
+  `pvesh` runs under `/usr/bin/perl`). A `become: true` task on localhost
+  inherits the sandbox, so the privilege escalation itself is confined too.
+
+A denied execution surfaces as a task failure (the command exits with
+"permission denied"); a denied write fails the task that performs it.
 
 ## UI authentication
 

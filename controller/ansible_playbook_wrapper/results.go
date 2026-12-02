@@ -35,13 +35,15 @@ type HostSummary struct {
 
 // Result is the outcome of a playbook run. ExitCode comes from the process;
 // Hosts, Tasks, Errors and Facts come from Python objects recorded by the
-// callbacks.
+// callbacks. DisplayTail holds the tail of the display output so a failed
+// run can be diagnosed without the full transcript.
 type Result struct {
-	ExitCode int                        `json:"exit_code"`
-	Facts    map[string]json.RawMessage `json:"facts,omitempty"`
-	Hosts    []HostSummary              `json:"hosts,omitempty"`
-	Tasks    []TaskResult               `json:"tasks,omitempty"`
-	Errors   []store.PlaybookLog        `json:"errors,omitempty"`
+	ExitCode    int                        `json:"exit_code"`
+	DisplayTail string                     `json:"display_tail,omitempty"`
+	Facts       map[string]json.RawMessage `json:"facts,omitempty"`
+	Hosts       []HostSummary              `json:"hosts,omitempty"`
+	Tasks       []TaskResult               `json:"tasks,omitempty"`
+	Errors      []store.PlaybookLog        `json:"errors,omitempty"`
 }
 
 // readResults converts the task results, per-host recap and playbook-level

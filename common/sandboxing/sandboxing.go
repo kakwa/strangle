@@ -2,7 +2,8 @@
 //
 // A sandboxed worker is pinned to one project: it may read that
 // project's files and the system paths Ansible/Python need, but not its
-// siblings' files or credentials. Ansible writes go to a private scratch
+// siblings' files or credentials. Execution is denied everywhere except on
+// an explicit allow list, and writes are limited to a private scratch
 // directory; the project checkout stays read-only.
 //
 // Landlock is Linux-only and depends on kernel support. A policy is applied
@@ -21,12 +22,15 @@ import (
 
 	"github.com/kakwa/strangle/config"
 	"github.com/landlock-lsm/go-landlock/landlock"
+	ll "github.com/landlock-lsm/go-landlock/landlock/syscall"
 )
 
-// Rule modes. "ro" grants read/execute, "rw" grants read and write.
+// Rule modes. "ro" grants read access without execute, "exec" grants read
+// and execute, and "rw" grants read, write and execute.
 const (
-	ModeRO = "ro"
-	ModeRW = "rw"
+	ModeRO   = "ro"
+	ModeExec = "exec"
+	ModeRW   = "rw"
 )
 
 // Rule kinds. Landlock needs different rules for file hierarchies and
@@ -113,16 +117,31 @@ func Apply(m Manifest) error {
 		var rule landlock.FSRule
 		switch r.Mode {
 		case ModeRO:
+			// Read without execute: the hierarchies stay readable, but
+			// nothing under them may run. Execution is granted per binary
+			// by the "exec" rules only. Directory access rights are
+			// rejected by the kernel on regular files, so files get the
+			// file-only set.
 			if r.Kind == KindDir {
-				rule = landlock.RODirs(r.Path)
+				rule = landlock.PathAccess(ll.AccessFSReadFile|ll.AccessFSReadDir, r.Path)
 			} else {
-				rule = landlock.ROFiles(r.Path)
+				rule = landlock.PathAccess(ll.AccessFSReadFile, r.Path)
+			}
+		case ModeExec:
+			if r.Kind == KindDir {
+				rule = landlock.PathAccess(ll.AccessFSReadFile|ll.AccessFSReadDir|ll.AccessFSExecute, r.Path)
+			} else {
+				rule = landlock.PathAccess(ll.AccessFSReadFile|ll.AccessFSExecute, r.Path)
 			}
 		case ModeRW:
+			// Scratch stays fully executable: Ansible writes temporary
+			// module scripts there and runs them. A single writable file
+			// gets the file-only set: directory rights are rejected by
+			// the kernel on non-directory paths (RWFiles would fail).
 			if r.Kind == KindDir {
 				rule = landlock.RWDirs(r.Path)
 			} else {
-				rule = landlock.RWFiles(r.Path)
+				rule = landlock.PathAccess(ll.AccessFSReadFile|ll.AccessFSWriteFile|ll.AccessFSExecute, r.Path)
 			}
 		default:
 			return fmt.Errorf("unknown sandbox rule mode %q for %q", r.Mode, r.Path)
@@ -152,11 +171,12 @@ func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, pro
 	if err != nil {
 		return nil, err
 	}
-	system := systemPaths()
+	read := defaultReadPaths()
+	exec := defaultExecPaths()
 
 	out := make(map[string]Manifest, len(projects))
 	for _, t := range projects {
-		m, err := buildManifest(conf, t, serverAbs, collAbs, system)
+		m, err := buildManifest(conf, t, projects, serverAbs, collAbs, read, exec)
 		if err != nil {
 			return nil, err
 		}
@@ -187,6 +207,17 @@ func (b *manifestBuilder) addRO(path string) {
 	b.add(Rule{Path: p, Mode: ModeRO, Kind: kind, IgnoreMissing: true})
 }
 
+func (b *manifestBuilder) addExec(path string) {
+	p, kind, err := normalize(path, KindFile)
+	if err != nil {
+		return
+	}
+	// A missing binary must not break the worker: a default that is absent
+	// on this system is harmless, and a missing configured binary is a
+	// playbook problem that fails where it matters.
+	b.add(Rule{Path: p, Mode: ModeExec, Kind: kind, IgnoreMissing: true})
+}
+
 func (b *manifestBuilder) addRW(path string, roots ...string) {
 	p, kind, err := normalize(path, KindFile)
 	if err != nil || pathInsideAny(p, roots...) {
@@ -197,23 +228,48 @@ func (b *manifestBuilder) addRW(path string, roots ...string) {
 	b.add(Rule{Path: p, Mode: ModeRW, Kind: kind})
 }
 
-func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, serverAbs, collAbs string, system []string) (Manifest, error) {
+func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.ProjectConfig, serverAbs, collAbs string, read, exec []string) (Manifest, error) {
 	b := &manifestBuilder{
 		manifest: Manifest{Project: t.Name},
 		seen:     map[string]bool{},
 	}
-	for _, p := range system {
+	for _, p := range read {
 		b.addRO(p)
 	}
 	b.addRO(serverAbs)
 	b.addRO(collAbs)
-	b.addRO(t.Path)
-	b.addRO(t.WorkingDir)
+	projectRoots := make([]string, 0, len(projects)*2)
+	for _, proj := range projects {
+		b.addRO(proj.Path)
+		b.addRO(proj.WorkingDir)
+		projectRoots = append(projectRoots, proj.Path, proj.WorkingDir)
+	}
 	for _, p := range conf.ReadOnly {
 		b.addRO(p)
 	}
+	for _, p := range conf.EtcAllow {
+		b.addRO(resolveEtc(p))
+	}
+	for _, p := range exec {
+		b.addExec(p)
+	}
+	for _, p := range conf.ExecAllow {
+		b.addExec(p)
+	}
+	if _, err := os.Stat("/dev/null"); err == nil {
+		b.addRW("/dev/null")
+	}
+	if _, err := os.Stat("/var/tmp"); err == nil {
+		b.addRW("/var/tmp")
+	}
+	if _, err := os.Stat("/tmp"); err == nil {
+		b.addRW("/tmp")
+	}
+	if _, err := os.Stat("/dev/shm"); err == nil {
+		b.addRW("/dev/shm")
+	}
 	for _, p := range conf.Writable {
-		b.addRW(p, t.Path, t.WorkingDir)
+		b.addRW(p, projectRoots...)
 	}
 	if err := b.addSSHPaths(t); err != nil {
 		return Manifest{}, err
@@ -243,18 +299,134 @@ func (b *manifestBuilder) addSSHPaths(t cfg.ProjectConfig) error {
 	return nil
 }
 
-// systemPaths are the hierarchies needed by the Go/Python/Ansible runtime.
-// They are shared, read-only and never include user projects.
-func systemPaths() []string {
+// defaultReadPaths are the hierarchies the Go/Python/Ansible runtime needs
+// to read without being able to execute anything under them. /usr carries
+// the interpreters, libraries and Ansible itself; the limited /etc set
+// carries what local name, service, time and privilege resolution needs.
+// Everything else under /etc stays denied.
+func defaultReadPaths() []string {
 	candidates := []string{
-		"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/proc", "/dev", "/opt",
+		"/usr",
+		"/proc",
+		"/etc/passwd",
+		"/etc/group",
+		"/etc/hosts",
+		"/etc/resolv.conf",
+		"/etc/nsswitch.conf",
+		"/etc/services",
+		"/etc/protocols",
+		"/etc/localtime",
+		"/etc/ld.so.cache",
+		"/etc/ssl",
 	}
+	candidates = append(candidates, pythonSiteCustomizes()...)
 	if exe, err := os.Executable(); err == nil {
 		candidates = append(candidates, filepath.Dir(exe))
 	}
-	out := make([]string, 0, len(candidates))
+	return existing(candidates)
+}
+
+// pythonSiteCustomizes returns the sitecustomize.py paths under /etc/pythonN.M/
+// for any versioned python interpreter present on the system.
+func pythonSiteCustomizes() []string {
+	var out []string
+	entries, err := os.ReadDir("/etc")
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() {
+			continue
+		}
+		if strings.HasPrefix(name, "python3.") && allDigits(strings.TrimPrefix(name, "python3.")) {
+			out = append(out, filepath.Join("/etc", name, "sitecustomize.py"))
+		}
+	}
+	return out
+}
+
+// resolveEtc maps an etc_allow entry to a path: absolute paths pass through,
+// relative entries resolve under /etc.
+func resolveEtc(p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join("/etc", p)
+}
+
+// defaultExecPaths are the binaries the local Ansible machinery itself
+// executes: the /bin/sh wrapper for local tasks, temp-directory management,
+// become, and the python3 interpreters. Commands that playbooks run on
+// localhost need their own entries in the configuration's exec allow list,
+// and so do the interpreters of scripts they invoke through a shebang.
+func defaultExecPaths() []string {
+	candidates := []string{
+		"/bin/sh",
+		"/usr/bin/env",
+		"/usr/sbin/ldconfig",
+		"/usr/bin/ld",
+		"/usr/sbin/ip",
+		"/usr/sbin/ifconfig",
+		"/usr/sbin/route",
+	}
+	candidates = append(candidates, pythonInterpreters()...)
+	return existing(candidates)
+}
+
+// pythonInterpreters returns the python3 binaries interpreter discovery may
+// exec: python3 itself and any versioned interpreter (python3.N[.N]) the
+// system ships. Ansible's default interpreter discovery tries the versioned
+// candidates first, so a machine's highest interpreter must be allowed even
+// though /usr/bin/python3 points at another one.
+func pythonInterpreters() []string {
+	var out []string
+	for _, dir := range []string{"/usr/local/bin", "/usr/bin"} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() {
+				continue
+			}
+			if name == "python3" {
+				out = append(out, filepath.Join(dir, name))
+				continue
+			}
+			if strings.HasPrefix(name, "python3.") && allDigits(strings.TrimPrefix(name, "python3.")) {
+				out = append(out, filepath.Join(dir, name))
+			}
+		}
+	}
+	return out
+}
+
+// allDigits reports whether s is one or more dot-separated numeric parts
+// (e.g. "14" or "14.1"), so python3.14 counts and python3.14-config does not.
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, part := range strings.Split(s, ".") {
+		if part == "" {
+			return false
+		}
+		for _, c := range part {
+			if c < '0' || c > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// existing keeps the candidates that exist on this system, deduplicated.
+func existing(paths []string) []string {
+	out := make([]string, 0, len(paths))
 	seen := map[string]bool{}
-	for _, p := range candidates {
+	for _, p := range paths {
 		if _, err := os.Stat(p); err != nil || seen[p] {
 			continue
 		}

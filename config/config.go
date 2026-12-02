@@ -174,8 +174,9 @@ func (r RetentionConfig) Enabled() bool {
 }
 
 // SandboxConfig controls Landlock isolation between projects. It is
-// opt-in because a sandboxed worker can only read its own project and the
-// system paths needed by Ansible/Python.
+// opt-in because a sandboxed worker can only read its own project, a
+// limited set of system paths (/usr plus a default /etc set) and the paths
+// listed below; execution is denied except for an allow list.
 type SandboxConfig struct {
 	// Enabled turns on per-project workers and Landlock enforcement.
 	Enabled bool `yaml:"enabled,omitempty"`
@@ -185,6 +186,18 @@ type SandboxConfig struct {
 	// Writable lists additional absolute paths a sandboxed worker may write
 	// to. Project directories stay read-only regardless of this list.
 	Writable []string `yaml:"writable,omitempty"`
+	// ExecAllow lists absolute paths a sandboxed worker may execute. By
+	// default only the binaries the local Ansible machinery needs itself
+	// are allowed (the sh wrapper, mkdir/rm/chmod, sudo and the local
+	// python3 interpreters). Add the commands playbooks run on localhost
+	// here; the interpreters of scripts they invoke need entries too
+	// (e.g. /usr/bin/perl for pvesh).
+	ExecAllow []string `yaml:"exec_allow,omitempty"`
+	// EtcAllow lists files and directories under /etc a sandboxed worker
+	// may read, beyond the default set (passwd, group, hosts, resolv.conf,
+	// nsswitch.conf, services, protocols, localtime, sudoers, sudoers.d
+	// and ssl). Entries may be relative to /etc or absolute paths.
+	EtcAllow []string `yaml:"etc_allow,omitempty"`
 }
 
 // AuthConfig holds the two independent credentials read from server.yml.

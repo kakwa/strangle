@@ -160,8 +160,8 @@ func TestProjectResources(t *testing.T) {
 		t.Fatalf("GET project: status = %d, body %s", rec.Code, rec.Body.String())
 	}
 	var detail struct {
-		Name      string         `json:"name"`
-		Playbooks []playbookInfo `json:"playbooks"`
+		Name      string            `json:"name"`
+		Playbooks []playbookInfo    `json:"playbooks"`
 		Links     map[string]string `json:"links"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {

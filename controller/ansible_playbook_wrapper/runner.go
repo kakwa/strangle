@@ -379,7 +379,7 @@ func run(dir string, args []string) (result Result, err error) {
 	ret := main.CallObject(nil)
 	if ret == nil {
 		if !cpy.PyErr_ExceptionMatches(cpy.PyExc_SystemExit) {
-			return Result{}, pythonError("ansible: playbook run failed")
+			return Result{DisplayTail: displayTail(buf)}, pythonError("ansible: playbook run failed")
 		}
 
 		exc := cpy.PyErr_GetRaisedException()
@@ -410,8 +410,44 @@ func run(dir string, args []string) (result Result, err error) {
 	// the conversion and avoids any dependency on the display output.
 	result.Hosts, result.Tasks, result.Errors = readResults()
 	result.Facts = readFacts()
+	result.DisplayTail = displayTail(buf)
 
 	return result, err
+}
+
+// displayTail returns the last 4 KiB of the run's display output, as captured
+// by the buffer installed over sys.stdout/sys.stderr. It is used only to
+// explain failed runs: the full transcript is never retained.
+func displayTail(buf *cpy.PyObject) string {
+	if buf == nil {
+		return ""
+	}
+	// buf is the TextIOWrapper installed as sys.stdout; its underlying
+	// _StrangleBuffer (the "buffer" attribute) exposes getvalue().
+	underlying := buf.GetAttrString("buffer")
+	if underlying == nil {
+		cpy.PyErr_Clear()
+		return ""
+	}
+	defer underlying.DecRef()
+	gv := underlying.GetAttrString("getvalue")
+	if gv == nil {
+		cpy.PyErr_Clear()
+		return ""
+	}
+	defer gv.DecRef()
+	text := gv.CallObject(nil)
+	if text == nil {
+		cpy.PyErr_Clear()
+		return ""
+	}
+	defer text.DecRef()
+	s := cpy.PyUnicode_AsUTF8(text)
+	const maxTail = 4096
+	if len(s) > maxTail {
+		s = s[len(s)-maxTail:]
+	}
+	return s
 }
 
 // pyString renders s as a Python string literal. Go's quoting uses only

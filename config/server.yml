@@ -57,15 +57,30 @@ auth_disable: true
 #   cli_token: st_...      # user API token used by the CLI subcommands
 
 # Landlock sandboxing between projects. When enabled, each project gets
-# its own workers: its checkout is read-only and Ansible writes go to a
-# private scratch directory. See docs/configuration.md.
-# sandbox:
-#   enabled: true
-#   # Optional extra paths shared by all sandboxed workers:
-#   # read_only:
-#   #   - /usr/local/share/roles
-#   # writable:
-#   #   - /var/cache/strangle
+# its own workers: its checkout is read-only, Ansible writes go to a
+# private scratch directory, reads are limited to the project, /usr and a
+# small /etc set, and only allow-listed binaries may be executed.
+# See docs/configuration.md.
+sandbox:
+  enabled: true
+  # Extra paths every sandboxed worker may read (and write, below):
+  #read_only:
+  #   - /opt/enterprise/stuff
+  # writable:
+  #   - /var/cache/strangle
+  # Binaries workers may execute on localhost, beyond the defaults (the sh
+  # wrapper, mkdir, rm, chmod, sudo and the local python3 interpreters).
+  # Commands playbooks delegate to localhost need an entry here, and so do
+  # the interpreters of the scripts they run (pvesh is perl):
+  # exec_allow:
+  #   - /usr/bin/pvesh
+  #   - /usr/bin/perl
+  # Extra files or directories under /etc workers may read, beyond the
+  # defaults (passwd, group, hosts, resolv.conf, nsswitch.conf, services,
+  # protocols, localtime, sudoers, sudoers.d and ssl). Relative entries
+  # resolve under /etc:
+  # etc_allow:
+  #   - machine-id
 
 # Run-history retention. Disabled until max_age or max_count is set. Both
 # limits may be combined: a finished run is purged when either selects it.
