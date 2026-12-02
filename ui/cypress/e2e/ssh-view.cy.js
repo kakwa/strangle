@@ -6,12 +6,10 @@ describe('SSH view', () => {
   beforeEach(() => {
     cy.login()
     cy.request('POST', '/api/v1/_mock/reset-hostkeys')
-    cy.visit('/ssh?org=default&project=alpha')
+    cy.visit('/ssh?project=alpha')
     cy.contains('h4', 'SSH').should('be.visible')
   })
 
-  const selectOrg = (name) =>
-    cy.get('nav select[aria-label="Organization"]').select(name)
   const selectCollection = (name) =>
     cy.contains('label', 'Collection').parent().find('select').select(name)
 
@@ -23,7 +21,7 @@ describe('SSH view', () => {
   })
 
   it('stores a new private key', () => {
-    cy.intercept('POST', '/api/v1/orgs/default/projects/alpha/ssh-keys').as('storeKey')
+    cy.intercept('POST', '/api/v1/projects/alpha/ssh-keys').as('storeKey')
     cy.get('input[aria-label="Key name"]').type('web')
     cy.get('textarea[aria-label="Private key material"]').type('mock-web-material')
     cy.contains('button', 'Store key').click()
@@ -39,7 +37,7 @@ describe('SSH view', () => {
   })
 
   it('stores a key with a passphrase', () => {
-    cy.intercept('POST', '/api/v1/orgs/default/projects/alpha/ssh-keys').as('storeKey')
+    cy.intercept('POST', '/api/v1/projects/alpha/ssh-keys').as('storeKey')
     cy.get('input[aria-label="Key name"]').type('bastion')
     cy.get('input[aria-label="Key passphrase"]').type('s3cret')
     cy.get('textarea[aria-label="Private key material"]').type('mock-bastion-material')
@@ -51,7 +49,7 @@ describe('SSH view', () => {
   })
 
   it('deletes a stored private key', () => {
-    cy.intercept('DELETE', '/api/v1/orgs/default/projects/alpha/ssh-keys/deploy').as('deleteKey')
+    cy.intercept('DELETE', '/api/v1/projects/alpha/ssh-keys/deploy').as('deleteKey')
     cy.contains('tr', 'deploy').contains('button', 'Delete').click()
     cy.wait('@deleteKey').then(({ response }) => {
       expect(response.statusCode).to.eq(204)
@@ -63,7 +61,7 @@ describe('SSH view', () => {
   it('approves a host key with a PATCH JSON-Patch document', () => {
     cy.intercept(
       'PATCH',
-      '/api/v1/orgs/default/projects/alpha/hosts/10.0.1.10',
+      '/api/v1/projects/alpha/hosts/10.0.1.10',
     ).as('approveKey')
     cy.contains('[role="tab"]', 'Host keys').click()
     cy.contains('td', '10.0.1.10')
@@ -83,7 +81,7 @@ describe('SSH view', () => {
     // The decision leaves the list: the tab reloads and the row is gone.
     cy.contains('tr', '10.0.1.10').should('not.exist')
     cy.contains('No host keys awaiting a decision')
-    cy.request('/api/v1/orgs/default/projects/alpha/hostkeys').then(({ body }) => {
+    cy.request('/api/v1/projects/alpha/hostkeys').then(({ body }) => {
       expect(body.data).to.have.length(0)
     })
   })
@@ -91,9 +89,8 @@ describe('SSH view', () => {
   it('rejects a key of another project through its own scope', () => {
     cy.intercept(
       'PATCH',
-      '/api/v1/orgs/lab/projects/beta/hosts/10.0.2.20',
+      '/api/v1/projects/beta/hosts/10.0.2.20',
     ).as('rejectKey')
-    selectOrg('lab')
     selectCollection('beta')
     cy.contains('[role="tab"]', 'Host keys').click()
     cy.contains('td', '10.0.2.20')

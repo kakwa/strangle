@@ -4,12 +4,10 @@
 describe('Playbooks', () => {
   beforeEach(() => {
     cy.login()
-    cy.visit('/playbooks?org=default&project=alpha')
+    cy.visit('/playbooks?project=alpha')
     cy.contains('h4', 'Playbooks').should('be.visible')
   })
 
-  const selectOrg = (name) =>
-    cy.get('nav select[aria-label="Organization"]').select(name)
   const selectCollection = (name) =>
     cy.contains('label', 'Collection').parent().find('select').select(name)
 
@@ -40,7 +38,6 @@ describe('Playbooks', () => {
     badge('4 of 5 hosts OK').should('contain.text', '4 / 5 Hosts OK')
     color('4 of 5 hosts OK', 'orange')
 
-    selectOrg('lab')
     selectCollection('beta')
     badge('0 of 1 hosts OK').should('contain.text', '0 / 1 Host OK')
     color('0 of 1 hosts OK', 'red')
@@ -48,7 +45,7 @@ describe('Playbooks', () => {
 
   it('links playbook names to the filtered hosts page', () => {
     cy.contains('a', 'web')
-      .should('have.attr', 'href', '/hosts?org=default&project=alpha&playbook=web')
+      .should('have.attr', 'href', '/hosts?project=alpha&playbook=web')
       .click()
 
     cy.location('pathname').should('eq', '/hosts')
@@ -59,11 +56,11 @@ describe('Playbooks', () => {
   it('triggers a playbook run and links to the run details', () => {
     cy.intercept(
       'POST',
-      '/api/v1/orgs/default/projects/alpha/playbooks/web/runs',
+      '/api/v1/projects/alpha/playbooks/web/runs',
     ).as('triggerWeb')
 
     cy.contains('a', '#42').should('have.attr', 'href',
-      '/runs/42?org=default&project=alpha&playbook=web')
+      '/runs/42?project=alpha&playbook=web')
     cy.get('input[aria-label="Run comment"]').type('deploy hotfix')
     cy.contains('td', 'web').closest('tr').contains('button', 'Run').click()
 
@@ -73,14 +70,14 @@ describe('Playbooks', () => {
       cy.contains('Run queued').closest('.mantine-Alert-root')
         .should('contain.text', `Run #${response.body.run_id} queued for web`)
       cy.contains('a', `#${response.body.run_id}`).should('have.attr', 'href',
-        `/runs/${response.body.run_id}?org=default&project=alpha&playbook=web`)
+        `/runs/${response.body.run_id}?project=alpha&playbook=web`)
     })
   })
 
   it('shows the clicked playbook file in a code block', () => {
     cy.intercept(
       'GET',
-      '/api/v1/orgs/default/projects/alpha/playbooks/web/files/playbook',
+      '/api/v1/projects/alpha/playbooks/web/files/playbook',
     ).as('playbookFile')
 
     cy.contains('button', 'playbooks/web.yml').click()
@@ -98,7 +95,7 @@ describe('Playbooks', () => {
   it('shows the clicked inventory file in a code block', () => {
     cy.intercept(
       'GET',
-      '/api/v1/orgs/default/projects/alpha/playbooks/web/files/inventory',
+      '/api/v1/projects/alpha/playbooks/web/files/inventory',
     ).as('inventoryFile')
 
     cy.contains('button', 'inventory/hosts').click()
@@ -115,7 +112,7 @@ describe('Playbooks', () => {
       const name = `pb-${String(i).padStart(2, '0')}`
       return { name, playbook: `playbooks/${name}.yml`, inventory: 'inventory/hosts' }
     })
-    cy.intercept('GET', '/api/v1/orgs/default/projects/alpha/playbooks*', (req) => {
+    cy.intercept('GET', '/api/v1/projects/alpha/playbooks*', (req) => {
       req.alias = req.query.cursor
         ? 'cursorPlaybookPages'
         : req.query.match ? 'matchedPlaybookPages' : 'playbookPages'
@@ -147,7 +144,7 @@ describe('Playbooks', () => {
       })
     }).as('playbookPages')
 
-    cy.visit('/playbooks?org=default&project=alpha')
+    cy.visit('/playbooks?project=alpha')
     cy.wait('@playbookPages')
     cy.contains('td', 'pb-00')
     cy.contains('td', 'pb-19')
@@ -166,7 +163,6 @@ describe('Playbooks', () => {
   })
 
   it('switches to another project and shows its playbooks', () => {
-    selectOrg('lab')
     selectCollection('beta')
 
     cy.contains('td', 'databases').closest('tr')

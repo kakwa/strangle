@@ -1,7 +1,7 @@
 // Mock strangle API for the Cypress e2e suite.
 //
 // Serves the production build in dist/ (with SPA fallback) plus fixed fixture
-// data for the versioned, org/project-scoped API. There are deliberately no
+// data for the versioned, project-scoped API. There are deliberately no
 // flat /api/* aliases: an unknown path answers 404, just like the real server
 // after the API rework. Mock-only reset hooks under /api/v1/_mock/ restore
 // stateful fixtures between tests.
@@ -22,7 +22,6 @@ const MIN = 60_000
 const HOUR = 3_600_000
 const V1 = '/api/v1'
 
-let nextOrgID = 3
 let nextRunID = 45
 
 const PLAYBOOKS = {
@@ -59,22 +58,15 @@ const FILE_CONTENTS = {
   'beta/bootstrap/inventory': '[all]\ndb-01\nadhoc-01\n',
 }
 
-const COLLECTIONS = [
+const PROJECTS = [
   {
-    id: 1, org: 'default', name: 'alpha', path: './ansible',
+    id: 1, name: 'alpha', path: './ansible',
     playbooks: PLAYBOOKS.alpha.map((pb) => ({ name: pb.name })),
   },
   {
-    id: 2, org: 'lab', name: 'beta', path: './edge-ansible',
+    id: 2, name: 'beta', path: './edge-ansible',
     playbooks: PLAYBOOKS.beta.map((pb) => ({ name: pb.name })),
   },
-]
-
-// GET /api/v1/orgs already returns each org with its projects, matching the
-// real handler. The UI discovers scope from this one response only.
-let orgs = [
-  { id: 1, name: 'default', projects: COLLECTIONS.filter((c) => c.org === 'default') },
-  { id: 2, name: 'lab', projects: COLLECTIONS.filter((c) => c.org === 'lab') },
 ]
 
 // Hosts exist only while they appear in a playbook recap; a host that stops
@@ -114,10 +106,9 @@ const HOSTS = {
   ],
 }
 
-// Runs are keyed by org/project/playbook/host: there is no global host-run
-// endpoint anymore.
+// Runs are keyed by project/playbook/host: there is no global host-run endpoint.
 const HOST_RUNS = {
-  'default/alpha/web/web-01': [
+  'alpha/web/web-01': [
     {
       run_id: 3, host: 'web-01', playbook: 'web',
       started_at: iso(30 * MIN), duration_ms: 3800, exit_code: 0, success: true,
@@ -125,7 +116,7 @@ const HOST_RUNS = {
       rescued: 0, ignored: 0,
     },
   ],
-  'default/alpha/common/web-01': [
+  'alpha/common/web-01': [
     {
       run_id: 1, host: 'web-01', playbook: 'common',
       started_at: iso(3 * HOUR), duration_ms: 2100, exit_code: 0, success: true,
@@ -133,7 +124,7 @@ const HOST_RUNS = {
       rescued: 0, ignored: 0,
     },
   ],
-  'default/alpha/web/web-02': [
+  'alpha/web/web-02': [
     {
       run_id: 3, host: 'web-02', playbook: 'web',
       started_at: iso(30 * MIN), duration_ms: 3800, exit_code: 0, success: true,
@@ -141,7 +132,7 @@ const HOST_RUNS = {
       rescued: 0, ignored: 0,
     },
   ],
-  'lab/beta/databases/db-01': [
+  'beta/databases/db-01': [
     {
       run_id: 4, host: 'db-01', playbook: 'databases',
       started_at: iso(10 * MIN), duration_ms: 5000, exit_code: 2, success: false,
@@ -149,7 +140,7 @@ const HOST_RUNS = {
       rescued: 0, ignored: 0,
     },
   ],
-  'lab/beta/bootstrap/db-01': [
+  'beta/bootstrap/db-01': [
     {
       run_id: 2, host: 'db-01', playbook: 'bootstrap',
       started_at: iso(2 * HOUR), duration_ms: 9000, exit_code: 0, success: true,
@@ -159,7 +150,7 @@ const HOST_RUNS = {
   ],
   // The host is absent from the first playbook's inventory, but has runs in
   // the second one. Used to verify automatic playbook selection.
-  'lab/beta/bootstrap/adhoc-01': [
+  'beta/bootstrap/adhoc-01': [
     {
       run_id: 5, host: 'adhoc-01', playbook: 'bootstrap',
       started_at: iso(20 * MIN), duration_ms: 4200, exit_code: 0, success: true,
@@ -172,13 +163,13 @@ const HOST_RUNS = {
 // The hosts endpoint carries the newest recap per playbook so clients can
 // filter hosts without one run request per row. Derive it from the same run
 // fixtures used by the playbook/host run endpoints.
-function withLastRuns(org, project, hosts) {
+function withLastRuns(project, hosts) {
   return hosts.map((host) => {
     const runs = []
-    const prefix = `${org}/${project}/`
+    const prefix = `${project}/`
     for (const [key, history] of Object.entries(HOST_RUNS)) {
       if (!key.startsWith(prefix)) continue
-      const [, , playbook, name] = key.split('/')
+      const [, playbook, name] = key.split('/')
       if (name !== host.name) continue
       for (const run of history) {
         runs.push({ ...run, target: project, playbook })
@@ -197,10 +188,10 @@ function withLastRuns(org, project, hosts) {
   })
 }
 
-// Collection-level runs are the records shown on the Playbooks screen. Their
+// Project-level runs are the records shown on the Playbooks screen. Their
 // per-task results (including diffs and errors) live in RUN_TASKS below.
-const COLLECTION_RUNS = {
-  'default/alpha': [
+const PROJECT_RUNS = {
+  alpha: [
     {
       id: 42, playbook: 'web', started_at: iso(30 * MIN), finished_at: iso(30 * MIN - 3800),
       duration_ms: 3800, exit_code: 0, success: true, state: 'completed',
@@ -212,7 +203,7 @@ const COLLECTION_RUNS = {
       hosts: 5, failed_hosts: 1,
     },
   ],
-  'lab/beta': [
+  beta: [
     {
       id: 44, playbook: 'databases', started_at: iso(10 * MIN), finished_at: iso(10 * MIN - 5000),
       duration_ms: 5000, exit_code: 2, success: false, state: 'completed',
@@ -225,10 +216,9 @@ const COLLECTION_RUNS = {
 // POSTs add to these arrays so the UI immediately sees what it just queued.
 const PLAYBOOK_RUNS = {}
 const RUN_DETAILS = new Map()
-for (const [key, runs] of Object.entries(COLLECTION_RUNS)) {
-  const [org, project] = key.split('/')
+for (const [project, runs] of Object.entries(PROJECT_RUNS)) {
   for (const run of runs) {
-    const scopedKey = `${org}/${project}/${run.playbook}`
+    const scopedKey = `${project}/${run.playbook}`
     ;(PLAYBOOK_RUNS[scopedKey] ||= []).push(run)
     RUN_DETAILS.set(String(run.id), {
       ...run,
@@ -243,8 +233,7 @@ for (const [key, runs] of Object.entries(COLLECTION_RUNS)) {
 // Host recaps refer to the same playbook runs, so their detail/task URLs must
 // resolve too even when the project fixture has no aggregate record.
 for (const [key, runs] of Object.entries(HOST_RUNS)) {
-  const [org, project, playbook, host] = key.split('/')
-  const scopedKey = `${org}/${project}/${playbook}`
+  const [project, playbook, host] = key.split('/')
   for (const run of runs) {
     if (RUN_DETAILS.has(String(run.run_id))) continue
     RUN_DETAILS.set(String(run.run_id), {
@@ -357,13 +346,13 @@ function resetRuns() {
 
 const HOSTKEY_FIXTURES = [
   {
-    org: 'default', project: 'alpha', host: '10.0.1.10',
+    project: 'alpha', host: '10.0.1.10',
     fingerprint: 'SHA256:mock-alpha-key',
     public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAlpha',
     status: 'pending', first_seen: iso(5 * MIN),
   },
   {
-    org: 'lab', project: 'beta', host: '10.0.2.20',
+    project: 'beta', host: '10.0.2.20',
     fingerprint: 'SHA256:mock-beta-key',
     public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBeta',
     status: 'pending', first_seen: iso(HOUR),
@@ -376,31 +365,31 @@ let hostkeys = HOSTKEY_FIXTURES.map((k) => ({ ...k }))
 // names and fingerprints only.
 const SSH_KEY_FIXTURES = [
   {
-    org: 'default', project: 'alpha', name: 'deploy',
+    project: 'alpha', name: 'deploy',
     private_key: '-----BEGIN OPENSSH PRIVATE KEY-----\nmock-deploy-key-material\n-----END OPENSSH PRIVATE KEY-----\n',
   },
 ]
 const mockFingerprint = (material) =>
   `SHA256:${createHash('sha256').update(material).digest('base64').replace(/=+$/, '')}`
 
-let sshKeys = new Map() // "org/project" -> [{ name, fingerprint, private_key, passphrase }]
+let sshKeys = new Map() // "project" -> [{ name, fingerprint, private_key, passphrase }]
 
 function resetSSHKeys() {
   sshKeys = new Map()
   for (const f of SSH_KEY_FIXTURES) {
-    const bucket = `${f.org}/${f.project}`
+    const bucket = f.project
     if (!sshKeys.has(bucket)) sshKeys.set(bucket, [])
     sshKeys.get(bucket).push({ ...f, fingerprint: mockFingerprint(f.private_key) })
   }
 }
 resetSSHKeys()
 
-function projectExists(org, project) {
-  return COLLECTIONS.some((c) => c.org === org && c.name === project)
+function projectExists(project) {
+  return PROJECTS.some((c) => c.name === project)
 }
 
-function projectDetail(org, project) {
-  const found = COLLECTIONS.find((c) => c.org === org && c.name === project)
+function projectDetail(project) {
+  const found = PROJECTS.find((c) => c.name === project)
   if (!found) return null
   return {
     ...found,
@@ -412,14 +401,14 @@ function projectDetail(org, project) {
 //
 // With a user configured, every /api/v1/* request needs a valid session
 // cookie except health, login, logout and me. The single account is
-// admin/secret. User tokens are scoped to one org/project.
+// admin/secret. User tokens are scoped to one project.
 
 const SESSION_COOKIE = 'strangle_session'
 const USERS = { admin: 'secret' }
 const SESSION_TTL_MS = 12 * HOUR
 const sessions = new Map() // token -> { username, expires }
 const TOKEN_PREFIX = 'st_'
-const tokens = new Map() // raw -> { name, owner, org, project, prefix, ... }
+const tokens = new Map() // raw -> { name, owner, project, prefix, ... }
 
 function parseCookies(header) {
   const out = {}
@@ -546,7 +535,7 @@ function publicToken({ owner, ...rest }) {
 // /fingerprint is a guard, not an update: a non-empty value must match the
 // pending key or the decision is a conflict. Approving keeps the row (now
 // out of the list); rejecting discards it, mirroring the Go store.
-function patchHostKeys(req, res, org, project, host) {
+function patchHostKeys(req, res, project, host) {
   readJSON(req, res, (patch) => {
     if (!Array.isArray(patch)) return json(res, 400, { error: 'JSON Patch array required' })
     let status = ''
@@ -573,7 +562,7 @@ function patchHostKeys(req, res, org, project, host) {
       return json(res, 400, { error: 'status must be "approved" or "rejected"' })
     }
     const key = hostkeys.find((k) =>
-      k.org === org && k.project === project && k.host === host && k.status !== 'approved',
+      k.project === project && k.host === host && k.status !== 'approved',
     )
     if (!key) return json(res, 404, { error: `no host key awaiting a decision for ${host}` })
     if (fingerprint && fingerprint !== key.fingerprint) {
@@ -588,17 +577,17 @@ function patchHostKeys(req, res, org, project, host) {
   })
 }
 
-function playbookExists(org, project, playbook) {
+function playbookExists(project, playbook) {
   return (PLAYBOOKS[project] || []).some((pb) => pb.name === playbook)
 }
 
-function hostHasRun(org, project, playbook, host, id) {
-  const key = `${org}/${project}/${playbook}/${host}`
+function hostHasRun(project, playbook, host, id) {
+  const key = `${project}/${playbook}/${host}`
   if ((HOST_RUNS[key] || []).some((run) => String(run.run_id) === String(id))) return true
   return RUN_DETAILS.get(String(id))?.limit === host
 }
 
-function triggerRun(req, res, org, project, playbook, host) {
+function triggerRun(req, res, project, playbook, host) {
   readJSON(req, res, (body) => {
     const comment = typeof body.comment === 'string' ? body.comment.trim() : ''
     const check = body.check === true
@@ -620,12 +609,12 @@ function triggerRun(req, res, org, project, playbook, host) {
       comment,
       limit,
     }
-    const scopedKey = `${org}/${project}/${playbook}`
+    const scopedKey = `${project}/${playbook}`
     ;(PLAYBOOK_RUNS[scopedKey] ||= []).unshift(run)
     RUN_DETAILS.set(String(id), run)
     RUN_TASKS[String(id)] = []
     if (host) {
-      const hostKey = `${org}/${project}/${playbook}/${host}`
+      const hostKey = `${project}/${playbook}/${host}`
       ;(HOST_RUNS[hostKey] ||= []).unshift({
         run_id: id, host, playbook, started_at: run.started_at,
         duration_ms: 0, exit_code: 0, success: false, status: 'queued',
@@ -671,14 +660,13 @@ const OPENAPI_SPEC = {
         },
       },
     },
-    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/files/{kind}': {
+    '/api/v1/projects/{project}/playbooks/{playbook}/files/{kind}': {
       get: {
-        operationId: 'get_orgs_org_projects_project_playbooks_playbook_files_kind',
+        operationId: 'get_projects_project_playbooks_playbook_files_kind',
         summary: 'Content of a playbook or inventory file',
         tags: ['playbooks'],
         parameters: [
-          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'kind', in: 'path', required: true, schema: { type: 'string', enum: ['playbook', 'inventory'] }, description: 'File kind' },
         ],
@@ -695,14 +683,13 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/runs': {
+    '/api/v1/projects/{project}/playbooks/{playbook}/runs': {
       get: {
         operationId: 'get_playbooks_playbook_runs',
         summary: 'Run history of one playbook, newest first',
         tags: ['runs'],
         parameters: [
-          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
         ],
         responses: {
@@ -718,8 +705,7 @@ const OPENAPI_SPEC = {
         summary: 'Trigger a run of one playbook',
         tags: ['runs'],
         parameters: [
-          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
         ],
         requestBody: {
@@ -736,14 +722,13 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/runs/{run}': {
+    '/api/v1/projects/{project}/playbooks/{playbook}/runs/{run}': {
       get: {
         operationId: 'get_playbooks_playbook_runs_run',
         summary: 'One run of one playbook, including logs and errors',
         tags: ['runs'],
         parameters: [
-          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
         ],
@@ -756,14 +741,13 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/runs/{run}/tasks': {
+    '/api/v1/projects/{project}/playbooks/{playbook}/runs/{run}/tasks': {
       get: {
         operationId: 'get_playbooks_playbook_runs_run_tasks',
         summary: 'Task results of one playbook run',
         tags: ['runs'],
         parameters: [
-          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
         ],
@@ -776,14 +760,13 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/hosts/{host}/runs': {
+    '/api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs': {
       get: {
         operationId: 'get_playbooks_playbook_hosts_host_runs',
         summary: 'Run history of one host for one playbook',
         tags: ['hosts'],
         parameters: [
-          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
         ],
@@ -800,8 +783,7 @@ const OPENAPI_SPEC = {
         summary: 'Trigger a playbook run restricted to one host',
         tags: ['hosts'],
         parameters: [
-          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
         ],
@@ -819,14 +801,13 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}': {
+    '/api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}': {
       get: {
         operationId: 'get_playbooks_playbook_hosts_host_runs_run',
         summary: 'One run of one host for one playbook',
         tags: ['hosts'],
         parameters: [
-          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
           { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
@@ -840,14 +821,13 @@ const OPENAPI_SPEC = {
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/orgs/{org}/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks': {
+    '/api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks': {
       get: {
         operationId: 'get_playbooks_playbook_hosts_host_runs_run_tasks',
         summary: 'Task results of one host-scoped run',
         tags: ['hosts'],
         parameters: [
-          { name: 'org', in: 'path', required: true, schema: { type: 'string' }, description: 'Organization name' },
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Collection name' },
+          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
           { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
           { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
           { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
@@ -974,85 +954,57 @@ function handleApi(req, res, url) {
     return json(res, 404, { error: `unknown mock hook ${p}` })
   }
 
-  // Org directory (orgs are independent records; projects are a subresource).
-  if (req.method === 'GET' && p === `${V1}/orgs`) {
-    return json(res, 200, paged(url, orgs))
-  }
-  if (req.method === 'POST' && p === `${V1}/orgs`) {
-    return readJSON(req, res, (body) => {
-      const name = typeof body.name === 'string' ? body.name.trim() : ''
-      if (!name) return json(res, 400, { error: 'name is required' })
-      if (orgs.some((o) => o.name === name)) {
-        return json(res, 409, { error: `org "${name}" already exists` })
-      }
-      const rec = { id: nextOrgID++, name, projects: [] }
-      orgs = [...orgs, rec]
-      return json(res, 201, rec)
-    })
-  }
-  const orgDetail = p.match(/^\/api\/v1\/orgs\/([^/]+)$/)
-  if (req.method === 'GET' && orgDetail) {
-    const org = decodeURIComponent(orgDetail[1])
-    const found = orgs.find((o) => o.name === org)
-    if (!found) return json(res, 404, { error: `unknown org ${org}` })
-    return json(res, 200, found)
-  }
-  const orgCollections = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects$/)
-  if (req.method === 'GET' && orgCollections) {
-    const org = decodeURIComponent(orgCollections[1])
-    if (!orgs.some((o) => o.name === org)) return json(res, 404, { error: `unknown org ${org}` })
-    return json(res, 200, paged(url, COLLECTIONS.filter((c) => c.org === org)))
+  // Flat project discovery endpoint used by the org-less UI.
+  if (req.method === 'GET' && p === `${V1}/projects`) {
+    return json(res, 200, paged(url, PROJECTS))
   }
 
-  const coll = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)$/)
-  if (req.method === 'GET' && coll) {
-    const org = decodeURIComponent(coll[1])
-    const project = decodeURIComponent(coll[2])
-    const detail = projectDetail(org, project)
-    if (!detail) return json(res, 404, { error: `unknown project ${org}/${project}` })
+  const projectDetailMatch = p.match(/^\/api\/v1\/projects\/([^/]+)$/)
+  if (req.method === 'GET' && projectDetailMatch) {
+    const project = decodeURIComponent(projectDetailMatch[1])
+    const detail = projectDetail(project)
+    if (!detail) return json(res, 404, { error: `unknown project ${project}` })
     return json(res, 200, detail)
   }
 
   // Raw playbook/inventory sources. Only configured paths are exposed; the
   // mock mirrors the real endpoint's playbook-name-based lookup.
   const playbookFile = p.match(
-    /^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/playbooks\/([^/]+)\/files\/(playbook|inventory)$/,
+    /^\/api\/v1\/projects\/([^/]+)\/playbooks\/([^/]+)\/files\/(playbook|inventory)$/,
   )
   if (playbookFile && req.method === 'GET') {
-    const org = decodeURIComponent(playbookFile[1])
-    const project = decodeURIComponent(playbookFile[2])
-    const playbook = decodeURIComponent(playbookFile[3])
-    const kind = playbookFile[4]
-    if (!projectExists(org, project)) {
-      return json(res, 404, { error: `unknown project ${org}/${project}` })
+    const project = decodeURIComponent(playbookFile[1])
+    const playbook = decodeURIComponent(playbookFile[2])
+    const kind = playbookFile[3]
+    if (!projectExists(project)) {
+      return json(res, 404, { error: `unknown project ${project}` })
     }
     const meta = (PLAYBOOKS[project] || []).find((pb) => pb.name === playbook)
     if (!meta) return json(res, 404, { error: `unknown playbook ${playbook}` })
-    const path = kind === 'playbook' ? meta.playbook : meta.inventory
+    const filePath = kind === 'playbook' ? meta.playbook : meta.inventory
     const content = FILE_CONTENTS[`${project}/${playbook}/${kind}`] ?? ''
-    return json(res, 200, { playbook, kind, path, content })
+    return json(res, 200, { playbook, kind, path: filePath, content })
   }
 
   // Playbook-scoped runs: list, manual trigger, detail and per-task results.
   const playbookRun = p.match(
-    /^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/playbooks\/([^/]+)\/runs(?:\/([^/]+)(?:\/(tasks))?)?$/,
+    /^\/api\/v1\/projects\/([^/]+)\/playbooks\/([^/]+)\/runs(?:\/([^/]+)(?:\/(tasks))?)?$/,
   )
   if (playbookRun) {
-    const org = decodeURIComponent(playbookRun[1])
-    const project = decodeURIComponent(playbookRun[2])
-    const playbook = decodeURIComponent(playbookRun[3])
-    const id = playbookRun[4] ? decodeURIComponent(playbookRun[4]) : null
-    const tasks = playbookRun[5] === 'tasks'
-    if (!projectExists(org, project) || !playbookExists(org, project, playbook)) {
-      return json(res, 404, { error: `unknown playbook ${org}/${project}/${playbook}` })
+    const project = decodeURIComponent(playbookRun[1])
+    const playbook = decodeURIComponent(playbookRun[2])
+    const id = playbookRun[3] ? decodeURIComponent(playbookRun[3]) : null
+    const tasks = playbookRun[4] === 'tasks'
+    if (!projectExists(project) || !playbookExists(project, playbook)) {
+      return json(res, 404, { error: `unknown playbook ${project}/${playbook}` })
     }
     if (!id && req.method === 'POST') {
-      return triggerRun(req, res, org, project, playbook, null)
+      return triggerRun(req, res, project, playbook, null)
     }
     const detail = id ? RUN_DETAILS.get(id) : null
     const inScope = detail && detail.target === project && detail.playbook === playbook
     if (!id && req.method === 'GET') {
-      return json(res, 200, paged(url, PLAYBOOK_RUNS[`${org}/${project}/${playbook}`] || []))
+      return json(res, 200, paged(url, PLAYBOOK_RUNS[`${project}/${playbook}`] || []))
     }
     if (inScope && req.method === 'GET' && tasks) {
       return json(res, 200, paged(url, RUN_TASKS[id] || []))
@@ -1063,20 +1015,19 @@ function handleApi(req, res, url) {
     return json(res, id ? 404 : 405, { error: id ? 'unknown run' : 'method not allowed' })
   }
 
-  // Collection-level runs and the deeper playbook/host-scoped runs and keys.
-  const projectRun = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/runs(?:\/([^/]+))?$/)
+  // Project-level runs.
+  const projectRun = p.match(/^\/api\/v1\/projects\/([^/]+)\/runs(?:\/([^/]+))?$/)
   if (projectRun) {
-    const org = decodeURIComponent(projectRun[1])
-    const project = decodeURIComponent(projectRun[2])
-    if (!projectExists(org, project)) {
+    const project = decodeURIComponent(projectRun[1])
+    if (!projectExists(project)) {
       return json(res, 404, { error: 'unknown project' })
     }
-    const runs = COLLECTION_RUNS[`${org}/${project}`] || []
-    if (req.method === 'GET' && !projectRun[3]) {
+    const runs = PROJECT_RUNS[project] || []
+    if (req.method === 'GET' && !projectRun[2]) {
       return json(res, 200, paged(url, runs))
     }
-    if (req.method === 'GET' && projectRun[3]) {
-      const run = runs.find((r) => String(r.id) === projectRun[3])
+    if (req.method === 'GET' && projectRun[2]) {
+      const run = runs.find((r) => String(r.id) === projectRun[2])
       if (!run) return json(res, 404, { error: 'unknown run' })
       return json(res, 200, run)
     }
@@ -1084,28 +1035,27 @@ function handleApi(req, res, url) {
   }
 
   const hostResource = p.match(
-    /^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/playbooks\/([^/]+)\/hosts\/([^/]+)\/runs(?:\/([^/]+)(?:\/(tasks))?)?$/,
+    /^\/api\/v1\/projects\/([^/]+)\/playbooks\/([^/]+)\/hosts\/([^/]+)\/runs(?:\/([^/]+)(?:\/(tasks))?)?$/,
   )
   if (hostResource) {
-    if (!projectExists(decodeURIComponent(hostResource[1]), decodeURIComponent(hostResource[2]))) {
+    const project = decodeURIComponent(hostResource[1])
+    if (!projectExists(project)) {
       return json(res, 404, { error: 'unknown project' })
     }
-    const hOrg = decodeURIComponent(hostResource[1])
-    const hColl = decodeURIComponent(hostResource[2])
-    const playbook = decodeURIComponent(hostResource[3])
-    const host = decodeURIComponent(hostResource[4])
-    const id = hostResource[5] ? decodeURIComponent(hostResource[5]) : null
-    const tasks = hostResource[6] === 'tasks'
-    const key = `${hOrg}/${hColl}/${playbook}/${host}`
+    const playbook = decodeURIComponent(hostResource[2])
+    const host = decodeURIComponent(hostResource[3])
+    const id = hostResource[4] ? decodeURIComponent(hostResource[4]) : null
+    const tasks = hostResource[5] === 'tasks'
+    const key = `${project}/${playbook}/${host}`
     if (!id && req.method === 'POST') {
-      return triggerRun(req, res, hOrg, hColl, playbook, host)
+      return triggerRun(req, res, project, playbook, host)
     }
     if (!id && req.method === 'GET') {
       return json(res, 200, paged(url, HOST_RUNS[key] || [], 10))
     }
     const detail = id ? RUN_DETAILS.get(id) : null
-    const inScope = detail && detail.target === hColl && detail.playbook === playbook
-      && hostHasRun(hOrg, hColl, playbook, host, id)
+    const inScope = detail && detail.target === project && detail.playbook === playbook
+      && hostHasRun(project, playbook, host, id)
     if (inScope && req.method === 'GET' && tasks) {
       return json(res, 200, paged(url, (RUN_TASKS[id] || []).filter((t) => t.host === host)))
     }
@@ -1118,46 +1068,43 @@ function handleApi(req, res, url) {
     return json(res, id ? 404 : 405, { error: id ? 'unknown run or host' : 'method not allowed' })
   }
 
-  // Collection-scoped SSH host keys: the keys awaiting a decision, and the
+  // Project-scoped SSH host keys: the keys awaiting a decision, and the
   // per-host approve/reject target.
-  const hostkeyList = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/hostkeys$/)
+  const hostkeyList = p.match(/^\/api\/v1\/projects\/([^/]+)\/hostkeys$/)
   if (hostkeyList) {
-    const org = decodeURIComponent(hostkeyList[1])
-    const project = decodeURIComponent(hostkeyList[2])
-    if (!projectExists(org, project)) {
-      return json(res, 404, { error: `unknown project ${org}/${project}` })
+    const project = decodeURIComponent(hostkeyList[1])
+    if (!projectExists(project)) {
+      return json(res, 404, { error: `unknown project ${project}` })
     }
     if (req.method === 'GET') {
       return json(res, 200, paged(url, hostkeys
-        .filter((k) => k.org === org && k.project === project && k.status !== 'approved')
-        .map(({ org: _o, project: _c, ...pub }) => pub)))
+        .filter((k) => k.project === project && k.status !== 'approved')
+        .map(({ project: _c, ...pub }) => pub)))
     }
     return json(res, 405, { error: 'method not allowed' })
   }
 
-  const hostkeyDecision = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/hosts\/([^/]+)$/)
+  const hostkeyDecision = p.match(/^\/api\/v1\/projects\/([^/]+)\/hosts\/([^/]+)$/)
   if (hostkeyDecision) {
-    const org = decodeURIComponent(hostkeyDecision[1])
-    const project = decodeURIComponent(hostkeyDecision[2])
-    if (!projectExists(org, project)) {
-      return json(res, 404, { error: `unknown project ${org}/${project}` })
+    const project = decodeURIComponent(hostkeyDecision[1])
+    if (!projectExists(project)) {
+      return json(res, 404, { error: `unknown project ${project}` })
     }
     if (req.method === 'PATCH') {
-      return patchHostKeys(req, res, org, project, decodeURIComponent(hostkeyDecision[3]))
+      return patchHostKeys(req, res, project, decodeURIComponent(hostkeyDecision[2]))
     }
     return json(res, 405, { error: 'method not allowed' })
   }
 
-  // Collection-scoped SSH private keys: list, store, delete.
-  const sshKey = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/ssh-keys(?:\/([^/]+))?$/)
+  // Project-scoped SSH private keys: list, store, delete.
+  const sshKey = p.match(/^\/api\/v1\/projects\/([^/]+)\/ssh-keys(?:\/([^/]+))?$/)
   if (sshKey) {
-    const org = decodeURIComponent(sshKey[1])
-    const project = decodeURIComponent(sshKey[2])
-    const keyName = sshKey[3] ? decodeURIComponent(sshKey[3]) : null
-    if (!projectExists(org, project)) {
-      return json(res, 404, { error: `unknown project ${org}/${project}` })
+    const project = decodeURIComponent(sshKey[1])
+    const keyName = sshKey[2] ? decodeURIComponent(sshKey[2]) : null
+    if (!projectExists(project)) {
+      return json(res, 404, { error: `unknown project ${project}` })
     }
-    const bucket = `${org}/${project}`
+    const bucket = project
     const stored = sshKeys.get(bucket) || []
     if (req.method === 'GET' && !keyName) {
       return json(res, 200, paged(url, stored.map(({ name, fingerprint }) => ({ name, fingerprint }))))
@@ -1188,17 +1135,16 @@ function handleApi(req, res, url) {
     return json(res, 405, { error: 'method not allowed' })
   }
 
-  const sub = p.match(/^\/api\/v1\/orgs\/([^/]+)\/projects\/([^/]+)\/([^/]+(?:\/[^/]+)?)$/)
+  const sub = p.match(/^\/api\/v1\/projects\/([^/]+)\/([^/]+(?:\/[^/]+)?)$/)
   if (sub) {
-    const org = decodeURIComponent(sub[1])
-    const project = decodeURIComponent(sub[2])
-    const resource = sub[3]
-    if (!projectExists(org, project)) {
-      return json(res, 404, { error: `unknown project ${org}/${project}` })
+    const project = decodeURIComponent(sub[1])
+    const resource = sub[2]
+    if (!projectExists(project)) {
+      return json(res, 404, { error: `unknown project ${project}` })
     }
 
     if (req.method === 'GET' && resource === 'hosts') {
-      return json(res, 200, paged(url, withLastRuns(org, project, HOSTS[project] || [])))
+      return json(res, 200, paged(url, withLastRuns(project, HOSTS[project] || [])))
     }
     if (req.method === 'GET' && resource === 'playbooks') {
       return json(res, 200, paged(url, PLAYBOOKS[project] || []))
@@ -1207,11 +1153,11 @@ function handleApi(req, res, url) {
       return json(res, 200, { status: 'ok' })
     }
 
-    // Collection-scoped API tokens.
+    // Project-scoped API tokens.
     if (resource === 'tokens') {
       if (req.method === 'GET') {
         const mine = [...tokens.values()]
-          .filter((t) => t.owner === me.username && t.org === org && t.project === project
+          .filter((t) => t.owner === me.username && t.project === project
             && (!t.expires_at || Date.now() < new Date(t.expires_at).getTime()))
           .sort((a, b) => a.name.localeCompare(b.name))
         return json(res, 200, paged(url, mine.map(publicToken)))
@@ -1221,12 +1167,12 @@ function handleApi(req, res, url) {
           const name = typeof body.name === 'string' ? body.name.trim() : ''
           if (!name) return json(res, 400, { error: 'name is required' })
           const dup = [...tokens.values()].some((t) =>
-            t.owner === me.username && t.org === org && t.project === project && t.name === name,
+            t.owner === me.username && t.project === project && t.name === name,
           )
           if (dup) return json(res, 409, { error: `token "${name}" already exists` })
           const raw = TOKEN_PREFIX + randomBytes(32).toString('hex')
           const rec = {
-            name, owner: me.username, org, project,
+            name, owner: me.username, project,
             prefix: raw.slice(0, TOKEN_PREFIX.length + 8),
             created_at: new Date().toISOString(), last_used_at: null,
           }
@@ -1241,7 +1187,7 @@ function handleApi(req, res, url) {
     if (req.method === 'DELETE' && tokenDel) {
       const name = decodeURIComponent(tokenDel[1])
       for (const [raw, t] of tokens) {
-        if (t.owner === me.username && t.org === org && t.project === project && t.name === name) {
+        if (t.owner === me.username && t.project === project && t.name === name) {
           tokens.delete(raw)
           res.writeHead(204)
           return res.end()

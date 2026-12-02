@@ -12,9 +12,9 @@ describe('Host detail', () => {
   it('renders runs for the selected playbook and the host facts', () => {
     cy.intercept(
       'GET',
-      '/api/v1/orgs/default/projects/alpha/playbooks/web/hosts/web-01/runs?limit=10',
+      '/api/v1/projects/alpha/playbooks/web/hosts/web-01/runs?limit=10',
     ).as('webRuns')
-    cy.visit('/hosts/web-01?org=default&project=alpha')
+    cy.visit('/hosts/web-01?project=alpha')
     cy.wait('@webRuns')
 
     cy.get('h4').contains('web-01').should('be.visible')
@@ -24,7 +24,7 @@ describe('Host detail', () => {
     cy.contains('[role="tab"]', 'Ansible Facts').should('be.visible')
     cy.get('table').contains('a', '#3')
       .should('have.attr', 'href',
-        '/runs/3?org=default&project=alpha&playbook=web&host=web-01')
+        '/runs/3?project=alpha&playbook=web&host=web-01')
     cy.get('table').contains('td', 'changed')
 
     cy.contains('[role="tab"]', 'Ansible Facts').click()
@@ -44,7 +44,7 @@ describe('Host detail', () => {
   it('keeps large run IDs exact in links', () => {
     cy.intercept(
       'GET',
-      '/api/v1/orgs/default/projects/alpha/playbooks/web/hosts/web-01/runs?limit=10',
+      '/api/v1/projects/alpha/playbooks/web/hosts/web-01/runs?limit=10',
       {
         statusCode: 200,
         headers: { 'content-type': 'application/json' },
@@ -53,21 +53,21 @@ describe('Host detail', () => {
           + '"status":"ok","ok":1}],"_links":{}}',
       },
     ).as('bigIDRuns')
-    cy.visit('/hosts/web-01?org=default&project=alpha&playbook=web')
+    cy.visit('/hosts/web-01?project=alpha&playbook=web')
     cy.wait('@bigIDRuns')
 
     cy.get('table').contains('a', '#1795986394852385654')
       .should('have.attr', 'href',
-        '/runs/1795986394852385654?org=default&project=alpha&playbook=web&host=web-01')
+        '/runs/1795986394852385654?project=alpha&playbook=web&host=web-01')
     cy.get('table').contains('a', '#1795986394852385500').should('not.exist')
   })
 
   it('triggers a run restricted to this host', () => {
     cy.intercept(
       'POST',
-      '/api/v1/orgs/default/projects/alpha/playbooks/web/hosts/web-01/runs',
+      '/api/v1/projects/alpha/playbooks/web/hosts/web-01/runs',
     ).as('triggerHostRun')
-    cy.visit('/hosts/web-01?org=default&project=alpha')
+    cy.visit('/hosts/web-01?project=alpha')
 
     cy.get('input[aria-label="Run comment"]').type('one host')
     cy.contains('button', 'Run on this host').click()
@@ -78,16 +78,16 @@ describe('Host detail', () => {
       cy.contains('Run queued').closest('.mantine-Alert-root')
         .should('contain.text', `Run #${response.body.run_id} queued on web-01`)
       cy.contains('a', `#${response.body.run_id}`).should('have.attr', 'href',
-        `/runs/${response.body.run_id}?org=default&project=alpha&playbook=web&host=web-01`)
+        `/runs/${response.body.run_id}?project=alpha&playbook=web&host=web-01`)
     })
   })
 
   it('refetches runs when another playbook is selected', () => {
     cy.intercept(
       'GET',
-      '/api/v1/orgs/default/projects/alpha/playbooks/*/hosts/web-01/runs?limit=10',
+      '/api/v1/projects/alpha/playbooks/*/hosts/web-01/runs?limit=10',
     ).as('hostRuns')
-    cy.visit('/hosts/web-01?org=default&project=alpha')
+    cy.visit('/hosts/web-01?project=alpha')
     cy.wait('@hostRuns')
     cy.get('table').contains('td', '#3')
 
@@ -100,9 +100,9 @@ describe('Host detail', () => {
   it('auto-selects the first playbook with runs for the host', () => {
     cy.intercept(
       'GET',
-      '/api/v1/orgs/lab/projects/beta/playbooks/bootstrap/hosts/adhoc-01/runs?limit=10',
+      '/api/v1/projects/beta/playbooks/bootstrap/hosts/adhoc-01/runs?limit=10',
     ).as('bootstrapRuns')
-    cy.visit('/hosts/adhoc-01?org=lab&project=beta')
+    cy.visit('/hosts/adhoc-01?project=beta')
     cy.wait('@bootstrapRuns')
 
     cy.contains('label', 'Playbook').parent().find('select').should('have.value', 'bootstrap')
@@ -111,12 +111,12 @@ describe('Host detail', () => {
   })
 
   it('shows an empty state for a host without runs in the playbook', () => {
-    cy.visit('/hosts/web-02?org=default&project=alpha')
+    cy.visit('/hosts/web-02?project=alpha')
     cy.contains('No runs recorded for this host in web yet')
   })
 
   it('navigates back to the hosts list with the scope preserved', () => {
-    cy.visit('/hosts/web-01?org=default&project=alpha')
+    cy.visit('/hosts/web-01?project=alpha')
     cy.contains('p', '← back to hosts').click()
     cy.location('pathname').should('eq', '/hosts')
     cy.location('search').should('contain', 'project=alpha')

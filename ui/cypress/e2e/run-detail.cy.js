@@ -11,9 +11,9 @@ describe('Run detail', () => {
   it('shows run metadata, filters statuses and expands a task diff', () => {
     cy.intercept(
       'GET',
-      '/api/v1/orgs/default/projects/alpha/playbooks/web/runs/42',
+      '/api/v1/projects/alpha/playbooks/web/runs/42',
     ).as('runDetail')
-    cy.visit('/runs/42?org=default&project=alpha&playbook=web')
+    cy.visit('/runs/42?project=alpha&playbook=web')
     cy.wait('@runDetail')
 
     cy.get('main').contains('h4', 'Run #42').should('be.visible')
@@ -46,9 +46,9 @@ describe('Run detail', () => {
   it('loads every task without a load more control', () => {
     cy.intercept(
       'GET',
-      '/api/v1/orgs/default/projects/alpha/playbooks/common/runs/41',
+      '/api/v1/projects/alpha/playbooks/common/runs/41',
     ).as('run41')
-    cy.visit('/runs/41?org=default&project=alpha&playbook=common')
+    cy.visit('/runs/41?project=alpha&playbook=common')
     cy.wait('@run41')
 
     cy.get('main').contains('205 shown').should('be.visible')
@@ -60,9 +60,9 @@ describe('Run detail', () => {
   it('shows only the requested host on a host-scoped run', () => {
     cy.intercept(
       'GET',
-      '/api/v1/orgs/default/projects/alpha/playbooks/web/hosts/web-01/runs/3',
+      '/api/v1/projects/alpha/playbooks/web/hosts/web-01/runs/3',
     ).as('hostWeb01Run')
-    cy.visit('/runs/3?org=default&project=alpha&playbook=web&host=web-01')
+    cy.visit('/runs/3?project=alpha&playbook=web&host=web-01')
     cy.wait('@hostWeb01Run')
 
     cy.get('main table').should('contain.text', 'web-01').and('not.contain.text', 'web-02')
@@ -71,9 +71,9 @@ describe('Run detail', () => {
   it('shows a failed host-scoped run with its task error', () => {
     cy.intercept(
       'GET',
-      '/api/v1/orgs/lab/projects/beta/playbooks/databases/hosts/db-01/runs/4',
+      '/api/v1/projects/beta/playbooks/databases/hosts/db-01/runs/4',
     ).as('hostRun')
-    cy.visit('/runs/4?org=lab&project=beta&playbook=databases&host=db-01')
+    cy.visit('/runs/4?project=beta&playbook=databases&host=db-01')
     cy.wait('@hostRun')
 
     cy.get('main').contains('h4', 'Run #4').closest('.mantine-Card-root')
@@ -86,7 +86,7 @@ describe('Run detail', () => {
   })
 
   it('reports an unknown run', () => {
-    cy.visit('/runs/999999?org=default&project=alpha&playbook=web')
+    cy.visit('/runs/999999?project=alpha&playbook=web')
     cy.get('main').contains('Could not load run').should('be.visible')
     cy.get('main').contains('Run not found').should('be.visible')
   })

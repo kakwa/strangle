@@ -30,7 +30,7 @@ describe('Dark mode', () => {
   })
 
   it('switches the code view theme with the color scheme', () => {
-    cy.visit('/playbooks?org=default&project=alpha')
+    cy.visit('/playbooks?project=alpha')
     cy.contains('button', 'playbooks/web.yml').click()
     cy.get('.code-view').should('have.css', 'background-color', 'rgb(253, 246, 227)')
 

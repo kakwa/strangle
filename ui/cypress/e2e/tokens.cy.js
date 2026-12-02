@@ -1,18 +1,16 @@
 // API token self-service is project-scoped: list/create/revoke all use
-// /api/v1/orgs/{org}/projects/{project}/tokens. The raw value of a new
+// /api/v1/projects/{project}/tokens. The raw value of a new
 // token is shown exactly once in a copyable alert.
 describe('Tokens', () => {
   beforeEach(() => {
     cy.login()
     cy.request('POST', '/api/v1/_mock/reset-tokens')
-    cy.intercept('GET', '/api/v1/orgs/default/projects/alpha/tokens').as('alphaTokens')
-    cy.visit('/tokens?org=default&project=alpha')
+    cy.intercept('GET', '/api/v1/projects/alpha/tokens').as('alphaTokens')
+    cy.visit('/tokens?project=alpha')
     cy.wait('@alphaTokens')
     cy.contains('Your API tokens').should('be.visible')
   })
 
-  const selectOrg = (name) =>
-    cy.get('nav select[aria-label="Organization"]').select(name)
   const selectCollection = (name) =>
     cy.contains('label', 'Collection').parent().find('select').select(name)
 
@@ -21,7 +19,7 @@ describe('Tokens', () => {
   })
 
   it('creates a token in the selected project, shows the raw value once, and revokes', () => {
-    cy.intercept('POST', '/api/v1/orgs/default/projects/alpha/tokens').as('createToken')
+    cy.intercept('POST', '/api/v1/projects/alpha/tokens').as('createToken')
     cy.get('input[placeholder="e.g. ci, laptop"]').type('ci')
     cy.contains('button', 'Create token').click()
     cy.wait('@createToken').its('request.body').should('deep.equal', { name: 'ci', ttl_hours: 0 })
@@ -36,7 +34,7 @@ describe('Tokens', () => {
       .should('contain.text', 'st_')
       .and('contain.text', 'never used')
 
-    cy.intercept('DELETE', '/api/v1/orgs/default/projects/alpha/tokens/ci').as('deleteToken')
+    cy.intercept('DELETE', '/api/v1/projects/alpha/tokens/ci').as('deleteToken')
     cy.contains('td', 'ci').closest('tr').contains('button', 'Revoke').click()
     cy.wait('@deleteToken')
     cy.contains('No tokens yet — create one above.')
@@ -58,11 +56,9 @@ describe('Tokens', () => {
     cy.contains('button', 'Create token').click()
     cy.contains('Token scoped created')
 
-    selectOrg('lab')
     selectCollection('beta')
     cy.contains('No tokens yet — create one above.')
 
-    selectOrg('default')
     selectCollection('alpha')
     cy.contains('td', 'scoped')
   })

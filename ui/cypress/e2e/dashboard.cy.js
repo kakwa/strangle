@@ -5,7 +5,7 @@ describe('Dashboard', () => {
     cy.login()
     cy.visit('/')
     cy.get('h4').contains('Dashboard').should('be.visible')
-    cy.contains('h4', 'Collections').should('be.visible')
+    cy.contains('h4', 'Projects').should('be.visible')
   })
 
   it('renders overview cards from project data', () => {
@@ -17,8 +17,8 @@ describe('Dashboard', () => {
     cy.contains('web, common, databases, bootstrap')
 
     // Two projects under default and lab.
-    cy.contains('p', 'Collections').parent().contains('2')
-    cy.contains('default, lab')
+    cy.contains('p', 'Projects').parent().contains('2')
+    cy.contains('alpha, beta')
 
     // The failed-status count comes from the playbooks lists.
     cy.contains('p', 'Failed playbooks').parent().contains('1')

@@ -7,6 +7,7 @@ import {
   IconLayoutSidebar,
   IconMoonStars,
   IconPlayerPlay,
+  IconRefresh,
   IconSearch,
   IconServer,
   IconSun,
@@ -210,7 +211,7 @@ function normalizePlaybooks(value) {
 // usePagedList walks a project list endpoint with the cursors advertised by
 // the API. `match` is sent to the server so filtering happens before paging;
 // local state keeps every page loaded so far until the scope or filter changes.
-function usePagedList(resource, project, match) {
+function usePagedList(resource, project, match, externalReloadKey = 0) {
   const [items, setItems] = useState([])
   const [links, setLinks] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -248,7 +249,7 @@ function usePagedList(resource, project, match) {
       }
     })()
     return () => { active = false }
-  }, [resource, project, match, reloadKey])
+  }, [resource, project, match, reloadKey, externalReloadKey])
 
   const loadMore = useCallback(async () => {
     // The ref guards against repeated scroll events racing the state update;
@@ -519,7 +520,7 @@ function parseFacts(facts) {
 
 // The dashboard has no stats endpoint to call: every number is counted from
 // the project detail plus that project's hosts and playbooks lists.
-function Dashboard({ data }) {
+function Dashboard({ data, onRefresh }) {
   const entries = data || []
   const allHosts = entries.flatMap((e) => e.hosts || [])
   const allPlaybooks = entries.flatMap((e) => e.playbooks || [])
@@ -555,7 +556,14 @@ function Dashboard({ data }) {
       </div>
 
       <Card withBorder id="dash-projects">
-        <Title order={4} mb="sm">Projects</Title>
+        <Group justify="space-between" mb="sm">
+          <Title order={4}>Projects</Title>
+          {onRefresh && (
+            <ActionIcon variant="subtle" color="gray" aria-label="Refresh projects" title="Refresh" onClick={onRefresh}>
+              <IconRefresh size={16} />
+            </ActionIcon>
+          )}
+        </Group>
         <Table>
           <Table.Thead>
             <Table.Tr>
@@ -711,7 +719,6 @@ function PlaybooksView({
   const [file, setFile] = useState(null)
   const [fileError, setFileError] = useState(null)
   const [fileLoading, setFileLoading] = useState(false)
-  const [comment, setComment] = useState('')
   const [busy, setBusy] = useState('')
   const [actionError, setActionError] = useState(null)
   const [notice, setNotice] = useState(null)
@@ -726,7 +733,6 @@ function PlaybooksView({
     setSelection(null)
     setFile(null)
     setFileError(null)
-    setComment('')
     setActionError(null)
     setNotice(null)
   }, [project])
@@ -736,7 +742,7 @@ function PlaybooksView({
     setActionError(null)
     setNotice(null)
     try {
-      const result = await triggerRun(playbookPath(project, playbook, 'runs'), comment.trim())
+      const result = await triggerRun(playbookPath(project, playbook, 'runs'))
       setNotice(`Run #${result.run_id} queued for ${playbook}`)
       onRefresh()
     } catch (err) {
@@ -795,7 +801,18 @@ function PlaybooksView({
       style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'visible' }}
     >
       <Group justify="space-between" mb="sm" wrap="wrap">
-        <Title order={4}>Playbooks</Title>
+        <Group gap="xs" align="center">
+          <Title order={4}>Playbooks</Title>
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            aria-label="Refresh playbooks"
+            title="Refresh"
+            onClick={onRefresh}
+          >
+            <IconRefresh size={16} />
+          </ActionIcon>
+        </Group>
         <Group gap="sm" wrap="wrap">
           <Input
             aria-label="Search playbooks by name"
@@ -808,14 +825,6 @@ function PlaybooksView({
               onMatchChange(value)
             }}
             style={{ width: 220 }}
-          />
-          <Input
-            aria-label="Run comment"
-            placeholder="Comment for the next run (optional)"
-            leftSection={<IconPlayerPlay size={14} />}
-            value={comment}
-            onChange={(event) => setComment(event.currentTarget.value)}
-            style={{ width: 280 }}
           />
         </Group>
       </Group>
@@ -861,13 +870,22 @@ function PlaybooksView({
                 </Table.Td>
                 <Table.Td>
                   {pb.last_run_at ? (
-                    <Badge
-                      color={hostStatusColor(okHosts, pb.hosts)}
-                      variant="light"
-                      title={`${okHosts} of ${pb.hosts} hosts OK`}
-                    >
-                      {okHosts} / {pb.hosts} {pb.hosts === 1 ? 'Host' : 'Hosts'} OK
-                    </Badge>
+                    (() => {
+                      const unreachable = pb.last_status === 'unreachable'
+                      const failed = pb.failed_hosts > 0 || unreachable
+                      const color = unreachable ? 'red' : hostStatusColor(okHosts, pb.hosts)
+                      const label = failed
+                        ? `${okHosts} / ${pb.hosts} ${pb.hosts === 1 ? 'Host' : 'Hosts'}`
+                        : `${okHosts} / ${pb.hosts} ${pb.hosts === 1 ? 'Host' : 'Hosts'} OK`
+                      const title = unreachable
+                        ? `${okHosts} of ${pb.hosts} hosts reachable`
+                        : `${okHosts} of ${pb.hosts} hosts OK`
+                      return (
+                        <Badge color={color} variant="light" title={title}>
+                          {label}
+                        </Badge>
+                      )
+                    })()
                   ) : (
                     <Text size="xs" c="dimmed">never run</Text>
                   )}
@@ -898,7 +916,7 @@ function PlaybooksView({
                     aria-label={`Run ${pb.name}`}
                     size="xs"
                     variant="light"
-                    color="green"
+                    color="blue"
                     leftSection={<IconPlayerPlay size={13} />}
                     loading={busy === pb.name}
                     onClick={() => runPlaybook(pb.name)}
@@ -1631,6 +1649,8 @@ function SSHKeysTab({ project }) {
                 placeholder="deploy"
                 value={name}
                 onChange={(event) => setName(event.currentTarget.value)}
+                autoComplete="off"
+                name="ssh-key-name"
                 style={{ minWidth: 200 }}
               />
               <PasswordInput
@@ -1638,6 +1658,8 @@ function SSHKeysTab({ project }) {
                 label="Passphrase (optional)"
                 value={passphrase}
                 onChange={(event) => setPassphrase(event.currentTarget.value)}
+                autoComplete="new-password"
+                name="ssh-key-passphrase"
                 style={{ minWidth: 200 }}
               />
             </Group>
@@ -2111,6 +2133,7 @@ function AppInner({ onLogout }) {
   const [projects, setProjects] = useState(null)
   const [projectData, setProjectData] = useState({})
   const [error, setError] = useState(null)
+  const [dataReloadKey, setDataReloadKey] = useState(0)
   const [mobileOpened, { toggle: toggleMobile, close: closeMobile }] =
     useDisclosure(false)
   const [navCollapsed, { toggle: toggleNav }] = useDisclosure(false)
@@ -2129,10 +2152,12 @@ function AppInner({ onLogout }) {
   const hostsPage = usePagedList(
     'hosts', selectedProject,
     location.pathname === '/hosts' ? debouncedMatch : '',
+    dataReloadKey,
   )
   const playbooksPage = usePagedList(
     'playbooks', selectedProject,
     location.pathname === '/playbooks' ? debouncedMatch : '',
+    dataReloadKey,
   )
   const hosts = hostsPage.items
   const playbooks = playbooksPage.items
@@ -2201,7 +2226,7 @@ function AppInner({ onLogout }) {
       }
     })()
     return () => { active = false }
-  }, [projects])
+  }, [projects, dataReloadKey])
 
   const setScope = (project) => {
     const next = new URLSearchParams(params)
@@ -2251,6 +2276,11 @@ function AppInner({ onLogout }) {
     closeMobile()
     navigate(withScope(`/hosts/${encodeURIComponent(name)}`))
   }
+  const refreshData = useCallback(() => {
+    refreshProjects()
+    setDataReloadKey((n) => n + 1)
+  }, [refreshProjects])
+
   const goSection = (label) => {
     closeMobile()
     // A name filter belongs to one list page; do not carry it to another one.
@@ -2258,6 +2288,7 @@ function AppInner({ onLogout }) {
     next.delete('match')
     const query = next.toString()
     const target = (path) => `${path}${query ? `?${query}` : ''}`
+    refreshData()
     if (label === 'Hosts') navigate(target('/hosts'))
     else if (label === 'Playbooks') navigate(target('/playbooks'))
     else if (label === 'Tokens') navigate(target('/tokens'))
@@ -2334,7 +2365,7 @@ function AppInner({ onLogout }) {
           )}
 
           <Routes>
-            <Route path="/" element={<Dashboard data={Object.values(projectData)} />} />
+            <Route path="/" element={<Dashboard data={Object.values(projectData)} onRefresh={refreshData} />} />
             <Route
               path="/hosts"
               element={
@@ -2373,7 +2404,6 @@ function AppInner({ onLogout }) {
                 <PlaybooksView
                   project={selectedProject}
                   playbooks={playbooks}
-                  loading={!scopeLoaded}
                   hostHrefForPlaybook={hostHrefForPlaybook}
                   runHref={runHref}
                   onNavigate={closeMobile}
@@ -2384,7 +2414,7 @@ function AppInner({ onLogout }) {
                   listError={playbooksPage.error}
                   loading={playbooksPage.loading || !scopeLoaded}
                   loadingMore={playbooksPage.loadingMore}
-                  onRefresh={playbooksPage.refresh}
+                  onRefresh={refreshData}
                 />
               }
             />

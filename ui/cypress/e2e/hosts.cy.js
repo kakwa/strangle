@@ -10,8 +10,6 @@ describe('Hosts', () => {
     cy.contains('td', 'web-01')
   })
 
-  const selectOrg = (name) =>
-    cy.get('nav select[aria-label="Organization"]').select(name)
   const selectCollection = (name) =>
     cy.contains('label', 'Collection').parent().find('select').select(name)
 
@@ -44,7 +42,7 @@ describe('Hosts', () => {
   })
 
   it('restores the selected playbook from the querystring', () => {
-    cy.visit('/hosts?org=default&project=alpha&playbook=common')
+    cy.visit('/hosts?project=alpha&playbook=common')
     cy.contains('label', 'Playbook').parent().find('select').should('have.value', 'common')
     cy.contains('td', 'web-01')
     cy.contains('td', 'web-02').should('not.exist')
@@ -67,7 +65,6 @@ describe('Hosts', () => {
   })
 
   it('switches projects and filters hosts by playbook', () => {
-    selectOrg('lab')
     selectCollection('beta')
 
     // The first playbook only ran on db-01.
@@ -82,7 +79,7 @@ describe('Hosts', () => {
     cy.contains('td', 'adhoc-01')
     cy.contains('td', 'web-01').should('not.exist')
     cy.get('table tbody tr').should('have.length', 2)
-    cy.location('search').should('contain', 'org=lab')
+    cy.location('search').should('contain', 'project=beta')
       .and('contain', 'project=beta')
       .and('contain', 'playbook=bootstrap')
   })
@@ -102,7 +99,7 @@ describe('Hosts', () => {
         },
       },
     }))
-    cy.intercept('GET', '/api/v1/orgs/default/projects/alpha/hosts*', (req) => {
+    cy.intercept('GET', '/api/v1/projects/alpha/hosts*', (req) => {
       req.alias = req.query.cursor
         ? 'cursorHostPages'
         : req.query.match ? 'matchedHostPages' : 'hostPages'
@@ -135,7 +132,7 @@ describe('Hosts', () => {
     // Playbook membership now arrives with each host; no per-host probes.
     cy.intercept('GET', '**/playbooks/web/hosts/*/runs?limit=1').as('hostRunProbes')
 
-    cy.visit('/hosts?org=default&project=alpha&playbook=web')
+    cy.visit('/hosts?project=alpha&playbook=web')
     cy.wait('@hostPages')
     cy.contains('td', 'node-00')
     cy.contains('td', 'node-19')
