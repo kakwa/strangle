@@ -144,6 +144,7 @@ playbooks:
     playbook: hypervisor.yml
     inventory: inventory
     schedule: "0 3 * * 1"        # job schedule wins over project, then server
+    secrets: [db_creds]          # optional: names resolved at run time
     options:
       user: kakwa
       become: false              # explicit override of the project default
@@ -163,3 +164,40 @@ Run options: `user`, `become`, `become_method`, `become_user`,
 `ssh`. Password files avoid interactive prompts; `--diff` is always passed.
 The Go-managed SSH transport is enabled with `options.ssh.enabled: true` and
 configured as described in [SSH transport](ssh-transport.md).
+
+## Secrets
+
+A playbook may declare the secrets it needs with a `secrets:` list of names.
+The names follow the same rules as a playbook name (`[A-Za-z0-9._-]`). At run
+time each name is resolved against the project's stored secrets and exposed to
+Ansible under one namespaced dictionary:
+
+```yaml
+playbooks:
+  - name: hypervisors
+    playbook: hypervisor.yml
+    secrets: [db_creds, api_token]
+```
+
+Inside the playbook the values are available as `{{ strangle_secrets.db_creds }}`
+and `{{ strangle_secrets.api_token }}`.
+
+A value is stored as a string. If it parses as a JSON object or array it is
+passed to Ansible as that structured value; otherwise it is passed as the raw
+string, which a playbook can decode itself with `lookup('pipe', 'jq')` or
+`from_json`. A playbook that declares a secret the project has not stored
+fails the run before any task starts, rather than running with a hole in it.
+
+Secrets are managed per project through the API
+(`GET/POST /api/v1/projects/{project}/secrets`,
+`PUT/DELETE …/secrets/{name}`, and `GET …/secrets/export`) and the *Secrets*
+screen in the UI. A value is shown exactly once, on creation and on rotation;
+list and detail responses never return it. Only the export endpoint returns
+values, and only for the whole project at once.
+
+Secrets are stored in the project's database. They are **not** encrypted
+at rest — treat the database with the same care as the private SSH keys it
+already holds, or encrypt the volume. Values are also scrubbed from run output:
+every secret value (and, for structured values, every string inside them) is
+replaced with `[REDACTED]` in diffs, task errors, and the captured output
+before any of it is stored.

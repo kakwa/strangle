@@ -1,0 +1,161 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/model"
+)
+
+// seedProject makes one project row and returns its ID.
+func seedProject(t *testing.T, d *store.DB, name string) uint64 {
+	t.Helper()
+	if err := d.SyncProjects(context.Background(), []cfg.ProjectConfig{{
+		Name: name, Path: "/tmp/" + name,
+	}}); err != nil {
+		t.Fatalf("SyncProjects: %v", err)
+	}
+	id, err := d.ProjectID(context.Background(), name)
+	if err != nil {
+		t.Fatalf("ProjectID: %v", err)
+	}
+	return id
+}
+
+func TestSecretCRUD(t *testing.T) {
+	ctx := context.Background()
+	d, _ := openTestDB(t)
+	defer d.Close()
+
+	home := seedProject(t, d, "home")
+
+	// Empty at first.
+	list, err := d.ListSecrets(ctx, home)
+	if err != nil {
+		t.Fatalf("ListSecrets() error: %v", err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("ListSecrets() = %+v, want empty", list)
+	}
+
+	// Add stores the value and fills the timestamps.
+	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_creds", Value: "hunter2"}); err != nil {
+		t.Fatalf("AddSecret() error: %v", err)
+	}
+	secret, err := d.Secret(ctx, home, "db_creds")
+	if err != nil {
+		t.Fatalf("Secret() error: %v", err)
+	}
+	if secret.Value != "hunter2" || secret.UpdatedAt.IsZero() {
+		t.Errorf("Secret() = %+v", secret)
+	}
+
+	// A duplicate name within the same project fails; validation rejects a
+	// missing project or value.
+	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_creds", Value: "other"}); !errors.Is(err, store.ErrSecretExists) {
+		t.Errorf("AddSecret(duplicate) error = %v, want store.ErrSecretExists", err)
+	}
+	if err := d.AddSecret(ctx, store.SecretRecord{Name: "x", Value: "v"}); err == nil {
+		t.Error("AddSecret() without a project must fail")
+	}
+	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "x", Value: ""}); err == nil {
+		t.Error("AddSecret() with an empty value must fail")
+	}
+
+	// Unknown secrets are ErrNotFound.
+	if _, err := d.Secret(ctx, home, "nope"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("Secret(unknown) error = %v, want store.ErrNotFound", err)
+	}
+	if _, err := d.UpdateSecret(ctx, home, "nope", "v"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("UpdateSecret(unknown) error = %v, want store.ErrNotFound", err)
+	}
+	if err := d.DeleteSecret(ctx, home, "nope"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("DeleteSecret(unknown) error = %v, want store.ErrNotFound", err)
+	}
+
+	// Update replaces the value and refreshes the timestamp.
+	rotated, err := d.UpdateSecret(ctx, home, "db_creds", "s3cr3t-v2")
+	if err != nil {
+		t.Fatalf("UpdateSecret() error: %v", err)
+	}
+	if rotated.Value != "s3cr3t-v2" || rotated.ID != secret.ID {
+		t.Errorf("UpdateSecret() = %+v, want the same row with the new value", rotated)
+	}
+	if _, err := d.UpdateSecret(ctx, home, "db_creds", ""); err == nil {
+		t.Error("UpdateSecret() with an empty value must fail")
+	}
+
+	// Delete removes the row.
+	if err := d.DeleteSecret(ctx, home, "db_creds"); err != nil {
+		t.Fatalf("DeleteSecret() error: %v", err)
+	}
+	if err := d.DeleteSecret(ctx, home, "db_creds"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("DeleteSecret() twice error = %v, want store.ErrNotFound", err)
+	}
+	if list, err := d.ListSecrets(ctx, home); err != nil || len(list) != 0 {
+		t.Errorf("ListSecrets() after delete = %+v, %v; want empty", list, err)
+	}
+}
+
+// TestSecretScoping checks that the project is part of a secret's identity:
+// names may be reused across projects, and lookups only see their own
+// project's secrets.
+func TestSecretScoping(t *testing.T) {
+	ctx := context.Background()
+	d, _ := openTestDB(t)
+	defer d.Close()
+
+	// SyncProjects replaces the projects table, so both projects go in one call.
+	if err := d.SyncProjects(ctx, []cfg.ProjectConfig{
+		{Name: "home", Path: "/tmp/home"},
+		{Name: "edge", Path: "/tmp/edge"},
+	}); err != nil {
+		t.Fatalf("SyncProjects: %v", err)
+	}
+	home, err := d.ProjectID(ctx, "home")
+	if err != nil {
+		t.Fatalf("ProjectID(home): %v", err)
+	}
+	edge, err := d.ProjectID(ctx, "edge")
+	if err != nil {
+		t.Fatalf("ProjectID(edge): %v", err)
+	}
+
+	for _, project := range []uint64{home, edge} {
+		if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: project, Name: "db_creds", Value: "shared-name"}); err != nil {
+			t.Fatalf("AddSecret(%d) error: %v", project, err)
+		}
+	}
+
+	// Each project sees exactly its own secret, with its own value.
+	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_creds", Value: "dup"}); !errors.Is(err, store.ErrSecretExists) {
+		t.Errorf("AddSecret(duplicate in home) error = %v, want store.ErrSecretExists", err)
+	}
+	if _, err := d.Secret(ctx, home, "edge_only"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("Secret(edge_only in home) error = %v, want store.ErrNotFound", err)
+	}
+
+	if err := d.DeleteSecret(ctx, home, "db_creds"); err != nil {
+		t.Fatalf("DeleteSecret(home) error: %v", err)
+	}
+	if _, err := d.Secret(ctx, edge, "db_creds"); err != nil {
+		t.Errorf("edge secret must survive removing home's: %v", err)
+	}
+
+	// List orders by name within the project.
+	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: edge, Name: "aaa", Value: "1"}); err != nil {
+		t.Fatalf("AddSecret(aaa) error: %v", err)
+	}
+	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: edge, Name: "zzz", Value: "2"}); err != nil {
+		t.Fatalf("AddSecret(zzz) error: %v", err)
+	}
+	list, err := d.ListSecrets(ctx, edge)
+	if err != nil {
+		t.Fatalf("ListSecrets(edge) error: %v", err)
+	}
+	if len(list) != 3 || list[0].Name != "aaa" || list[2].Name != "zzz" {
+		t.Errorf("ListSecrets(edge) = %+v, want aaa, db_creds, zzz in name order", list)
+	}
+}

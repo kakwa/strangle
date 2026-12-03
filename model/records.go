@@ -179,6 +179,21 @@ type Store interface {
 	// DeleteSSHKey removes one private key by name from a project; it
 	// returns ErrNotFound when the project has no key of that name.
 	DeleteSSHKey(ctx context.Context, projectID uint64, name string) error
+	// ListSecrets returns the named secrets stored for one project, in name
+	// order.
+	ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord, error)
+	// Secret returns one secret by name from a project; it returns
+	// ErrNotFound when the project has no secret of that name.
+	Secret(ctx context.Context, projectID uint64, name string) (SecretRecord, error)
+	// AddSecret stores a new secret for a project; it fails with
+	// ErrSecretExists when the project already has a secret of that name.
+	AddSecret(ctx context.Context, secret SecretRecord) error
+	// UpdateSecret replaces the value of an existing secret. It returns
+	// ErrNotFound when the project has no secret of that name.
+	UpdateSecret(ctx context.Context, projectID uint64, name, value string) (SecretRecord, error)
+	// DeleteSecret removes one secret by name from a project; it returns
+	// ErrNotFound when the project has no secret of that name.
+	DeleteSecret(ctx context.Context, projectID uint64, name string) error
 	// ListHostKeys returns all host keys of one project, in host order.
 	ListHostKeys(ctx context.Context, projectID uint64) ([]HostKeyRecord, error)
 	// SaveHostKey inserts or replaces the host key record of one host in a

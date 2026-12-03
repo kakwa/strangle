@@ -5,6 +5,7 @@ import {
   IconFingerprint,
   IconKey,
   IconLayoutSidebar,
+  IconLock,
   IconMoonStars,
   IconPlayerPlay,
   IconRefresh,
@@ -2008,6 +2009,331 @@ function TokensView({ project }) {
   )
 }
 
+// SecretsView is project-scoped: it stores, rotates and deletes the secret
+// values that playbooks reference through the `secrets:` list in strangle.yml.
+// A value is shown exactly once, on creation and on rotation, and again only
+// through the explicit export below; the list never carries values.
+function SecretsView({ project }) {
+  const [secrets, setSecrets] = useState(null)
+  const [loadError, setLoadError] = useState(null)
+  const [name, setName] = useState('')
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(null) // 'create' | 'export' | a rotated name
+  const [error, setError] = useState(null)
+  const [created, setCreated] = useState(null) // { name, value }
+  const [rotateTarget, setRotateTarget] = useState(null) // { name, value }
+  const [exported, setExported] = useState(null) // { project, secrets }
+  const [refresh, setRefresh] = useState(0)
+
+  const base = project ? projectPath(project, 'secrets') : null
+
+  useEffect(() => {
+    setSecrets(null)
+    setCreated(null)
+    setExported(null)
+    if (!base) return undefined
+    let active = true
+    const load = async () => {
+      try {
+        const res = await fetch(base)
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        if (active) {
+          setSecrets(asArray(await readJSON(res)))
+          setLoadError(null)
+        }
+      } catch (err) {
+        if (active) setLoadError(err.message)
+      }
+    }
+    load()
+    return () => { active = false }
+  }, [base, refresh])
+
+  const create = async (event) => {
+    event.preventDefault()
+    if (!base || busy) return
+    setBusy('create')
+    setError(null)
+    try {
+      const res = await fetch(base, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name.trim(), value }),
+      })
+      if (!res.ok) throw await requestError(res)
+      setCreated(await readJSON(res))
+      setName('')
+      setValue('')
+      setRefresh((n) => n + 1)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const rotate = async (event) => {
+    event.preventDefault()
+    if (!base || !rotateTarget || busy) return
+    setBusy(rotateTarget.name)
+    setError(null)
+    try {
+      const res = await fetch(
+        `${base}/${encodeURIComponent(rotateTarget.name)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: rotateTarget.name, value: rotateTarget.value }),
+        },
+      )
+      if (!res.ok) throw await requestError(res)
+      setCreated(await readJSON(res))
+      setRotateTarget(null)
+      setRefresh((n) => n + 1)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const remove = async (secretName) => {
+    if (!base || busy) return
+    setBusy(secretName)
+    setError(null)
+    try {
+      const res = await fetch(`${base}/${encodeURIComponent(secretName)}`, {
+        method: 'DELETE',
+      })
+      if (!res.ok) throw await requestError(res)
+      if (created && created.name === secretName) setCreated(null)
+      setRefresh((n) => n + 1)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const exportAll = async () => {
+    if (!base || busy) return
+    setBusy('export')
+    setError(null)
+    try {
+      const res = await fetch(`${base}/export`)
+      if (!res.ok) throw await requestError(res)
+      setExported(await readJSON(res))
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  if (!project) {
+    return (
+      <Alert color="gray" title="No project selected">
+        Select a project to manage its secrets.
+      </Alert>
+    )
+  }
+
+  return (
+    <Stack gap="md">
+      <Card withBorder>
+        <Group justify="space-between" mb="xs">
+          <Group gap="sm" align="center">
+            <ThemeIcon variant="light" color="indigo" size={32}>
+              <IconLock size={18} stroke={1.5} />
+            </ThemeIcon>
+            <Title order={4}>Secrets</Title>
+          </Group>
+          <Text size="xs" c="dimmed">{project}</Text>
+        </Group>
+        <Text size="sm" c="dimmed" mb="md">
+          Secrets are declared per playbook in <Code>strangle.yml</Code> through
+          the <Code>secrets:</Code> list and are exposed to Ansible as
+          {' '}<Code>{'{{ strangle_secrets.<name> }}'}</Code>. Values are shown
+          once, on creation and rotation, and never returned by the list.
+        </Text>
+      </Card>
+
+      <Card withBorder>
+        <Title order={5} mb="sm">Store a secret</Title>
+        <form onSubmit={create}>
+          <Stack gap="sm">
+            {error && (
+              <Alert color="red" title="Request failed">{error}</Alert>
+            )}
+            <Group align="flex-end" gap="md" wrap="wrap">
+              <Input
+                aria-label="Secret name"
+                label="Name"
+                placeholder="db_creds"
+                value={name}
+                onChange={(event) => setName(event.currentTarget.value)}
+                autoComplete="off"
+                name="secret-name"
+                style={{ minWidth: 200 }}
+              />
+              <PasswordInput
+                aria-label="Secret value"
+                label="Value"
+                placeholder="a string, or a JSON object or list"
+                value={value}
+                onChange={(event) => setValue(event.currentTarget.value)}
+                autoComplete="new-password"
+                name="secret-value"
+                style={{ minWidth: 320, flex: 1 }}
+              />
+              <Button type="submit" loading={busy === 'create'} disabled={!name.trim() || !value || busy}>
+                Store
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+      </Card>
+
+      {created && (
+        <Alert color="teal" title={`Secret ${created.name} stored`} icon={<IconLock size={16} />}>
+          <Group align="flex-start" gap="sm">
+            <Text size="sm">
+              Copy the value now — it is shown exactly once and can never be
+              recovered except through the export below:
+            </Text>
+            <Code copyable>{created.value}</Code>
+          </Group>
+        </Alert>
+      )}
+
+      <Card withBorder>
+        <Title order={5} mb="sm">Stored secrets</Title>
+        {loadError && <Alert color="red" title="API unavailable">{loadError}</Alert>}
+        <Table mt={loadError ? 'sm' : undefined}>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Name</Table.Th>
+              <Table.Th>Updated</Table.Th>
+              <Table.Th>Actions</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {secrets === null && (
+              <Table.Tr>
+                <Table.Td colSpan={3}>
+                  <Center py="md"><Loader size="sm" /></Center>
+                </Table.Td>
+              </Table.Tr>
+            )}
+            {secrets !== null && secrets.map((secret) => (
+              <Table.Tr key={secret.name}>
+                <Table.Td><Code>{secret.name}</Code></Table.Td>
+                <Table.Td>
+                  <Text size="sm" c="dimmed">{fmtTime(secret.updated_at)}</Text>
+                </Table.Td>
+                <Table.Td>
+                  <Group gap="xs">
+                    <Button
+                      size="xs"
+                      variant="light"
+                      color="indigo"
+                      loading={!!rotateTarget && rotateTarget.name === secret.name && busy === secret.name}
+                      disabled={busy !== null}
+                      onClick={() => setRotateTarget({ name: secret.name, value: '' })}
+                    >
+                      Rotate
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="light"
+                      color="red"
+                      loading={!rotateTarget && busy === secret.name}
+                      disabled={busy !== null}
+                      onClick={() => remove(secret.name)}
+                    >
+                      Delete
+                    </Button>
+                  </Group>
+                </Table.Td>
+              </Table.Tr>
+            ))}
+            {secrets !== null && secrets.length === 0 && !loadError && (
+              <Table.Tr>
+                <Table.Td colSpan={3}>
+                  No secrets stored for this project.
+                </Table.Td>
+              </Table.Tr>
+            )}
+          </Table.Tbody>
+        </Table>
+      </Card>
+
+      {rotateTarget && (
+        <Card withBorder>
+          <Title order={5} mb="sm">Rotate {rotateTarget.name}</Title>
+          <form onSubmit={rotate}>
+            <Group align="flex-end" gap="md" wrap="wrap">
+              <PasswordInput
+                aria-label="New secret value"
+                label="New value"
+                placeholder="the replacement value"
+                value={rotateTarget.value}
+                onChange={(event) =>
+                  setRotateTarget({ ...rotateTarget, value: event.currentTarget.value })
+                }
+                autoComplete="new-password"
+                name="secret-rotate-value"
+                style={{ minWidth: 320, flex: 1 }}
+              />
+              <Button
+                type="submit"
+                loading={busy === rotateTarget.name}
+                disabled={!rotateTarget.value}
+              >
+                Rotate
+              </Button>
+              <Button
+                variant="subtle"
+                color="gray"
+                disabled={busy === rotateTarget.name}
+                onClick={() => setRotateTarget(null)}
+              >
+                Cancel
+              </Button>
+            </Group>
+          </form>
+        </Card>
+      )}
+
+      <Card withBorder>
+        <Group justify="space-between" align="flex-start">
+          <Group gap="sm" align="center">
+            <Title order={5}>Export</Title>
+            <Text size="xs" c="dimmed">
+              Every secret of the project, values included.
+            </Text>
+          </Group>
+          <Button
+            size="xs"
+            variant="light"
+            color="indigo"
+            loading={busy === 'export'}
+            disabled={busy !== null && busy !== 'export'}
+            onClick={exportAll}
+          >
+            Export secrets
+          </Button>
+        </Group>
+        {exported && (
+          <pre style={{ marginTop: 12, fontSize: 12, overflowX: 'auto' }}>
+            {JSON.stringify(exported, null, 2)}
+          </pre>
+        )}
+      </Card>
+    </Stack>
+  )
+}
+
 function ColorSchemeToggle() {
   const { colorScheme, toggleColorScheme } = useMantineColorScheme()
   return (
@@ -2047,6 +2373,7 @@ function sectionFromPath(pathname) {
   if (pathname === '/playbooks') return { section: 'Playbooks', selectedHost: null }
   if (pathname === '/tokens') return { section: 'Tokens', selectedHost: null }
   if (pathname === '/ssh') return { section: 'SSH', selectedHost: null }
+  if (pathname === '/secrets') return { section: 'Secrets', selectedHost: null }
   // /api-spec instead of /api: the dev server proxies /api/* to the backend.
   if (pathname === '/api-spec') return { section: 'API', selectedHost: null }
   return { section: 'Dashboard', selectedHost: null }
@@ -2307,6 +2634,7 @@ function AppInner({ onLogout }) {
     else if (label === 'Playbooks') navigate(target('/playbooks'))
     else if (label === 'Tokens') navigate(target('/tokens'))
     else if (label === 'SSH') navigate(target('/ssh'))
+    else if (label === 'Secrets') navigate(target('/secrets'))
     else if (label === 'API') navigate(target('/api-spec'))
     else navigate(target('/'))
   }
@@ -2450,6 +2778,15 @@ function AppInner({ onLogout }) {
               path="/ssh"
               element={
                 <SSHView
+                  key={selectedProject}
+                  project={selectedProject}
+                />
+              }
+            />
+            <Route
+              path="/secrets"
+              element={
+                <SecretsView
                   key={selectedProject}
                   project={selectedProject}
                 />

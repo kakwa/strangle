@@ -54,6 +54,32 @@ Go-managed SSH transport, the worker keeps a connection pool per job scope
 short-lived user certificates via a local CA or Vault AppRole. See
 [git-backed projects](git-projects.md) and [SSH transport](ssh-transport.md).
 
+## Secrets
+
+A playbook declares the secret *names* it needs in `strangle.yml`; only those
+names travel the master→worker RPC path (`RunArgs.Secrets`). The **worker** is
+the single place where names become values and where values are removed again,
+so a secret value never crosses the RPC boundary, never reaches the store, and
+never lands in the database.
+
+On each run, `jobworker` resolves the declared names against the project's
+stored secrets (a `SecretProvider` keyed by project + name, backed by the same
+store handle the worker already opens for SSH keys), writes them to a per-run
+0600 temp file, and passes it to Ansible through `--extra-vars @file`. The file
+is deleted when the run finishes. If a declared name has no stored value, the
+run fails before any task starts.
+
+Ansible receives one `strangle_secrets` dictionary, so a playbook reads
+`{{ strangle_secrets.<name> }}`. A value that parses as a JSON object or array
+is passed structured; anything else is a raw string.
+
+Because `--diff` is always on and captured output is stored verbatim, the
+worker scrubs every run result before replying: each secret value — and, for
+structured values, every string leaf inside them — is replaced with
+`[REDACTED]` in `DisplayTail`, task diffs and errors, and facts. The reply is
+what `SaveRun` persists, so both per-run and latest-state diffs come back clean
+with no store-side scrubbing.
+
 ## Shutdown
 
 `SIGINT`/`SIGTERM`: stop the scheduler and maintenance loops, drain River

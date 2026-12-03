@@ -106,13 +106,14 @@ func (c *Client) Ping(ctx context.Context) error {
 // Cancelling ctx stops waiting for the reply; the worker keeps running the
 // interpreter until it finishes, so its next run cannot overlap the cancelled
 // one.
-func (c *Client) RunPlaybook(ctx context.Context, project, scope, workingDir string, args ...string) (ansible.Result, error) {
+func (c *Client) RunPlaybook(ctx context.Context, project, scope, workingDir string, secrets []string, args ...string) (ansible.Result, error) {
 	var reply RunReply
 	err := c.call(ctx, runMethod, RunArgs{
 		Project:    project,
 		Scope:      scope,
 		WorkingDir: workingDir,
 		Args:       args,
+		Secrets:    secrets,
 	}, &reply)
 	if err != nil {
 		return ansible.Result{}, fmt.Errorf("run playbook on worker: %w", err)

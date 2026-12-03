@@ -656,6 +656,7 @@ func projectLinks(project string) map[string]string {
 		"hosts":     base + "/hosts",
 		"playbooks": base + "/playbooks",
 		"tokens":    base + "/tokens",
+		"secrets":   base + "/secrets",
 		"hook":      base + "/hook",
 	}
 }

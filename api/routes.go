@@ -62,6 +62,11 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	coll.GET("/ssh-keys", api.ListSSHKeys)
 	coll.POST("/ssh-keys", api.CreateSSHKey)
 	coll.DELETE("/ssh-keys/:name", api.DeleteSSHKey)
+	coll.GET("/secrets", api.ListSecrets)
+	coll.POST("/secrets", api.CreateSecret)
+	coll.GET("/secrets/export", api.ExportSecrets)
+	coll.PUT("/secrets/:name", api.UpdateSecret)
+	coll.DELETE("/secrets/:name", api.DeleteSecret)
 
 	// --- host key resources -------------------------------------------------
 	// Host keys are stored per project: the pending/rejected list and the

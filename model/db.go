@@ -118,13 +118,14 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 
 	// Associations are migrated too: groups/users (and their join
 	// tables), projects and context-scoped hosts. Runs, per-host recaps,
-	// task history and the SSH tables all carry foreign keys to projects,
-	// hosts or runs, so deleting a project removes its key material,
-	// host-key trust decisions and run history with it.
+	// task history, secrets and the SSH tables all carry foreign keys to
+	// projects, hosts or runs, so deleting a project removes its key
+	// material, stored secrets, host-key trust decisions and run history
+	// with it.
 	if err := gdb.WithContext(ctx).AutoMigrate(
 		&Group{}, &UserRecord{}, &Project{}, &Host{},
 		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &ProjectMemberRecord{},
-		&SSHKeyRecord{}, &HostKeyRecord{},
+		&SSHKeyRecord{}, &HostKeyRecord{}, &SecretRecord{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}

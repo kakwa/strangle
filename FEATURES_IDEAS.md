@@ -3,11 +3,11 @@
 * Whitelist mechanism in configuration file
 
 ## Secret management
-* Declaring secrets per playbook (referencing a JSON-like document name in strangle.yml configuration)
-* API for managing these secrets + UI
-* ansible-playbook runs < secret ingestion
-* Export of secrets & ansible-playbook data
-* Secret removal from diffs
+* [x] Declaring secrets per playbook (referencing a JSON-like document name in strangle.yml configuration)
+* [x] API for managing these secrets + UI
+* [x] ansible-playbook runs < secret ingestion
+* [x] Export of secrets (per-project endpoint; bulk run-data export is a separate follow-up)
+* [x] Secret removal from diffs
 
 ## Secret Rotation
 * Add a way to have dynamic "pairs" of secrets/credentials + a rotation workflow. For example, with a DB, having 2 accounts (old and new) for the same DB name, let the clients rotate and pick up the new one (through ansible runs), and measure on the server if the old one is still in use (old account still has connections). If not in use for a given delay (~1 day), drop the old account.

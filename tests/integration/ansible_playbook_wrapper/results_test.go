@@ -46,7 +46,7 @@ func TestResultsUseGormTables(t *testing.T) {
 
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.ProjectConfig{testTarget(t.TempDir())},
-		executorFunc(func(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
+		executorFunc(func(context.Context, string, string, string, []string, ...string) (ansible_playbook_wrapper.Result, error) {
 			return result, nil
 		}),
 		st, zap.NewNop(),

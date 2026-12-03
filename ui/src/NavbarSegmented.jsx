@@ -5,6 +5,7 @@ import {
   IconFingerprint,
   IconGauge,
   IconKey,
+  IconLock,
   IconLogout,
   IconServer2,
 } from '@tabler/icons-react'
@@ -16,6 +17,7 @@ const sections = [
   { icon: IconBook, label: 'Playbooks' },
   { icon: IconServer2, label: 'Hosts' },
   { icon: IconFingerprint, label: 'SSH' },
+  { icon: IconLock, label: 'Secrets' },
   { icon: IconKey, label: 'Tokens' },
   { icon: IconApi, label: 'API' },
 ]

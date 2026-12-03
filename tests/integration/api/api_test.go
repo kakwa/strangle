@@ -174,6 +174,7 @@ func TestProjectResources(t *testing.T) {
 		"hosts":     "/api/v1/projects/edge/hosts",
 		"playbooks": "/api/v1/projects/edge/playbooks",
 		"tokens":    "/api/v1/projects/edge/tokens",
+		"secrets":   "/api/v1/projects/edge/secrets",
 		"hook":      "/api/v1/projects/edge/hook",
 	}
 	if len(detail.Links) != len(wantLinks) {

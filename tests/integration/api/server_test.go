@@ -17,7 +17,7 @@ import (
 // playbooks; it only records their results in the store.
 type stubExecutor struct{}
 
-func (stubExecutor) RunPlaybook(context.Context, string, string, string, ...string) (ansible_playbook_wrapper.Result, error) {
+func (stubExecutor) RunPlaybook(context.Context, string, string, string, []string, ...string) (ansible_playbook_wrapper.Result, error) {
 	return ansible_playbook_wrapper.Result{}, nil
 }
 
@@ -55,6 +55,11 @@ func getWith(t *testing.T, s *api.Server, path string, headers map[string]string
 func postJSON(t *testing.T, s *api.Server, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	return request(t, s, http.MethodPost, path, body, headers)
+}
+
+func putJSON(t *testing.T, s *api.Server, path, body string, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	return request(t, s, http.MethodPut, path, body, headers)
 }
 
 func patchJSON(t *testing.T, s *api.Server, path, body string, headers map[string]string) *httptest.ResponseRecorder {

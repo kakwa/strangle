@@ -476,7 +476,11 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	}
 	defer runner.Close()
 
-	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, workerBase))
+	// The worker resolves the values of a run's declared secrets from the
+	// store at run time (only the names cross the wire) and writes the
+	// per-run secrets file to its private workdir.
+	secretProvider := jobworker.NewStoredSecretProvider(keyStore)
+	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, secretProvider, workdir, workerBase))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

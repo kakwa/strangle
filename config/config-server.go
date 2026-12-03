@@ -1,0 +1,337 @@
+// Package config loads strangle's runtime configuration from three kinds of
+// YAML files:
+//
+//   - server.yml: process-level settings (listen address, log level, default
+//     run schedule, database, auth placeholder).
+//   - project.yml: the inventory of Ansible projects (projects) that
+//     strangle applies; a project may carry a git upstream that strangle
+//     clones and keeps in sync.
+//   - strangle.yml: one per project, at the root of the project directory.
+//     Each entry of its `playbooks` list is a named job with its own
+//     playbook file, inventory, cron schedule and Ansible/SSH options.
+//
+// Configuration is file-only: there are no environment variables.
+package cfg
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/robfig/cron/v3"
+	"gopkg.in/yaml.v3"
+)
+
+// ServerConfig is the content of server.yml.
+type ServerConfig struct {
+	// ListenAddr is the address the HTTP server listens on. Defaults to
+	// ":8080".
+	ListenAddr string `yaml:"listen_addr,omitempty"`
+	// LogLevel is the log level: debug, info, warn or error. Defaults to
+	// "info".
+	LogLevel string `yaml:"log_level,omitempty"`
+	// RiverLogs holds the logging settings for the River job queue library.
+	// It is independent of LogLevel so River's internal chatter can be
+	// quietened without hiding strangle's own logs. Defaults to warn.
+	RiverLogs RiverLogsConfig `yaml:"river_logs,omitempty"`
+	// DatabaseLogs holds the logging settings for the GORM SQL statements the
+	// run-history store emits. It is independent of LogLevel so query chatter
+	// can be quietened (or turned on at debug) without affecting strangle's
+	// own logs. Defaults to warn: errors and slow queries, nothing else.
+	DatabaseLogs DatabaseLogsConfig `yaml:"database_logs,omitempty"`
+	// Schedule is the fallback schedule for jobs that do not set one in
+	// strangle.yml, in robfig/cron v3 format. Defaults to @every 15m.
+	Schedule string `yaml:"schedule,omitempty"`
+	// Database configures the run-history database.
+	Database DatabaseConfig `yaml:"database,omitempty"`
+	// Workers is how many worker child processes the master spawns to
+	// execute playbook jobs. Each worker owns one embedded Ansible
+	// interpreter, so more workers allow more concurrent runs. Defaults to 1.
+	Workers int `yaml:"workers,omitempty"`
+	// Workdir is the base directory for strangle's runtime files: the
+	// worker socket tree, sandbox manifests, per-project scratch
+	// directories and each worker's embedded Ansible plugins. An absolute
+	// path is used as-is; a relative path resolves against the server
+	// configuration file's directory. Defaults to "workdir" next to
+	// server.yml.
+	Workdir string `yaml:"workdir,omitempty"`
+	// AuthDisable forces UI authentication off even when accounts exist. It
+	// is opt-in (false by default) for local/dev setups where the UI should
+	// stay open to anonymous visitors.
+	AuthDisable bool `yaml:"auth_disable,omitempty"`
+	// Auth configures API authentication. Token is the static sync token;
+	// CLIToken is a user bearer token used by the CLI subcommands.
+	Auth AuthConfig `yaml:"auth,omitempty"`
+	// Sandbox configures Landlock isolation of playbook runs. Disabled by
+	// default: enabling it pins each worker to one project and denies
+	// Ansible writes outside a per-worker scratch directory.
+	Sandbox SandboxConfig `yaml:"sandbox,omitempty"`
+	// Retention is the default run-history policy for projects that do
+	// not declare their own. Disabled when both limits are zero.
+	Retention RetentionConfig `yaml:"retention,omitempty"`
+	// HostCleanup is the default policy for removing hosts that are no
+	// longer in a project's inventory and have not been seen for a while.
+	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
+	// TLS enables HTTPS for the HTTP server. Both files must be set.
+	TLS TLSConfig `yaml:"tls,omitempty"`
+}
+
+// WorkdirPath resolves Workdir to an absolute path: an absolute value is
+// used as-is, a relative one against the server configuration file's
+// directory. An empty value defaults to the "workdir" subdirectory of that
+// directory, so strangle's runtime files live next to its configuration by
+// default.
+func (s *ServerConfig) WorkdirPath(serverPath string) (string, error) {
+	dir := strings.TrimSpace(s.Workdir)
+	if dir == "" {
+		dir = "workdir"
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(filepath.Dir(serverPath), dir)
+	}
+	return filepath.Clean(dir), nil
+}
+
+// RiverLogsConfig is the `river_logs` block of server.yml. It only applies to
+// logs emitted by the River library (client and migrator); strangle's own
+// scheduler entries still follow server.log_level.
+type RiverLogsConfig struct {
+	// Level is debug, info, warn (also accepted: warning) or error.
+	// Defaults to warn.
+	Level string `yaml:"level,omitempty"`
+}
+
+// DatabaseLogsConfig is the `database_logs` block of server.yml. It only
+// applies to the GORM SQL statements logged by the run-history store; the
+// store's own lifecycle entries still follow server.log_level.
+type DatabaseLogsConfig struct {
+	// Level is debug, info, warn (also accepted: warning) or error. At warn
+	// (the default) only errors and slow queries are logged; debug logs every
+	// statement. Defaults to warn.
+	Level string `yaml:"level,omitempty"`
+}
+
+// TLSConfig points at the certificate and private key used by the HTTP
+// server. Both paths must be set; leaving them empty keeps plain HTTP.
+type TLSConfig struct {
+	CertFile string `yaml:"cert_file,omitempty"`
+	KeyFile  string `yaml:"key_file,omitempty"`
+}
+
+// HostCleanupConfig controls automatic host removal. Delay is the minimum
+// age of the host's last sight before it may be removed; Interval is the
+// maintenance cadence and is only read from server.yml. Disabled when Delay
+// is zero.
+type HostCleanupConfig struct {
+	Interval time.Duration `yaml:"interval,omitempty"`
+	Delay    time.Duration `yaml:"delay,omitempty"`
+}
+
+// Enabled reports whether automatic host cleanup is configured.
+func (h HostCleanupConfig) Enabled() bool { return h.Delay > 0 }
+
+// RetentionConfig purges finished run history. MaxAge removes runs older
+// than the duration; MaxCount keeps only the newest N runs. Both limits are
+// optional and can be combined: a run is purged when either rule selects it.
+// Interval is the maintenance cadence and is only read from server.yml.
+type RetentionConfig struct {
+	Interval time.Duration `yaml:"interval,omitempty"`
+	MaxAge   time.Duration `yaml:"max_age,omitempty"`
+	MaxCount int           `yaml:"max_count,omitempty"`
+}
+
+// Enabled reports whether either retention rule is configured.
+func (r RetentionConfig) Enabled() bool {
+	return r.MaxAge > 0 || r.MaxCount > 0
+}
+
+// SandboxConfig controls Landlock isolation between projects. It is
+// opt-in because a sandboxed worker can only read its own project, a
+// limited set of system paths (/usr plus a default /etc set) and the paths
+// listed below; execution is denied except for an allow list.
+type SandboxConfig struct {
+	// Enabled turns on per-project workers and Landlock enforcement.
+	Enabled bool `yaml:"enabled,omitempty"`
+	// ReadOnly lists additional absolute paths made readable to every
+	// sandboxed worker (for example a shared, read-only role repository).
+	ReadOnly []string `yaml:"read_only,omitempty"`
+	// Writable lists additional absolute paths a sandboxed worker may write
+	// to. Project directories stay read-only regardless of this list.
+	Writable []string `yaml:"writable,omitempty"`
+	// ExecAllow lists absolute paths a sandboxed worker may execute. By
+	// default only the binaries the local Ansible machinery needs itself
+	// are allowed (the sh wrapper, mkdir/rm/chmod, sudo and the local
+	// python3 interpreters). Add the commands playbooks run on localhost
+	// here; the interpreters of scripts they invoke need entries too
+	// (e.g. /usr/bin/perl for pvesh).
+	ExecAllow []string `yaml:"exec_allow,omitempty"`
+	// EtcAllow lists files and directories under /etc a sandboxed worker
+	// may read, beyond the default set (passwd, group, hosts, resolv.conf,
+	// nsswitch.conf, services, protocols, localtime, sudoers, sudoers.d
+	// and ssl). Entries may be relative to /etc or absolute paths.
+	EtcAllow []string `yaml:"etc_allow,omitempty"`
+}
+
+// AuthConfig holds the two independent credentials read from server.yml.
+type AuthConfig struct {
+	// Token is the static machine token. It is accepted only by project
+	// hook endpoints and is never treated as a user identity.
+	Token string `yaml:"token,omitempty"`
+	// CLIToken is a user API token (st_...) used by strangle-cli commands.
+	// The server ignores it: it is a client-side setting only.
+	CLIToken string `yaml:"cli_token,omitempty"`
+}
+
+// DatabaseConfig configures the database that stores run history.
+type DatabaseConfig struct {
+	// DSN is the connection string. It is required: run history, users and
+	// the job queue all live in the same database.
+	//
+	// PostgreSQL is selected by a postgres:// (or postgresql://) URI. Any
+	// other value is treated as SQLite: a file path, a file: URI, or a
+	// sqlite:// URI. Note the scheduler's River job queue is PostgreSQL-only,
+	// so a full server still needs a postgres:// DSN; SQLite is intended for
+	// local development and tests of the store itself.
+	DSN string `yaml:"dsn"`
+}
+
+// readYAML reads and unmarshals the YAML file at path into v.
+func readYAML(path string, v any) error {
+	//nolint:gosec // G304: path is an operator-specified configuration file
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read %q: %w", path, err)
+	}
+	if err := yaml.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("parse %q: %w", path, err)
+	}
+	return nil
+}
+
+// readServer is the read/parse step of the server loaders. It does not
+// validate: LoadServer validates server settings.
+func readServer(path string) (ServerConfig, error) {
+	var cfg ServerConfig
+	if err := readYAML(path, &cfg); err != nil {
+		return ServerConfig{}, err
+	}
+	return cfg, nil
+}
+
+// LoadServer reads only the server.yml file, without a project. It is
+// used by commands that need server-level settings (like the DSN) without
+// resolving the full project inventory.
+func LoadServer(serverPath string) (ServerConfig, error) {
+	cfg, err := readServer(serverPath)
+	if err != nil {
+		return ServerConfig{}, err
+	}
+	if err := cfg.validate(); err != nil {
+		return ServerConfig{}, err
+	}
+	return cfg, nil
+}
+
+// parseSchedule validates a robfig/cron v3 expression, rejecting schedules
+// that never fire.
+func parseSchedule(raw string) error {
+	parsed, err := cron.ParseStandard(raw)
+	if err != nil {
+		return fmt.Errorf("invalid schedule %q: %w", raw, err)
+	}
+	if parsed.Next(time.Now()).IsZero() {
+		return fmt.Errorf("schedule %q has no upcoming occurrence", raw)
+	}
+	return nil
+}
+
+// validate checks the server configuration and applies defaults.
+func (s *ServerConfig) validate() error {
+	if s.ListenAddr == "" {
+		s.ListenAddr = ":8080"
+	}
+	if err := validateLogLevel("server", "log_level", &s.LogLevel, "info"); err != nil {
+		return err
+	}
+	if err := validateLogLevel("server", "river_logs.level", &s.RiverLogs.Level, "warn"); err != nil {
+		return err
+	}
+	if err := validateLogLevel("server", "database_logs.level", &s.DatabaseLogs.Level, "warn"); err != nil {
+		return err
+	}
+	if strings.TrimSpace(s.Schedule) == "" {
+		s.Schedule = "@every 15m"
+	}
+	if err := parseSchedule(s.Schedule); err != nil {
+		return fmt.Errorf("server: schedule: %w", err)
+	}
+	if strings.TrimSpace(s.Database.DSN) == "" {
+		return errors.New("server: database.dsn is required")
+	}
+	if s.Workers <= 0 {
+		s.Workers = 1
+	}
+	if err := validateRetention("server", &s.Retention); err != nil {
+		return err
+	}
+	if err := validateHostCleanup("server", &s.HostCleanup); err != nil {
+		return err
+	}
+	if (s.TLS.CertFile == "") != (s.TLS.KeyFile == "") {
+		return errors.New("server: tls.cert_file and tls.key_file must be set together")
+	}
+	return nil
+}
+
+// validateLogLevel applies the default and checks the level against the
+// values accepted by common/logging. "warning" is accepted as an alias for
+// "warn" and normalized to it.
+func validateLogLevel(where, field string, level *string, def string) error {
+	if *level == "" {
+		*level = def
+	}
+	switch *level {
+	case "debug", "info", "warn", "error":
+	case "warning":
+		*level = "warn"
+	default:
+		return fmt.Errorf("%s: %s must be one of debug, info, warn, error (got %q)", where, field, *level)
+	}
+	return nil
+}
+
+// validateRetention rejects negative limits and gives an enabled policy a
+// default maintenance interval.
+func validateRetention(where string, r *RetentionConfig) error {
+	if r.Interval < 0 {
+		return fmt.Errorf("%s: retention.interval must not be negative", where)
+	}
+	if r.MaxAge < 0 {
+		return fmt.Errorf("%s: retention.max_age must not be negative", where)
+	}
+	if r.MaxCount < 0 {
+		return fmt.Errorf("%s: retention.max_count must not be negative", where)
+	}
+	if r.Enabled() && r.Interval == 0 {
+		r.Interval = time.Hour
+	}
+	return nil
+}
+
+// validateHostCleanup rejects negative delays and gives an enabled policy a
+// default maintenance interval.
+func validateHostCleanup(where string, h *HostCleanupConfig) error {
+	if h.Interval < 0 {
+		return fmt.Errorf("%s: host_cleanup.interval must not be negative", where)
+	}
+	if h.Delay < 0 {
+		return fmt.Errorf("%s: host_cleanup.delay must not be negative", where)
+	}
+	if h.Enabled() && h.Interval == 0 {
+		h.Interval = time.Hour
+	}
+	return nil
+}

@@ -4,6 +4,7 @@
 package jobworker
 
 import (
+	"os"
 	"sync"
 
 	"github.com/kakwa/strangle/common/jobprotocol"
@@ -22,16 +23,31 @@ type Server struct {
 	mu     sync.Mutex
 	runner *ansible_playbook_wrapper.Runner
 	multi  *ssh.Multi
-	logger *zap.SugaredLogger
+	// secrets resolves the values of a run's declared secret names; it is nil
+	// when the worker has no store, in which case no playbook may declare
+	// secrets.
+	secrets SecretProvider
+	// scratch is the worker's private directory, where the per-run secrets
+	// file is created and removed.
+	scratch string
+	logger  *zap.SugaredLogger
 }
 
 // NewServer returns the worker service backed by the given runner. multi may
-// be nil when no playbook uses the Go-managed SSH transport.
-func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi, logger *zap.Logger) *Server {
+// be nil when no playbook uses the Go-managed SSH transport. secrets may be
+// nil when the worker has no store; scratch is the worker's private directory
+// (used for the per-run secrets file) and may be empty when the system temp
+// dir is used.
+func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi, secrets SecretProvider, scratch string, logger *zap.Logger) *Server {
+	if scratch == "" {
+		scratch = os.TempDir()
+	}
 	return &Server{
-		runner: runner,
-		multi:  multi,
-		logger: logging.WithComponent(logger, logging.ComponentWorker),
+		runner:  runner,
+		multi:   multi,
+		secrets: secrets,
+		scratch: scratch,
+		logger:  logging.WithComponent(logger, logging.ComponentWorker),
 	}
 }
 
@@ -42,10 +58,21 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	args, scrub, cleanup, err := s.injectSecrets(req)
+	defer cleanup()
+	if err != nil {
+		s.logger.Errorw("worker secret injection failed",
+			"working_dir", req.WorkingDir,
+			"secrets", req.Secrets,
+			"error", err,
+		)
+		return RunReply{Error: err.Error()}
+	}
+
 	s.logger.Infow("worker running playbook",
 		"working_dir", req.WorkingDir,
 		"scope", req.Scope,
-		"args", req.Args,
+		"args", args,
 	)
 
 	// The bridge carries no scope information, so point the SSH dispatcher
@@ -62,10 +89,11 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 		}
 	}
 
-	result, err := s.runner.RunDir(req.WorkingDir, req.Args...)
+	result, err := s.runner.RunDir(req.WorkingDir, args...)
+	redactResult(&result, scrub)
 	reply := RunReply{
 		ExitCode: result.ExitCode,
-		Error:    errorString(err),
+		Error:    redact(errorString(err), scrub),
 		Facts:    result.Facts,
 		Errors:   result.Errors,
 	}

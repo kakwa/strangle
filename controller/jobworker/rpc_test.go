@@ -73,7 +73,7 @@ func TestClientServerRoundTrip(t *testing.T) {
 		t.Fatalf("Ping: %v", err)
 	}
 
-	result, err := cli.RunPlaybook(context.Background(), "home", "home/ping", "/work", "-m", "debug")
+	result, err := cli.RunPlaybook(context.Background(), "home", "home/ping", "/work", nil, "-m", "debug")
 	if err != nil {
 		t.Fatalf("RunPlaybook: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestRunPlaybookErrorPropagation(t *testing.T) {
 		return RunReply{ExitCode: 3, Error: "setup failed"}
 	}})
 
-	result, err := cli.RunPlaybook(context.Background(), "", "", ".")
+	result, err := cli.RunPlaybook(context.Background(), "", "", ".", nil)
 	if err == nil || err.Error() != "setup failed" {
 		t.Fatalf("RunPlaybook error = %v, want %q", err, "setup failed")
 	}
@@ -126,7 +126,7 @@ func TestRunPlaybookCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := cli.RunPlaybook(ctx, "", "", ".")
+		_, err := cli.RunPlaybook(ctx, "", "", ".", nil)
 		done <- err
 	}()
 
@@ -179,7 +179,7 @@ func TestConcurrentCalls(t *testing.T) {
 	errs := make(chan error, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
-			_, err := cli.RunPlaybook(context.Background(), "", "", ".")
+			_, err := cli.RunPlaybook(context.Background(), "", "", ".", nil)
 			errs <- err
 		}()
 	}

@@ -25,6 +25,10 @@ type RunArgs struct {
 	Scope      string   `json:"scope,omitempty"`
 	WorkingDir string   `json:"working_dir"`
 	Args       []string `json:"args,omitempty"`
+	// Secrets are the names of the secret documents this run declares. Only
+	// the names cross the wire: the worker resolves the values from the store
+	// and injects them, so secret material never travels master-to-worker.
+	Secrets []string `json:"secrets,omitempty"`
 }
 
 // TaskOutcome is the wire form of one task result on one host.

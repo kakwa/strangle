@@ -514,6 +514,83 @@ playbooks:
 	})
 })
 
+var _ = Describe("TestLoadProjectSecrets", func() {
+	It("parses a per-playbook secrets list", func() {
+		dir := GinkgoT().TempDir()
+		spec := ProjectSpec{Name: "one", Path: dir}
+
+		Expect(writeFile(filepath.Join(dir, "strangle.yml"), `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+    secrets: [db_creds, api-token, cert.1]
+`)).To(Succeed())
+		tr, err := LoadProject(spec, dir, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tr.Playbooks[0].Secrets).To(Equal([]string{"db_creds", "api-token", "cert.1"}))
+	})
+
+	It("leaves Secrets empty when none are declared", func() {
+		dir := GinkgoT().TempDir()
+		spec := ProjectSpec{Name: "one", Path: dir}
+
+		Expect(writeFile(filepath.Join(dir, "strangle.yml"), strangleMinimal)).To(Succeed())
+		tr, err := LoadProject(spec, dir, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tr.Playbooks[0].Secrets).To(BeEmpty())
+	})
+
+	It("rejects an invalid secret name", func() {
+		dir := GinkgoT().TempDir()
+		spec := ProjectSpec{Name: "one", Path: dir}
+
+		Expect(writeFile(filepath.Join(dir, "strangle.yml"), `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+    secrets: ["bad name"]
+`)).To(Succeed())
+		_, err := LoadProject(spec, dir, nil)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("invalid secret name"))
+	})
+
+	It("rejects an empty secret name", func() {
+		dir := GinkgoT().TempDir()
+		spec := ProjectSpec{Name: "one", Path: dir}
+
+		Expect(writeFile(filepath.Join(dir, "strangle.yml"), `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventory
+    secrets: [""]
+`)).To(Succeed())
+		_, err := LoadProject(spec, dir, nil)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("invalid secret name"))
+	})
+})
+
+var _ = Describe("TestValidSecretName", func() {
+	It("accepts the same characters as a playbook name", func() {
+		Expect(ValidSecretName("db_creds")).To(BeTrue())
+		Expect(ValidSecretName("api-token")).To(BeTrue())
+		Expect(ValidSecretName("cert.1")).To(BeTrue())
+		Expect(ValidSecretName("A1")).To(BeTrue())
+	})
+
+	It("rejects empty, leading punctuation and other characters", func() {
+		Expect(ValidSecretName("")).To(BeFalse())
+		Expect(ValidSecretName(".hidden")).To(BeFalse())
+		Expect(ValidSecretName("-lead")).To(BeFalse())
+		Expect(ValidSecretName("has space")).To(BeFalse())
+		Expect(ValidSecretName("has/slash")).To(BeFalse())
+	})
+})
+
 var _ = Describe("TestLoadErrors", func() {
 	const (
 		serverOK = `listen_addr: ":9000"`
