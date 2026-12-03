@@ -38,8 +38,9 @@ func (SecretRecord) TableName() string { return "secrets" }
 // ErrSecretExists reports a secret-name conflict within one project.
 var ErrSecretExists = errors.New("secret already exists")
 
-// ErrReservedSecretName reports a secret name that is reserved for the
-// store's old-value history and cannot be managed directly.
+// ErrReservedSecretName reports a secret name that is reserved for the store's
+// companion records (rotation settings, version metadata, old-value history)
+// and cannot be managed directly.
 var ErrReservedSecretName = errors.New("secret name is reserved")
 
 // OldValuesPrefix is the reserved name prefix of the companion record that
@@ -48,16 +49,30 @@ var ErrReservedSecretName = errors.New("secret name is reserved")
 // is stored under "__old_values__db_password".
 const OldValuesPrefix = "__old_values__"
 
-// MaxOldValues bounds the old-value history: only the most recent values of a
-// rotated secret are kept, the oldest being evicted first.
+// MaxOldValues bounds the old-value history of a manually managed secret (one
+// with no rotation setting): only the most recent values are kept, the oldest
+// being evicted first. Versioned secrets bound their history by
+// rotation.coexisting instead.
 const MaxOldValues = 10
 
 // OldValuesName returns the companion record name that holds the old values of
 // the secret named key.
 func OldValuesName(key string) string { return OldValuesPrefix + key }
 
-// reservedName reports whether name is reserved for old-value history.
-func reservedName(name string) bool { return strings.HasPrefix(name, OldValuesPrefix) }
+// reservedName reports whether name is reserved for any of the store's
+// companion records. Setting and metadata prefixes are declared in
+// secret_versions.go.
+func reservedName(name string) bool {
+	return strings.HasPrefix(name, OldValuesPrefix) ||
+		strings.HasPrefix(name, SettingPrefix) ||
+		strings.HasPrefix(name, MetadataPrefix)
+}
+
+// companionNames returns every reserved companion name that belongs to the
+// secret named key. Deleting the secret removes all of them.
+func companionNames(key string) []string {
+	return []string{SettingName(key), MetadataName(key), OldValuesName(key)}
+}
 
 // pushOldValue returns the new history of a rotated secret: oldValue appended
 // to the existing history (a JSON array of the previous values, or empty or
@@ -198,11 +213,12 @@ func (d *DB) saveOldValue(ctx context.Context, tx *gorm.DB, projectID uint64, na
 	return tx.WithContext(ctx).Save(&rec).Error
 }
 
-// DeleteSecret removes one secret by name from a project, together with its
-// old-value history companion, so no previous value outlives the secret. It
-// returns ErrNotFound when the project has no secret of that name, and
-// ErrReservedSecretName when the name belongs to the history the store
-// manages itself.
+// DeleteSecret removes one secret by name from a project, together with every
+// companion record it owns (rotation setting, version metadata, old-value
+// history) and its version-index rows, so no version or previous value
+// outlives the secret. It returns ErrNotFound when the project has no secret of
+// that name, and ErrReservedSecretName when the name belongs to a companion the
+// store manages itself.
 func (d *DB) DeleteSecret(ctx context.Context, projectID uint64, name string) error {
 	if reservedName(name) {
 		return fmt.Errorf("secret %q: %w", name, ErrReservedSecretName)
@@ -217,9 +233,16 @@ func (d *DB) DeleteSecret(ctx context.Context, projectID uint64, name string) er
 		if res.RowsAffected == 0 {
 			return fmt.Errorf("secret %q: %w", name, ErrNotFound)
 		}
+		for _, companion := range companionNames(name) {
+			if err := tx.WithContext(ctx).
+				Where("project_id = ? AND name = ?", projectID, companion).
+				Delete(&SecretRecord{}).Error; err != nil {
+				return err
+			}
+		}
 		return tx.WithContext(ctx).
-			Where("project_id = ? AND name = ?", projectID, OldValuesName(name)).
-			Delete(&SecretRecord{}).Error
+			Where("project_id = ? AND name = ?", projectID, name).
+			Delete(&SecretVersionIndex{}).Error
 	})
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {

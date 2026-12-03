@@ -256,6 +256,8 @@ func run(cmd *cobra.Command, args []string) error {
 		housekeeping.NewRetention(st, conf.Server.Retention, collMgr.Projects, dbLG.Desugar()))
 	cleanupDone := housekeeping.Start(ctx,
 		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, collMgr.Projects, dbLG.Desugar()))
+	rotationDone := housekeeping.Start(ctx,
+		housekeeping.NewRotation(st, conf.Server.Rotation, dbLG.Desugar()))
 
 	// The queue runs on its own context, not the signal context: a SIGTERM
 	// must not hard-cancel in-flight runs; Stop drains them.
@@ -275,10 +277,10 @@ func run(cmd *cobra.Command, args []string) error {
 	)
 	if err := srv.ListenAndServe(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		apiLG.Errorw("server failed", "error", err)
-		shutdown(stop, done, retentionDone, cleanupDone, mgr, st, jobQueue, lg)
+		shutdown(stop, done, retentionDone, cleanupDone, rotationDone, mgr, st, jobQueue, lg)
 		return err
 	}
-	shutdown(stop, done, retentionDone, cleanupDone, mgr, st, jobQueue, lg)
+	shutdown(stop, done, retentionDone, cleanupDone, rotationDone, mgr, st, jobQueue, lg)
 	apiLG.Infow("strangle stopped")
 	return nil
 }
@@ -493,11 +495,12 @@ func runWorker(cmd *cobra.Command, args []string) error {
 // playbook runs to finish and be recorded), then terminates the workers and
 // closes the store in that order: in-progress runs may still be writing to
 // the store while they finish, and they run inside the worker processes.
-func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone <-chan struct{}, mgr *jobmanager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) {
+func shutdown(stop context.CancelFunc, done, retentionDone, cleanupDone, rotationDone <-chan struct{}, mgr *jobmanager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) {
 	stop()
 	<-done
 	<-retentionDone
 	<-cleanupDone
+	<-rotationDone
 	qctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	warnOn(logging.WithComponent(lg, logging.ComponentRiverQueue), "job queue did not drain in time", jobQueue.Stop(qctx))
 	cancel()

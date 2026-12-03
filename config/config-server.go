@@ -72,6 +72,9 @@ type ServerConfig struct {
 	// Retention is the default run-history policy for projects that do
 	// not declare their own. Disabled when both limits are zero.
 	Retention RetentionConfig `yaml:"retention,omitempty"`
+	// Rotation is the cadence and silence window of the automatic
+	// secret-rotation pass. Disabled when Interval is zero.
+	Rotation RotationConfig `yaml:"rotation,omitempty"`
 	// HostCleanup is the default policy for removing hosts that are no
 	// longer in a project's inventory and have not been seen for a while.
 	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
@@ -147,6 +150,25 @@ type RetentionConfig struct {
 func (r RetentionConfig) Enabled() bool {
 	return r.MaxAge > 0 || r.MaxCount > 0
 }
+
+// RotationConfig controls the master's automatic secret-rotation pass.
+// Interval is the cadence at which the pass checks for due rotations and
+// silent secrets, and is only read from server.yml. Silence is the quiet
+// window after which a versioned secret that has had no read or tick raises
+// a secret.silent alert (zero disables the silence alert). Per-secret
+// rotation itself is driven by each secret's __setting__ companion; this
+// block only tunes the housekeeping cadence and the silence alert. The pass
+// is enabled when Interval is positive.
+type RotationConfig struct {
+	// Interval is the maintenance cadence of the rotation pass.
+	Interval time.Duration `yaml:"interval,omitempty"`
+	// Silence is how long a secret may go without a read or tick before the
+	// pass raises a secret.silent alert. Zero disables the alert.
+	Silence time.Duration `yaml:"silence,omitempty"`
+}
+
+// Enabled reports whether the rotation pass is configured.
+func (r RotationConfig) Enabled() bool { return r.Interval > 0 }
 
 // SandboxConfig controls Landlock isolation between projects. It is
 // opt-in because a sandboxed worker can only read its own project, a
@@ -277,6 +299,9 @@ func (s *ServerConfig) validate() error {
 	if err := validateRetention("server", &s.Retention); err != nil {
 		return err
 	}
+	if err := validateRotation("server", &s.Rotation); err != nil {
+		return err
+	}
 	if err := validateHostCleanup("server", &s.HostCleanup); err != nil {
 		return err
 	}
@@ -317,6 +342,17 @@ func validateRetention(where string, r *RetentionConfig) error {
 	}
 	if r.Enabled() && r.Interval == 0 {
 		r.Interval = time.Hour
+	}
+	return nil
+}
+
+// validateRotation rejects negative intervals and windows.
+func validateRotation(where string, r *RotationConfig) error {
+	if r.Interval < 0 {
+		return fmt.Errorf("%s: rotation.interval must not be negative", where)
+	}
+	if r.Silence < 0 {
+		return fmt.Errorf("%s: rotation.silence must not be negative", where)
 	}
 	return nil
 }

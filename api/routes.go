@@ -29,6 +29,7 @@ func (s *Server) api() *API {
 		AuthToken:    s.authToken,
 		Logger:       s.logger,
 		AuthLogger:   s.authLogger,
+		TickLimiter:  newTickerLimiter(),
 	}
 }
 
@@ -43,6 +44,11 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	e.POST(apiPrefix+"/logout", api.Logout)
 	e.GET(apiPrefix+"/me", api.Me)
 	// GET /api/v1/openapi.json is registered with the docs routes in api.go.
+
+	// --- secret version ticker ---------------------------------------------
+	// Not project-scoped: the client presents a version UUID, and the handler
+	// resolves the owning project and re-checks access on it.
+	e.POST(apiPrefix+"/ticker/:uuid", api.TickSecret)
 
 	// --- projects --------------------------------------------------------
 	e.GET(apiPrefix+"/projects", api.ListProjects)
@@ -65,7 +71,10 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	coll.GET("/secrets", api.ListSecrets)
 	coll.POST("/secrets", api.CreateSecret)
 	coll.GET("/secrets/export", api.ExportSecrets)
+	// Static /secrets/export takes precedence over /secrets/:name in Echo v5.
+	coll.GET("/secrets/:name", api.GetSecret)
 	coll.PUT("/secrets/:name", api.UpdateSecret)
+	coll.POST("/secrets/:name/rotate", api.RotateSecret)
 	coll.DELETE("/secrets/:name", api.DeleteSecret)
 
 	// --- host key resources -------------------------------------------------

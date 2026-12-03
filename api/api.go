@@ -416,6 +416,8 @@ type API struct {
 	AuthToken    string
 	Logger       *zap.SugaredLogger
 	AuthLogger   *zap.SugaredLogger
+	// TickLimiter bounds how often one client may report to the ticker.
+	TickLimiter *tickerLimiter
 }
 
 // Auth is the identity resolved for one request by the server's auth

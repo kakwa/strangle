@@ -114,6 +114,21 @@ func deleteProject(tx *gorm.DB, id uint64) error {
 	return tx.Delete(&Project{}, "id = ?", id).Error
 }
 
+// ProjectName resolves a project ID to its name; it returns ErrNotFound when
+// no project has that ID.
+func (d *DB) ProjectName(ctx context.Context, projectID uint64) (string, error) {
+	var coll Project
+	if err := d.gdb.WithContext(ctx).
+		Where("id = ?", projectID).
+		First(&coll).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", fmt.Errorf("project %d: %w", projectID, ErrNotFound)
+		}
+		return "", err
+	}
+	return coll.Name, nil
+}
+
 // ensureProject returns the project ID for a run's project, creating a
 // placeholder project when a run arrives before the startup sync (as in
 // tests and for ad-hoc projects).

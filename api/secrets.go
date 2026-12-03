@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -28,13 +29,20 @@ type secretListResponse struct {
 type secretCreateRequest struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+	// Setting, when present, version-manages the secret: the value is
+	// generated from the generator when absent, and rotation follows the
+	// setting. Without a setting the secret stays manually managed.
+	Setting *store.Setting `json:"setting,omitempty"`
 }
 
 // secretValueResponse is the create/rotation response. The value is shown
 // once; the API never returns it again except through the export endpoint.
+// UUID identifies the current version of a versioned secret; clients keep it
+// next to the cached value and report usage through the ticker.
 type secretValueResponse struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+	UUID  string `json:"uuid,omitempty"`
 }
 
 // secretExportResponse is the payload of the export endpoint: every secret of
@@ -89,6 +97,52 @@ func (a *API) ListSecrets(c *echo.Context) error {
 	return c.JSON(http.StatusOK, secretListResponse(page))
 }
 
+// GetSecret godoc
+//
+// @ID      get_projects_project_secrets_name
+// @Summary Read one secret of a project
+// @Tags    secrets
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   project path string true "Project (project) name"
+// @Param   name path string true "Secret name"
+// @Success 200 {object} secretValueResponse "Value and current version UUID"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 403 {object} apiError "access denied"
+// @Failure 404 {object} apiError "unknown project or secret"
+// @Router  /api/v1/projects/{project}/secrets/{name} [get]
+func (a *API) GetSecret(c *echo.Context) error {
+	r := c.Request()
+	if _, err := a.requireProject(c); err != nil {
+		return err
+	}
+	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return apiStatus(http.StatusNotFound, err)
+		}
+		return apiStatus(http.StatusInternalServerError, err)
+	}
+	value, versionUUID, err := a.Store.ReadSecret(r.Context(), id, c.Param("name"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return apiStatus(http.StatusNotFound, err)
+		}
+		if errors.Is(err, store.ErrReservedSecretName) {
+			return apiStatus(http.StatusBadRequest, err)
+		}
+		return apiStatus(http.StatusInternalServerError, err)
+	}
+	if a.AuthLogger != nil {
+		a.AuthLogger.Infow("secret read",
+			"project", c.Param("project"), "secret", c.Param("name"))
+	}
+	return c.JSON(http.StatusOK, secretValueResponse{
+		Name: c.Param("name"), Value: value, UUID: versionUUID,
+	})
+}
+
 // CreateSecret godoc
 //
 // @ID      post_projects_project_secrets
@@ -115,11 +169,24 @@ func (a *API) CreateSecret(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return apiStatus(http.StatusBadRequest, err)
 	}
-	if req.Name == "" || req.Value == "" {
-		return apiStatus(http.StatusBadRequest, errors.New("name and value are required"))
+	if req.Name == "" {
+		return apiStatus(http.StatusBadRequest, errors.New("name is required"))
 	}
 	if !cfg.ValidSecretName(req.Name) {
 		return apiStatus(http.StatusBadRequest, errors.New("invalid secret name (use letters, digits, '.', '_' or '-')"))
+	}
+	value := req.Value
+	if value == "" && req.Setting != nil {
+		// A setting with a generator but no explicit value: generate the
+		// first value from the generator.
+		var err error
+		value, err = req.Setting.Generate()
+		if err != nil {
+			return apiStatus(http.StatusBadRequest, err)
+		}
+	}
+	if value == "" {
+		return apiStatus(http.StatusBadRequest, errors.New("value is required (or a setting that generates one)"))
 	}
 	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
@@ -128,7 +195,7 @@ func (a *API) CreateSecret(c *echo.Context) error {
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	secret := store.SecretRecord{ProjectID: id, Name: req.Name, Value: req.Value}
+	secret := store.SecretRecord{ProjectID: id, Name: req.Name, Value: value}
 	if err := a.Store.AddSecret(r.Context(), secret); err != nil {
 		if errors.Is(err, store.ErrSecretExists) {
 			return apiStatus(http.StatusConflict, err)
@@ -138,11 +205,22 @@ func (a *API) CreateSecret(c *echo.Context) error {
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
+	if req.Setting != nil {
+		// Version-manage the freshly stored secret; on failure the secret
+		// itself stays usable, it is simply left manually managed.
+		if err := a.Store.SetSecretSetting(r.Context(), id, req.Name, *req.Setting); err != nil {
+			if a.Logger != nil {
+				a.Logger.Errorw("event", "secret.setting_failed",
+					"project", c.Param("project"), "secret", req.Name, "error", err)
+			}
+		}
+	}
 	if a.AuthLogger != nil {
 		a.AuthLogger.Infow("secret stored",
 			"project", c.Param("project"), "secret", req.Name)
 	}
-	return c.JSON(http.StatusCreated, secretValueResponse{Name: req.Name, Value: req.Value})
+	_, versionUUID, _ := a.Store.ReadSecret(r.Context(), id, req.Name)
+	return c.JSON(http.StatusCreated, secretValueResponse{Name: req.Name, Value: value, UUID: versionUUID})
 }
 
 // UpdateSecret godoc
@@ -181,8 +259,41 @@ func (a *API) UpdateSecret(c *echo.Context) error {
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	_, err = a.Store.UpdateSecret(r.Context(), id, c.Param("name"), req.Value)
+	// A versioned secret rotates through the versioned path: the supplied
+	// value replaces the current one, the old value becomes a previous
+	// version, and the metadata and index are updated. An explicit PUT is an
+	// admin action and always wins over the defer check.
+	_, found, err := a.Store.SecretSetting(r.Context(), id, c.Param("name"))
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return apiStatus(http.StatusNotFound, err)
+		}
+		if errors.Is(err, store.ErrReservedSecretName) {
+			return apiStatus(http.StatusBadRequest, err)
+		}
+		return apiStatus(http.StatusInternalServerError, err)
+	}
+	if found {
+		res, err := a.Store.RotateSecret(r.Context(), id, c.Param("name"), store.RotateOptions{
+			Value: req.Value, SkipDefer: true,
+		})
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return apiStatus(http.StatusNotFound, err)
+			}
+			return apiStatus(http.StatusInternalServerError, err)
+		}
+		if a.AuthLogger != nil {
+			a.AuthLogger.Infow("secret rotated",
+				"project", c.Param("project"), "secret", c.Param("name"))
+		}
+		return c.JSON(http.StatusOK, secretValueResponse{
+			Name: c.Param("name"), Value: res.Value, UUID: res.UUID,
+		})
+	}
+	// Legacy path: the secret has no rotation setting and stays manually
+	// managed — the value is simply replaced.
+	if _, err := a.Store.UpdateSecret(r.Context(), id, c.Param("name"), req.Value); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}
@@ -193,6 +304,78 @@ func (a *API) UpdateSecret(c *echo.Context) error {
 			"project", c.Param("project"), "secret", c.Param("name"))
 	}
 	return c.JSON(http.StatusOK, secretValueResponse{Name: c.Param("name"), Value: req.Value})
+}
+
+// RotateSecretRequest is the optional body of the admin rotate endpoint. A
+// value may be supplied to rotate to a specific value; otherwise the setting's
+// generator produces the new value.
+type RotateSecretRequest struct {
+	Value string `json:"value,omitempty"`
+}
+
+// RotateSecret godoc
+//
+// @ID      post_projects_project_secrets_name_rotate
+// @Summary Rotate a versioned secret now (generation-based)
+// @Tags    secrets
+// @Produce json
+// @Security sessionCookie
+// @Security userBearer
+// @Param   project path string true "Project (project) name"
+// @Param   name path string true "Secret name"
+// @Param   request body RotateSecretRequest false "optional explicit value"
+// @Success 200 {object} secretValueResponse "Rotated; the value is shown once"
+// @Failure 400 {object} apiError "invalid request"
+// @Failure 401 {object} apiError "not authenticated"
+// @Failure 403 {object} apiError "access denied"
+// @Failure 404 {object} apiError "unknown project or secret"
+// @Router  /api/v1/projects/{project}/secrets/{name}/rotate [post]
+func (a *API) RotateSecret(c *echo.Context) error {
+	r := c.Request()
+	if _, err := a.requireProject(c); err != nil {
+		return err
+	}
+	var req RotateSecretRequest
+	// An empty body is fine: the value is generated from the setting.
+	if err := c.Bind(&req); err != nil && !errors.Is(err, io.EOF) {
+		return apiStatus(http.StatusBadRequest, err)
+	}
+	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return apiStatus(http.StatusNotFound, err)
+		}
+		return apiStatus(http.StatusInternalServerError, err)
+	}
+	// A rotation setting is required for generation-based rotation.
+	if _, found, err := a.Store.SecretSetting(r.Context(), id, c.Param("name")); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return apiStatus(http.StatusNotFound, err)
+		}
+		if errors.Is(err, store.ErrReservedSecretName) {
+			return apiStatus(http.StatusBadRequest, err)
+		}
+		return apiStatus(http.StatusInternalServerError, err)
+	} else if !found {
+		return apiStatus(http.StatusBadRequest, store.ErrNoRotationSetting)
+	}
+	res, err := a.Store.RotateSecret(r.Context(), id, c.Param("name"), store.RotateOptions{
+		Value:     req.Value,
+		SkipDefer: true,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return apiStatus(http.StatusNotFound, err)
+		}
+		return apiStatus(http.StatusInternalServerError, err)
+	}
+	if a.AuthLogger != nil {
+		a.AuthLogger.Infow("secret rotated",
+			"project", c.Param("project"), "secret", c.Param("name"), "forced", res.Forced)
+	}
+	return c.JSON(http.StatusOK, secretValueResponse{
+		Name: c.Param("name"), Value: res.Value, UUID: res.UUID,
+	})
 }
 
 // DeleteSecret godoc
@@ -225,6 +408,9 @@ func (a *API) DeleteSecret(c *echo.Context) error {
 	if err := a.Store.DeleteSecret(r.Context(), id, c.Param("name")); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
+		}
+		if errors.Is(err, store.ErrReservedSecretName) {
+			return apiStatus(http.StatusBadRequest, err)
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}

@@ -170,6 +170,9 @@ type Store interface {
 	// ProjectID resolves a project name to the ID of its row; it
 	// returns ErrNotFound when the project does not exist.
 	ProjectID(ctx context.Context, name string) (uint64, error)
+	// ProjectName resolves a project ID to its name; it returns ErrNotFound
+	// when no project has that ID.
+	ProjectName(ctx context.Context, projectID uint64) (string, error)
 	// ListSSHKeys returns the private keys stored for one project, in
 	// name order.
 	ListSSHKeys(ctx context.Context, projectID uint64) ([]SSHKeyRecord, error)
@@ -194,6 +197,41 @@ type Store interface {
 	// DeleteSecret removes one secret by name from a project; it returns
 	// ErrNotFound when the project has no secret of that name.
 	DeleteSecret(ctx context.Context, projectID uint64, name string) error
+	// ReadSecret returns the current value of a secret and the UUID of the
+	// current version ("" for a secret that has never been versioned), and
+	// records the read against the secret's metadata. It returns ErrNotFound
+	// when the project has no secret of that name.
+	ReadSecret(ctx context.Context, projectID uint64, name string) (string, string, error)
+	// SecretSetting returns the parsed rotation/generation setting of a
+	// secret and found=false when it has none (a manually managed secret that
+	// is never rotated).
+	SecretSetting(ctx context.Context, projectID uint64, name string) (*Setting, bool, error)
+	// SecretMetadata returns the parsed version metadata of a secret and
+	// found=false when it has none.
+	SecretMetadata(ctx context.Context, projectID uint64, name string) (*SecretMetadata, bool, error)
+	// SetSecretSetting stores or replaces the rotation/generation setting of
+	// a secret. It seeds the version metadata when the secret was stored
+	// before it was versioned. The secret must already exist.
+	SetSecretSetting(ctx context.Context, projectID uint64, name string, s Setting) error
+	// VersionOf resolves a version UUID to the secret it belongs to; it
+	// returns ErrNotFound when the UUID was never indexed.
+	VersionOf(ctx context.Context, versionUUID string) (projectID uint64, name string, err error)
+	// Tick records one usage report for a version by its UUID. The UUID is a
+	// handle, not a credential: the caller must be authenticated. It returns
+	// ErrNotFound for a version that was never indexed.
+	Tick(ctx context.Context, versionUUID, client string) (TickResult, error)
+	// RotateSecret performs one rotation of a versioned secret, generating a
+	// new value (or using opts.Value) and shifting the version history
+	// according to the secret's rotation setting. It returns
+	// ErrNoRotationSetting for a secret without a __setting__ companion.
+	RotateSecret(ctx context.Context, projectID uint64, name string, opts RotateOptions) (RotateResult, error)
+	// ListDueRotations returns every versioned secret whose next scheduled
+	// rotation has come due, across all projects.
+	ListDueRotations(ctx context.Context, now time.Time) ([]DueRotation, error)
+	// CheckSilence returns the versioned secrets that have had no read or
+	// tick for quietFor, across all projects. Silence only alerts; it never
+	// rotates.
+	CheckSilence(ctx context.Context, quietFor time.Duration, now time.Time) ([]SilentSecret, error)
 	// ListHostKeys returns all host keys of one project, in host order.
 	ListHostKeys(ctx context.Context, projectID uint64) ([]HostKeyRecord, error)
 	// SaveHostKey inserts or replaces the host key record of one host in a
