@@ -199,5 +199,8 @@ Secrets are stored in the project's database. They are **not** encrypted
 at rest — treat the database with the same care as the private SSH keys it
 already holds, or encrypt the volume. Values are also scrubbed from run output:
 every secret value (and, for structured values, every string inside them) is
-replaced with `[REDACTED]` in diffs, task errors, and the captured output
-before any of it is stored.
+replaced with `******` in diffs, task errors, and the captured output before
+any of it is stored. Rotated secrets stay covered: each rotation pushes the
+previous value onto an internal `__old_values__<name>` history (last 10
+values), and the worker masks those old values as well, so both sides of a
+diff of a changed secret come out masked.

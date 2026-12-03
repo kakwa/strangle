@@ -2,7 +2,10 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/kakwa/strangle/config"
@@ -157,5 +160,98 @@ func TestSecretScoping(t *testing.T) {
 	}
 	if len(list) != 3 || list[0].Name != "aaa" || list[2].Name != "zzz" {
 		t.Errorf("ListSecrets(edge) = %+v, want aaa, db_creds, zzz in name order", list)
+	}
+}
+
+// TestSecretOldValueHistory checks the __old_values__ companion: every
+// rotation pushes the previous value, the history keeps the last
+// store.MaxOldValues entries (oldest evicted), and the companion is store-
+// internal: not listed, not manageable, and removed with the secret.
+func TestSecretOldValueHistory(t *testing.T) {
+	ctx := context.Background()
+	d, _ := openTestDB(t)
+	defer d.Close()
+
+	home := seedProject(t, d, "home")
+	companion := store.OldValuesName("db_password")
+
+	readHistory := func() []string {
+		t.Helper()
+		secret, err := d.Secret(ctx, home, companion)
+		if err != nil {
+			t.Fatalf("Secret(%s) error: %v", companion, err)
+		}
+		var values []string
+		if err := json.Unmarshal([]byte(secret.Value), &values); err != nil {
+			t.Fatalf("companion value %q is not a JSON array: %v", secret.Value, err)
+		}
+		return values
+	}
+
+	// No history until the first rotation.
+	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_password", Value: "oldpwd"}); err != nil {
+		t.Fatalf("AddSecret() error: %v", err)
+	}
+	if _, err := d.Secret(ctx, home, companion); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("companion before rotation: want ErrNotFound, got %v", err)
+	}
+
+	// Each rotation pushes the previous value, oldest evicted first.
+	if _, err := d.UpdateSecret(ctx, home, "db_password", "new_password"); err != nil {
+		t.Fatalf("UpdateSecret() error: %v", err)
+	}
+	if got := readHistory(); !reflect.DeepEqual(got, []string{"oldpwd"}) {
+		t.Errorf("history after first rotation = %v, want [oldpwd]", got)
+	}
+	for i := 2; i <= 13; i++ {
+		if _, err := d.UpdateSecret(ctx, home, "db_password", "v"+strconv.Itoa(i)); err != nil {
+			t.Fatalf("UpdateSecret(v%d) error: %v", i, err)
+		}
+	}
+	want := []string{}
+	for i := 3; i <= 12; i++ {
+		want = append(want, "v"+strconv.Itoa(i))
+	}
+	if got := readHistory(); !reflect.DeepEqual(got, want) {
+		t.Errorf("history after 13 rotations = %v, want %v (last %d, oldest evicted)", got, want, store.MaxOldValues)
+	}
+	if secret, err := d.Secret(ctx, home, "db_password"); err != nil || secret.Value != "v13" {
+		t.Errorf("Secret(db_password) = %+v, %v; want value v13", secret, err)
+	}
+
+	// Rotating to the same value does not add a history entry.
+	if _, err := d.UpdateSecret(ctx, home, "db_password", "v13"); err != nil {
+		t.Fatalf("UpdateSecret(same value) error: %v", err)
+	}
+	if got := readHistory(); !reflect.DeepEqual(got, want) {
+		t.Errorf("history after a no-op rotation = %v, want unchanged %v", got, want)
+	}
+
+	// The companion is store-internal: not listed, not manageable.
+	list, err := d.ListSecrets(ctx, home)
+	if err != nil {
+		t.Fatalf("ListSecrets() error: %v", err)
+	}
+	for _, s := range list {
+		if s.Name == companion {
+			t.Errorf("ListSecrets() exposes the history companion %q", companion)
+		}
+	}
+	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: companion, Value: "x"}); !errors.Is(err, store.ErrReservedSecretName) {
+		t.Errorf("AddSecret(companion) error = %v, want store.ErrReservedSecretName", err)
+	}
+	if _, err := d.UpdateSecret(ctx, home, companion, "x"); !errors.Is(err, store.ErrReservedSecretName) {
+		t.Errorf("UpdateSecret(companion) error = %v, want store.ErrReservedSecretName", err)
+	}
+	if err := d.DeleteSecret(ctx, home, companion); !errors.Is(err, store.ErrReservedSecretName) {
+		t.Errorf("DeleteSecret(companion) error = %v, want store.ErrReservedSecretName", err)
+	}
+
+	// Deleting the secret removes its history, so no old value outlives it.
+	if err := d.DeleteSecret(ctx, home, "db_password"); err != nil {
+		t.Fatalf("DeleteSecret() error: %v", err)
+	}
+	if _, err := d.Secret(ctx, home, companion); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("companion after delete: want ErrNotFound, got %v", err)
 	}
 }

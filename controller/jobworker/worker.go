@@ -58,7 +58,7 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	args, scrub, cleanup, err := s.injectSecrets(req)
+	args, anon, cleanup, err := s.injectSecrets(req)
 	defer cleanup()
 	if err != nil {
 		s.logger.Errorw("worker secret injection failed",
@@ -90,10 +90,10 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	}
 
 	result, err := s.runner.RunDir(req.WorkingDir, args...)
-	redactResult(&result, scrub)
+	redactResult(&result, anon)
 	reply := RunReply{
 		ExitCode: result.ExitCode,
-		Error:    redact(errorString(err), scrub),
+		Error:    redact(anon, errorString(err)),
 		Facts:    result.Facts,
 		Errors:   result.Errors,
 	}

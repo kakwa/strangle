@@ -74,11 +74,13 @@ Ansible receives one `strangle_secrets` dictionary, so a playbook reads
 is passed structured; anything else is a raw string.
 
 Because `--diff` is always on and captured output is stored verbatim, the
-worker scrubs every run result before replying: each secret value — and, for
-structured values, every string leaf inside them — is replaced with
-`[REDACTED]` in `DisplayTail`, task diffs and errors, and facts. The reply is
-what `SaveRun` persists, so both per-run and latest-state diffs come back clean
-with no store-side scrubbing.
+worker anonymizes every run result before replying: each secret value — and,
+for structured values, every string leaf inside them — plus the values in the
+secrets' `__old_values__` histories is matched literally, longest first, and
+replaced with the fixed `******` mask by the `common/anonymizer` package, in
+`DisplayTail`, task diffs and errors, and facts. The reply is what `SaveRun`
+persists, so both per-run and latest-state diffs come back clean with no
+store-side scrubbing.
 
 ## Shutdown
 

@@ -133,6 +133,9 @@ func (a *API) CreateSecret(c *echo.Context) error {
 		if errors.Is(err, store.ErrSecretExists) {
 			return apiStatus(http.StatusConflict, err)
 		}
+		if errors.Is(err, store.ErrReservedSecretName) {
+			return apiStatus(http.StatusBadRequest, err)
+		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
 	if a.AuthLogger != nil {

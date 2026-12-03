@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kakwa/strangle/common/anonymizer"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/model"
 	"go.uber.org/zap"
@@ -112,35 +113,35 @@ func containsAll(got, want []string) bool {
 }
 
 func TestRedact(t *testing.T) {
-	if got := redact("the password is hunter2 here", []string{"hunter2"}); got != "the password is [REDACTED] here" {
+	if got := redact(anonymizer.New("hunter2"), "the password is hunter2 here"); got != "the password is ****** here" {
 		t.Errorf("redact = %q", got)
 	}
-	if got := redact("clean", nil); got != "clean" {
-		t.Errorf("redact with no scrub = %q, want unchanged", got)
+	if got := redact(nil, "clean"); got != "clean" {
+		t.Errorf("redact with no anonymizer = %q, want unchanged", got)
 	}
-	if got := redact("a b a", []string{"a"}); got != "[REDACTED] b [REDACTED]" {
+	if got := redact(anonymizer.New("a"), "a b a"); got != "****** b ******" {
 		t.Errorf("redact repeated = %q", got)
 	}
 }
 
 func TestRedactResult(t *testing.T) {
 	result := resultFixture()
-	redactResult(result, []string{"s3cr3t", "bob"})
+	redactResult(result, anonymizer.New("s3cr3t", "bob"))
 
-	if want := "tail with [REDACTED]"; result.DisplayTail != want {
+	if want := "tail with ******"; result.DisplayTail != want {
 		t.Errorf("DisplayTail = %q, want %q", result.DisplayTail, want)
 	}
-	if want := "error mentions [REDACTED]"; result.Errors[0].Message != want {
+	if want := "error mentions ******"; result.Errors[0].Message != want {
 		t.Errorf("Errors[0].Message = %q, want %q", result.Errors[0].Message, want)
 	}
-	if want := "before: [REDACTED]\nafter: [REDACTED]"; result.Tasks[0].Diff != want {
+	if want := "before: ******\nafter: ******"; result.Tasks[0].Diff != want {
 		t.Errorf("Tasks[0].Diff = %q, want %q", result.Tasks[0].Diff, want)
 	}
-	if want := "task failed on [REDACTED]"; result.Tasks[0].Error != want {
+	if want := "task failed on ******"; result.Tasks[0].Error != want {
 		t.Errorf("Tasks[0].Error = %q, want %q", result.Tasks[0].Error, want)
 	}
-	if got := string(result.Facts["host"]); got != `{"user":"[REDACTED]"}` {
-		t.Errorf("Facts[host] = %s, want %s", got, `{"user":"[REDACTED]"}`)
+	if got := string(result.Facts["host"]); got != `{"user":"******"}` {
+		t.Errorf("Facts[host] = %s, want %s", got, `{"user":"******"}`)
 	}
 }
 
@@ -149,7 +150,7 @@ func TestRedactResultNoopWithoutSecrets(t *testing.T) {
 	after := *before
 	redactResult(&after, nil)
 	if !reflect.DeepEqual(*before, after) {
-		t.Errorf("redactResult with empty scrub changed the result")
+		t.Errorf("redactResult with an empty anonymizer changed the result")
 	}
 }
 
@@ -169,10 +170,12 @@ func TestInjectSecrets(t *testing.T) {
 	provider := &fakeProvider{secrets: map[string]string{
 		"plain": "hunter2",
 		"json":  `{"user":"bob","pass":"s3cr3t"}`,
+		// Rotated before: its old values must be masked as well.
+		store.OldValuesName("plain"): `["old1","old2"]`,
 	}}
 	s := NewServer(nil, nil, provider, t.TempDir(), zap.NewNop())
 
-	args, scrub, cleanup, err := s.injectSecrets(RunArgs{
+	args, anon, cleanup, err := s.injectSecrets(RunArgs{
 		Project: "home",
 		Args:    []string{"-m", "debug"},
 		Secrets: []string{"plain", "json"},
@@ -209,13 +212,17 @@ func TestInjectSecrets(t *testing.T) {
 		t.Errorf("strangle_secrets.json should be a structured dict, got %T", secretDict["json"])
 	}
 
-	// Scrub covers each raw value and every string leaf of structured values.
-	want := map[string]bool{"hunter2": true, `{"user":"bob","pass":"s3cr3t"}`: true, "bob": true, "s3cr3t": true}
-	for _, s := range scrub {
-		delete(want, s)
+	// The anonymizer covers each raw value, every string leaf of structured
+	// values, and the old values of rotated secrets.
+	want := map[string]bool{
+		"hunter2": true, `{"user":"bob","pass":"s3cr3t"}`: true, "bob": true, "s3cr3t": true,
+		`["old1","old2"]`: true, "old1": true, "old2": true,
+	}
+	for _, v := range anon.Values() {
+		delete(want, v)
 	}
 	if len(want) != 0 {
-		t.Errorf("scrub = %v, missing %v", scrub, want)
+		t.Errorf("anonymizer values = %v, missing %v", anon.Values(), want)
 	}
 
 	// Cleanup removes the private file.
@@ -227,15 +234,44 @@ func TestInjectSecrets(t *testing.T) {
 
 func TestInjectSecretsNoSecrets(t *testing.T) {
 	s := NewServer(nil, nil, nil, t.TempDir(), zap.NewNop())
-	args, scrub, _, err := s.injectSecrets(RunArgs{Args: []string{"-m", "debug"}})
+	args, anon, _, err := s.injectSecrets(RunArgs{Args: []string{"-m", "debug"}})
 	if err != nil {
 		t.Fatalf("injectSecrets: %v", err)
 	}
 	if !reflect.DeepEqual(args, []string{"-m", "debug"}) {
 		t.Errorf("args = %v, want unchanged", args)
 	}
-	if len(scrub) != 0 {
-		t.Errorf("scrub = %v, want empty", scrub)
+	if anon.HasSecrets() {
+		t.Errorf("anonymizer = %v, want no secrets", anon.Values())
+	}
+}
+
+func TestInjectSecretsMasksOldValues(t *testing.T) {
+	// Spec example: db_password was rotated from oldpwd to new_password. The
+	// old value is no longer the current secret, but the run output (a diff of
+	// the changed file) must mask both sides.
+	provider := &fakeProvider{secrets: map[string]string{
+		"db_password":                      "new_password",
+		store.OldValuesName("db_password"): `["oldpwd"]`,
+	}}
+	s := NewServer(nil, nil, provider, t.TempDir(), zap.NewNop())
+
+	_, anon, cleanup, err := s.injectSecrets(RunArgs{
+		Project: "home",
+		Args:    []string{"-m", "debug"},
+		Secrets: []string{"db_password"},
+	})
+	if err != nil {
+		t.Fatalf("injectSecrets: %v", err)
+	}
+	defer cleanup()
+
+	diff := `-db_password: "oldpwd"
++db_password: "new_password"`
+	want := `-db_password: "******"
++db_password: "******"`
+	if got := anon.Anonymize(diff); got != want {
+		t.Errorf("Anonymize(diff) = %q, want %q", got, want)
 	}
 }
 

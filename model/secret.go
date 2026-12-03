@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -36,14 +38,64 @@ func (SecretRecord) TableName() string { return "secrets" }
 // ErrSecretExists reports a secret-name conflict within one project.
 var ErrSecretExists = errors.New("secret already exists")
 
+// ErrReservedSecretName reports a secret name that is reserved for the
+// store's old-value history and cannot be managed directly.
+var ErrReservedSecretName = errors.New("secret name is reserved")
+
+// OldValuesPrefix is the reserved name prefix of the companion record that
+// holds a secret's previous values, so a rotated secret's old values can still
+// be masked out of run output. The companion of a secret named "db_password"
+// is stored under "__old_values__db_password".
+const OldValuesPrefix = "__old_values__"
+
+// MaxOldValues bounds the old-value history: only the most recent values of a
+// rotated secret are kept, the oldest being evicted first.
+const MaxOldValues = 10
+
+// OldValuesName returns the companion record name that holds the old values of
+// the secret named key.
+func OldValuesName(key string) string { return OldValuesPrefix + key }
+
+// reservedName reports whether name is reserved for old-value history.
+func reservedName(name string) bool { return strings.HasPrefix(name, OldValuesPrefix) }
+
+// pushOldValue returns the new history of a rotated secret: oldValue appended
+// to the existing history (a JSON array of the previous values, or empty or
+// invalid), keeping only the most recent MaxOldValues entries.
+func pushOldValue(history, oldValue string) string {
+	values := []string{}
+	if err := json.Unmarshal([]byte(history), &values); err != nil || values == nil {
+		values = []string{}
+	}
+	values = append(values, oldValue)
+	if len(values) > MaxOldValues {
+		values = values[len(values)-MaxOldValues:]
+	}
+	encoded, err := json.Marshal(values)
+	if err != nil {
+		return oldValue
+	}
+	return string(encoded)
+}
+
 // ListSecrets returns the secrets stored for one project, in name order.
+// Old-value history companions are store internals: they are read only to mask
+// rotated values out of run output, so they are not listed.
 func (d *DB) ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord, error) {
 	var secrets []SecretRecord
-	err := d.gdb.WithContext(ctx).
+	if err := d.gdb.WithContext(ctx).
 		Where("project_id = ?", projectID).
 		Order("name").
-		Find(&secrets).Error
-	return secrets, err
+		Find(&secrets).Error; err != nil {
+		return nil, err
+	}
+	out := make([]SecretRecord, 0, len(secrets))
+	for _, s := range secrets {
+		if !reservedName(s.Name) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
 }
 
 // Secret returns one secret by name from a project. It returns ErrNotFound
@@ -63,13 +115,17 @@ func (d *DB) Secret(ctx context.Context, projectID uint64, name string) (SecretR
 }
 
 // AddSecret stores a new secret for a project. It fails with ErrSecretExists
-// when the project already has a secret of that name.
+// when the project already has a secret of that name, and with
+// ErrReservedSecretName when the name is reserved for old-value history.
 func (d *DB) AddSecret(ctx context.Context, secret SecretRecord) error {
 	if secret.ProjectID == 0 {
 		return errors.New("secret requires a project")
 	}
 	if secret.Value == "" {
 		return errors.New("secret requires a value")
+	}
+	if reservedName(secret.Name) {
+		return fmt.Errorf("secret %q: %w", secret.Name, ErrReservedSecretName)
 	}
 	if err := d.gdb.WithContext(ctx).Create(&secret).Error; err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
@@ -80,11 +136,18 @@ func (d *DB) AddSecret(ctx context.Context, secret SecretRecord) error {
 	return nil
 }
 
-// UpdateSecret replaces the value of an existing secret. It returns
-// ErrNotFound when the project has no secret of that name.
+// UpdateSecret replaces the value of an existing secret. When the value
+// actually changes, the previous value is pushed onto the secret's
+// __old_values__ companion (see MaxOldValues), so the old value can still be
+// masked out of run output after a rotation. It returns ErrNotFound when the
+// project has no secret of that name, and ErrReservedSecretName when the name
+// belongs to the history the store manages itself.
 func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name, value string) (SecretRecord, error) {
 	if value == "" {
 		return SecretRecord{}, errors.New("secret requires a value")
+	}
+	if reservedName(name) {
+		return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrReservedSecretName)
 	}
 	var secret SecretRecord
 	if err := d.gdb.WithContext(ctx).
@@ -95,24 +158,74 @@ func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name, value str
 		}
 		return SecretRecord{}, err
 	}
-	secret.Value = value
-	if err := d.gdb.WithContext(ctx).Save(&secret).Error; err != nil {
+	old := secret.Value
+	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if value != old {
+			if err := d.saveOldValue(ctx, tx, projectID, name, old); err != nil {
+				return err
+			}
+		}
+		secret.Value = value
+		return tx.Save(&secret).Error
+	}); err != nil {
 		return SecretRecord{}, fmt.Errorf("update secret %q: %w", name, err)
 	}
 	return secret, nil
 }
 
-// DeleteSecret removes one secret by name from a project. It returns
-// ErrNotFound when the project has no secret of that name.
-func (d *DB) DeleteSecret(ctx context.Context, projectID uint64, name string) error {
-	res := d.gdb.WithContext(ctx).
-		Where("project_id = ? AND name = ?", projectID, name).
-		Delete(&SecretRecord{})
-	if res.Error != nil {
-		return fmt.Errorf("delete secret %q: %w", name, res.Error)
+// saveOldValue pushes the value a secret is about to lose onto its companion,
+// keeping the most recent MaxOldValues entries. The companion is created on
+// the first rotation and removed with the secret by DeleteSecret.
+func (d *DB) saveOldValue(ctx context.Context, tx *gorm.DB, projectID uint64, name, oldValue string) error {
+	companion := OldValuesName(name)
+	var rec SecretRecord
+	err := tx.WithContext(ctx).
+		Where("project_id = ? AND name = ?", projectID, companion).
+		First(&rec).Error
+	notFound := errors.Is(err, gorm.ErrRecordNotFound)
+	if err != nil && !notFound {
+		return err
 	}
-	if res.RowsAffected == 0 {
-		return fmt.Errorf("secret %q: %w", name, ErrNotFound)
+	encoded := pushOldValue(rec.Value, oldValue)
+	if notFound {
+		return tx.WithContext(ctx).Create(&SecretRecord{
+			ProjectID: projectID,
+			Name:      companion,
+			Value:     encoded,
+		}).Error
+	}
+	rec.Value = encoded
+	return tx.WithContext(ctx).Save(&rec).Error
+}
+
+// DeleteSecret removes one secret by name from a project, together with its
+// old-value history companion, so no previous value outlives the secret. It
+// returns ErrNotFound when the project has no secret of that name, and
+// ErrReservedSecretName when the name belongs to the history the store
+// manages itself.
+func (d *DB) DeleteSecret(ctx context.Context, projectID uint64, name string) error {
+	if reservedName(name) {
+		return fmt.Errorf("secret %q: %w", name, ErrReservedSecretName)
+	}
+	err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.WithContext(ctx).
+			Where("project_id = ? AND name = ?", projectID, name).
+			Delete(&SecretRecord{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return fmt.Errorf("secret %q: %w", name, ErrNotFound)
+		}
+		return tx.WithContext(ctx).
+			Where("project_id = ? AND name = ?", projectID, OldValuesName(name)).
+			Delete(&SecretRecord{}).Error
+	})
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return err
+		}
+		return fmt.Errorf("delete secret %q: %w", name, err)
 	}
 	return nil
 }

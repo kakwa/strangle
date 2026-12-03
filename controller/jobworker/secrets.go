@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kakwa/strangle/common/anonymizer"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/model"
 )
@@ -54,14 +55,16 @@ func (p *storedSecretProvider) Secret(ctx context.Context, project, name string)
 }
 
 // injectSecrets resolves the run's declared secrets, writes them to a private
-// file and returns the extra-vars argument that points Ansible at it, the
-// strings to redact from the run's output and a cleanup that removes the file.
-// A declared secret that is not stored for the project is an error: the run
-// must not proceed with a hole in the variables the playbook expects.
-func (s *Server) injectSecrets(req RunArgs) (args []string, scrub []string, cleanup func(), err error) {
+// file and returns the extra-vars argument that points Ansible at it, an
+// anonymizer for the run's output and a cleanup that removes the file. The
+// anonymizer masks every current value and every value in the secrets' old
+// value histories, so a rotated secret keeps being masked after rotation. A
+// declared secret that is not stored for the project is an error: the run must
+// not proceed with a hole in the variables the playbook expects.
+func (s *Server) injectSecrets(req RunArgs) (args []string, anon *anonymizer.Anonymizer, cleanup func(), err error) {
 	cleanup = func() {}
 	if len(req.Secrets) == 0 {
-		return req.Args, nil, cleanup, nil
+		return req.Args, anonymizer.New(), cleanup, nil
 	}
 	if s.secrets == nil {
 		return nil, nil, cleanup, fmt.Errorf("secrets are declared but the worker has no store to resolve them")
@@ -104,8 +107,24 @@ func (s *Server) injectSecrets(req RunArgs) (args []string, scrub []string, clea
 	}
 	cleanup = func() { _ = os.Remove(f.Name()) }
 
+	raws = append(raws, s.oldValues(ctx, req.Project, values)...)
 	injected := append(append([]string{}, req.Args...), "--extra-vars", "@"+f.Name())
-	return injected, scrubValues(raws), cleanup, nil
+	return injected, anonymizer.New(scrubValues(raws)...), cleanup, nil
+}
+
+// oldValues returns the stored old-value histories of the resolved secrets. A
+// companion is optional (a secret that was never rotated has none), so a
+// missing companion is not an error. Each companion holds a JSON array of
+// previous values; scrubValues expands it into the individual values to mask,
+// so a rotated value keeps being masked although it is no longer current.
+func (s *Server) oldValues(ctx context.Context, project string, values map[string]string) []string {
+	var old []string
+	for name := range values {
+		if value, ok := s.secrets.Secret(ctx, project, store.OldValuesName(name)); ok {
+			old = append(old, value)
+		}
+	}
+	return old
 }
 
 // resolveSecrets looks up every declared secret by name. It returns the
@@ -190,33 +209,33 @@ func collectStringLeaves(v any, add func(string)) {
 	}
 }
 
-// redact replaces every occurrence of each scrub string in s. It is a no-op
-// when scrub is empty, so runs without secrets skip the work.
-func redact(s string, scrub []string) string {
-	for _, v := range scrub {
-		s = strings.ReplaceAll(s, v, "[REDACTED]")
+// redact masks every known secret out of s. It is a no-op when the anonymizer
+// holds no secrets, so runs without secrets skip the work.
+func redact(a *anonymizer.Anonymizer, s string) string {
+	if !a.HasSecrets() {
+		return s
 	}
-	return s
+	return a.Anonymize(s)
 }
 
-// redactResult scrubs secret material from the displayable parts of a run
+// redactResult masks secret material out of the displayable parts of a run
 // result in place: the display tail, play-level error messages, per-task
-// diffs and errors, and any fact that echoes a secret. The redacted result is
+// diffs and errors, and any fact that echoes a secret. The masked result is
 // what crosses the wire and is persisted, so secret values never reach the
 // store.
-func redactResult(result *ansible_playbook_wrapper.Result, scrub []string) {
-	if len(scrub) == 0 {
+func redactResult(result *ansible_playbook_wrapper.Result, a *anonymizer.Anonymizer) {
+	if !a.HasSecrets() {
 		return
 	}
-	result.DisplayTail = redact(result.DisplayTail, scrub)
+	result.DisplayTail = a.Anonymize(result.DisplayTail)
 	for i := range result.Errors {
-		result.Errors[i].Message = redact(result.Errors[i].Message, scrub)
+		result.Errors[i].Message = a.Anonymize(result.Errors[i].Message)
 	}
 	for i := range result.Tasks {
-		result.Tasks[i].Diff = redact(result.Tasks[i].Diff, scrub)
-		result.Tasks[i].Error = redact(result.Tasks[i].Error, scrub)
+		result.Tasks[i].Diff = a.Anonymize(result.Tasks[i].Diff)
+		result.Tasks[i].Error = a.Anonymize(result.Tasks[i].Error)
 	}
 	for k, raw := range result.Facts {
-		result.Facts[k] = json.RawMessage(redact(string(raw), scrub))
+		result.Facts[k] = json.RawMessage(a.Anonymize(string(raw)))
 	}
 }
