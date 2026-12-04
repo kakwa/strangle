@@ -10,16 +10,16 @@
 * [x] Secret removal from diffs
 
 ## Secret Rotation
-* [x] Add a way to have dynamic "pairs" of secrets/credentials + a rotation workflow. For example, with a DB, having 2 accounts (old and new) for the same DB name, let the clients rotate and pick up the new one (through ansible runs), and measure on the server if the old one is still in use (old account still has connections). If not in use for a given delay (~1 day), drop the old account. — implemented as versioned secrets with generators, an automatic rotation pass and a usage ticker; design in rotations-and-secret-generation.md
+* [x] Add a way to have dynamic "pairs" of secrets/credentials + a rotation workflow. For example, with a DB, having 2 accounts (old and new) for the same DB name, let the clients rotate and pick up the new one (through ansible runs), and measure on the server if the old one is still in use (old account still has connections). If not in use for a given delay (~1 day), drop the old account. — implemented as versioned secrets with generators, an automatic rotation pass and a usage ticker; design in [docs/internal/005-secret-rotation.md](docs/internal/005-secret-rotation.md)
 * Look at what Vault/OpenBao could offer on that front.
 * Look at possible integrations
 
 ## SSH
 * [x] Allow mentioning key in configuration file (file path, loaded in DB at startup) — `ssh_keys` in project.yml
-* [x] SSH certificate support (generate short-lived certificate on the fly, per run) — `ssh.certificate` with an internal CA or a Vault backend, see docs/ssh-transport.md
+* [x] SSH certificate support (generate short-lived certificate on the fly, per run) — `ssh.certificate` with an internal CA or a Vault backend, see [docs/004-ssh.md](docs/004-ssh.md)
 
 ## Vault Integration
-* For secret management (import & export), add Vault/OpenBao integration
+* [x] For secret management, add Vault/OpenBao integration — server-level `vault` block with AppRole auth and a `vault` secret type whose value lives in KV v2 at a per-secret path (read-only: strangle never writes to Vault); docs in [docs/006-secrets-vault.md](docs/006-secrets-vault.md)
 * [x] For SSH certificate generation
 
 ## Ansible Inventory

@@ -24,6 +24,7 @@ func (s *Server) api() *API {
 		Tokens:       s.tokens,
 		Sessions:     s.sessions,
 		Access:       s.access,
+		Vault:        s.vault,
 		AuthOn:       s.authOn,
 		AuthDisabled: s.authDisabled,
 		AuthToken:    s.authToken,

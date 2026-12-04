@@ -26,6 +26,14 @@ playbooks:
     playbook: ./hypervisor.yml
     inventory: ./inventory/hypervisor.yml
     # schedule: "0 3 * * 1"   # overrides the project-level schedule above
+    # Secret names this job uses, resolved at run time into the
+    # `strangle_secrets` variable: {{ strangle_secrets.db_creds }}.
+    # Values are managed per project (API, the Secrets UI or
+    # `strangle-cli secrets list`), not in this file: internal values live
+    # in the database, vault-type secrets only their KV path and read the
+    # value from the store configured under `vault:` in server.yml.
+    # A missing secret fails the run before any task starts.
+    # secrets: [db_creds, api_token]
     options:
       user: kakwa
       become: true
@@ -68,7 +76,7 @@ playbooks:
 #     host_key_policy: api
 #
 # Short-lived SSH user certificates (requires private_key_file, ignores
-# use_agent and an adjacent -cert.pub). See docs/ssh-transport.md:
+# use_agent and an adjacent -cert.pub). See docs/004-ssh.md:
 #   certificate:
 #     backend: internal        # or vault
 #     ttl: 10m

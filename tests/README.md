@@ -13,6 +13,6 @@ testing or demonstrating strangle. The live defaults the binaries load are in
   localhost. Add it to `project.yml` as a project pointing at
   `tests/demo` to run it.
 - [`ssh/`](ssh) — inventory and playbook for the Go-managed SSH transport;
-  see [`../docs/ssh-transport.md`](../docs/ssh-transport.md).
+  see [`../docs/004-ssh.md`](../docs/004-ssh.md).
 - [`sandbox/validate/`](sandbox/validate) — project and playbook that
   verify Landlock isolation; see its [README](sandbox/validate/README.md).

@@ -16,14 +16,31 @@ import (
 // resolves the values at run time and injects them under the strangle_secrets
 // variable, so secret material never has to live on the project checkout's
 // disk.
+// Secret types select where a secret's value lives. Internal secrets keep
+// their value in the database; vault secrets keep only the name and the KV
+// path in the database, and the value is read at run time from the
+// configured Vault (or OpenBao) KV v2 mount. Vault is externally managed:
+// strangle only reads from it.
+const (
+	SecretTypeInternal = "internal"
+	SecretTypeVault    = "vault"
+)
+
 type SecretRecord struct {
 	ID        uint64  `gorm:"primaryKey"`
 	ProjectID uint64  `gorm:"not null;index;uniqueIndex:idx_secrets_project_name,priority:1"`
 	Project   Project `gorm:"foreignKey:ProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 	Name      string  `gorm:"size:255;not null;uniqueIndex:idx_secrets_project_name,priority:2"`
+	// Type selects where the value lives (see the type constants above).
+	// Defaults to internal for rows stored before the column existed.
+	Type string `gorm:"size:16;not null;default:internal"`
+	// Path is the KV v2 path, relative to the configured KV mount, where a
+	// vault-type secret's value lives. Empty for internal secrets.
+	Path string `gorm:"size:255"`
 	// Value holds the secret document as authored. It is JSON-like; the
 	// worker parses valid JSON into a structured variable and otherwise
-	// exposes it as a string.
+	// exposes it as a string. Empty for vault-type secrets, whose values
+	// live in Vault.
 	Value string `gorm:"type:text;not null"`
 	// CreatedAt and UpdatedAt track when the secret was first stored and
 	// last rotated.
@@ -58,6 +75,12 @@ const MaxOldValues = 10
 // OldValuesName returns the companion record name that holds the old values of
 // the secret named key.
 func OldValuesName(key string) string { return OldValuesPrefix + key }
+
+// IsReservedName reports whether name is reserved for any of the store's
+// companion records. Companions are store internals: they are never listed,
+// readable, manageable or deletable as secrets, so the API rejects them
+// before any lookup.
+func IsReservedName(name string) bool { return reservedName(name) }
 
 // reservedName reports whether name is reserved for any of the store's
 // companion records. Setting and metadata prefixes are declared in
@@ -129,15 +152,42 @@ func (d *DB) Secret(ctx context.Context, projectID uint64, name string) (SecretR
 	return secret, nil
 }
 
+// validateSecretRecord checks the invariants of a secret record. An internal
+// secret carries its value in the database; a vault secret carries only the
+// KV path of the value, which must be non-empty, and no value. An empty type
+// normalizes to internal; any other type is an error.
+func validateSecretRecord(secret *SecretRecord) error {
+	if secret.Type == "" {
+		secret.Type = SecretTypeInternal
+	}
+	switch secret.Type {
+	case SecretTypeInternal:
+		if secret.Value == "" {
+			return errors.New("secret requires a value")
+		}
+	case SecretTypeVault:
+		if secret.Path == "" {
+			return errors.New("vault secret requires a KV path")
+		}
+		if secret.Value != "" {
+			return errors.New("vault secret must not store a value")
+		}
+	default:
+		return fmt.Errorf("unknown secret type %q", secret.Type)
+	}
+	return nil
+}
+
 // AddSecret stores a new secret for a project. It fails with ErrSecretExists
 // when the project already has a secret of that name, and with
-// ErrReservedSecretName when the name is reserved for old-value history.
+// ErrReservedSecretName when the name is reserved for old-value history. An
+// empty type is treated as internal.
 func (d *DB) AddSecret(ctx context.Context, secret SecretRecord) error {
 	if secret.ProjectID == 0 {
 		return errors.New("secret requires a project")
 	}
-	if secret.Value == "" {
-		return errors.New("secret requires a value")
+	if err := validateSecretRecord(&secret); err != nil {
+		return fmt.Errorf("secret %q: %w", secret.Name, err)
 	}
 	if reservedName(secret.Name) {
 		return fmt.Errorf("secret %q: %w", secret.Name, ErrReservedSecretName)
@@ -151,12 +201,18 @@ func (d *DB) AddSecret(ctx context.Context, secret SecretRecord) error {
 	return nil
 }
 
-// UpdateSecret replaces the value of an existing secret. When the value
-// actually changes, the previous value is pushed onto the secret's
+// ErrVaultSecretManagedExternally reports an attempt to change the value of a
+// vault-type secret through the store. Vault secrets are externally managed:
+// strangle only reads their values from Vault, so only their path can change.
+var ErrVaultSecretManagedExternally = errors.New("vault secret is managed in Vault; only its path can be changed")
+
+// UpdateSecret replaces the value of an existing internal secret. When the
+// value actually changes, the previous value is pushed onto the secret's
 // __old_values__ companion (see MaxOldValues), so the old value can still be
 // masked out of run output after a rotation. It returns ErrNotFound when the
-// project has no secret of that name, and ErrReservedSecretName when the name
-// belongs to the history the store manages itself.
+// project has no secret of that name, ErrReservedSecretName when the name
+// belongs to the history the store manages itself, and
+// ErrVaultSecretManagedExternally when the secret is vault-type.
 func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name, value string) (SecretRecord, error) {
 	if value == "" {
 		return SecretRecord{}, errors.New("secret requires a value")
@@ -173,6 +229,9 @@ func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name, value str
 		}
 		return SecretRecord{}, err
 	}
+	if secret.Type == SecretTypeVault {
+		return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrVaultSecretManagedExternally)
+	}
 	old := secret.Value
 	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if value != old {
@@ -183,6 +242,38 @@ func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name, value str
 		secret.Value = value
 		return tx.Save(&secret).Error
 	}); err != nil {
+		return SecretRecord{}, fmt.Errorf("update secret %q: %w", name, err)
+	}
+	return secret, nil
+}
+
+// UpdateSecretPath replaces the KV path of an existing vault-type secret.
+// Vault secrets are externally managed, so this is the only field that can
+// change through the store. It returns ErrNotFound when the project has no
+// secret of that name, ErrReservedSecretName when the name belongs to a
+// companion the store manages itself, and ErrVaultSecretManagedExternally
+// when the secret is not vault-type.
+func (d *DB) UpdateSecretPath(ctx context.Context, projectID uint64, name, path string) (SecretRecord, error) {
+	if path == "" {
+		return SecretRecord{}, errors.New("vault secret requires a KV path")
+	}
+	if reservedName(name) {
+		return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrReservedSecretName)
+	}
+	var secret SecretRecord
+	if err := d.gdb.WithContext(ctx).
+		Where("project_id = ? AND name = ?", projectID, name).
+		First(&secret).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrNotFound)
+		}
+		return SecretRecord{}, err
+	}
+	if secret.Type != SecretTypeVault {
+		return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrVaultSecretManagedExternally)
+	}
+	secret.Path = path
+	if err := d.gdb.WithContext(ctx).Save(&secret).Error; err != nil {
 		return SecretRecord{}, fmt.Errorf("update secret %q: %w", name, err)
 	}
 	return secret, nil

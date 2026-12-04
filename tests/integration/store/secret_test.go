@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
@@ -253,5 +254,100 @@ func TestSecretOldValueHistory(t *testing.T) {
 	}
 	if _, err := d.Secret(ctx, home, companion); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("companion after delete: want ErrNotFound, got %v", err)
+	}
+}
+
+// TestVaultSecretStore checks the vault secret type: a vault secret stores
+// only its KV path (never a value), the path is its only updatable field, and
+// the value-management APIs reject it because Vault is externally managed.
+func TestVaultSecretStore(t *testing.T) {
+	ctx := context.Background()
+	d, _ := openTestDB(t)
+	defer d.Close()
+
+	home := seedProject(t, d, "home")
+
+	// AddSecret validates the type: internal (default) needs a value, vault
+	// needs a path and must not carry a value, anything else is an error.
+	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "plain", Value: "v"}); err != nil {
+		t.Fatalf("AddSecret(plain) error: %v", err)
+	}
+	plain, err := d.Secret(ctx, home, "plain")
+	if err != nil {
+		t.Fatalf("Secret(plain) error: %v", err)
+	}
+	if plain.Type != store.SecretTypeInternal {
+		t.Errorf("Secret(plain).Type = %q, want %q", plain.Type, store.SecretTypeInternal)
+	}
+	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "v1", Type: store.SecretTypeVault}); err == nil {
+		t.Error("AddSecret(vault) without a path must fail")
+	}
+	if err := d.AddSecret(ctx, store.SecretRecord{
+		ProjectID: home, Name: "v2", Type: store.SecretTypeVault, Path: "projects/x", Value: "leak",
+	}); err == nil {
+		t.Error("AddSecret(vault) with a stored value must fail")
+	}
+	if err := d.AddSecret(ctx, store.SecretRecord{
+		ProjectID: home, Name: "v3", Type: "other", Value: "v",
+	}); err == nil {
+		t.Error("AddSecret with an unknown type must fail")
+	}
+	if err := d.AddSecret(ctx, store.SecretRecord{
+		ProjectID: home, Name: "db", Type: store.SecretTypeVault, Path: "projects/home/db",
+	}); err != nil {
+		t.Fatalf("AddSecret(vault) error: %v", err)
+	}
+	db, err := d.Secret(ctx, home, "db")
+	if err != nil {
+		t.Fatalf("Secret(db) error: %v", err)
+	}
+	if db.Type != store.SecretTypeVault || db.Path != "projects/home/db" || db.Value != "" {
+		t.Errorf("Secret(db) = %+v, want vault type, its path and an empty value", db)
+	}
+
+	// UpdateSecretPath is the only way to change a vault secret.
+	updated, err := d.UpdateSecretPath(ctx, home, "db", "projects/home/db2")
+	if err != nil {
+		t.Fatalf("UpdateSecretPath() error: %v", err)
+	}
+	if updated.Path != "projects/home/db2" {
+		t.Errorf("UpdateSecretPath() = %+v, want the new path", updated)
+	}
+	if _, err := d.UpdateSecretPath(ctx, home, "plain", "p"); !errors.Is(err, store.ErrVaultSecretManagedExternally) {
+		t.Errorf("UpdateSecretPath(internal) error = %v, want store.ErrVaultSecretManagedExternally", err)
+	}
+	if _, err := d.UpdateSecretPath(ctx, home, "nope", "p"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("UpdateSecretPath(unknown) error = %v, want store.ErrNotFound", err)
+	}
+	if _, err := d.UpdateSecretPath(ctx, home, "db", ""); err == nil {
+		t.Error("UpdateSecretPath() with an empty path must fail")
+	}
+
+	// The value-management APIs reject vault secrets: the value lives in
+	// Vault, not in the store, and there is no version state to touch.
+	if _, err := d.UpdateSecret(ctx, home, "db", "x"); !errors.Is(err, store.ErrVaultSecretManagedExternally) {
+		t.Errorf("UpdateSecret(vault) error = %v, want store.ErrVaultSecretManagedExternally", err)
+	}
+	if _, _, err := d.ReadSecret(ctx, home, "db"); !errors.Is(err, store.ErrVaultSecretManagedExternally) {
+		t.Errorf("ReadSecret(vault) error = %v, want store.ErrVaultSecretManagedExternally", err)
+	}
+	if err := d.SetSecretSetting(ctx, home, "db", store.Setting{
+		Type:      "secret",
+		Generator: store.Generator{Kind: "random", Length: 16},
+		Rotation:  store.RotationPolicy{Period: store.Duration(30 * 24 * time.Hour)},
+	}); !errors.Is(err, store.ErrVaultSecretManagedExternally) {
+		t.Errorf("SetSecretSetting(vault) error = %v, want store.ErrVaultSecretManagedExternally", err)
+	}
+
+	// Rotation of an internal secret is untouched by the vault type.
+	if _, err := d.UpdateSecret(ctx, home, "plain", "v2"); err != nil {
+		t.Fatalf("UpdateSecret(plain) error: %v", err)
+	}
+	// Delete removes the vault secret like any other.
+	if err := d.DeleteSecret(ctx, home, "db"); err != nil {
+		t.Fatalf("DeleteSecret(db) error: %v", err)
+	}
+	if _, err := d.Secret(ctx, home, "db"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("Secret(db) after delete: want ErrNotFound, got %v", err)
 	}
 }

@@ -70,7 +70,7 @@ func (l *apiList[T]) UnmarshalJSON(b []byte) error {
 
 // apiCommands returns the CLI subcommands backed by the versioned HTTP API.
 func apiCommands() []*cobra.Command {
-	return []*cobra.Command{runCmd(), hostsCmd(), hostCmd(), hostkeysCmd()}
+	return []*cobra.Command{runCmd(), hostsCmd(), hostCmd(), hostkeysCmd(), secretsCmd()}
 }
 
 // runCmd triggers a playbook run through the versioned API. --limit is passed
@@ -315,6 +315,48 @@ func hostkeysCmd() *cobra.Command {
 	reject.Flags().StringVar(&rejectOpts.playbook, "playbook", "", "playbook that contains the host (or use <project/playbook>)")
 
 	cmd.AddCommand(list, approve, reject)
+	return cmd
+}
+
+// secretsCmd lists a project's secret names and their types. Values are never
+// shown by the CLI; vault-type secrets store only the KV path of their value,
+// which is read from the configured Vault (or OpenBao) KV store at run time.
+func secretsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "secrets",
+		Short: "List a project's secrets.",
+	}
+
+	listOpts := &apiOptions{}
+	list := &cobra.Command{
+		Use:   "list [project]",
+		Short: "List the secret names of a project (values are never shown).",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, scope, err := clientFor(listOpts, args, 0)
+			if err != nil {
+				return err
+			}
+			var secretList apiList[map[string]any]
+			if err := client.do(cmd.Context(), http.MethodGet, scopePath(scope, "secrets"), nil, &secretList); err != nil {
+				return err
+			}
+			items := secretList.Data
+			if listOpts.json {
+				return writeAPIJSON(cmd, items)
+			}
+			for _, s := range items {
+				name, _ := s["name"].(string)
+				typ, _ := s["type"].(string)
+				path, _ := s["path"].(string)
+				tsv(cmd, name, typ, path, s["updated_at"])
+			}
+			return nil
+		},
+	}
+	addAPIFlags(list, listOpts)
+
+	cmd.AddCommand(list)
 	return cmd
 }
 

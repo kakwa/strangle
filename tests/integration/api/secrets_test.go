@@ -144,8 +144,8 @@ func TestSecretsInputValidation(t *testing.T) {
 		{http.MethodPost, base, `{"name":"n"}`},
 		{http.MethodPost, base, `{"name":"bad name","value":"v"}`},
 		{http.MethodPost, base, `{"name":"-lead","value":"v"}`},
-		{http.MethodPut, base+"/x", `{not json`},
-		{http.MethodPut, base+"/x", `{"value":""}`},
+		{http.MethodPut, base + "/x", `{not json`},
+		{http.MethodPut, base + "/x", `{"value":""}`},
 	}
 	for _, c := range cases {
 		rec := request(t, s, c.method, c.path, c.body, nil)

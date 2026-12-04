@@ -56,11 +56,26 @@ auth_disable: true
 #   token: change-me       # webhook token, only accepted by project hooks
 #   cli_token: st_...      # user API token used by the CLI subcommands
 
+# Optional Vault (or OpenBao) KV v2 store that vault-type secrets read
+# from at run time; strangle only reads, never writes. The block is active
+# when addr is set; without it, vault-type secrets can be created and listed
+# but resolving them fails. The AppRole needs read access to the used KV
+# paths, e.g. `path "secret/data/projects/*" { capabilities = ["read"] }`.
+# See docs/006-secrets-vault.md.
+# vault:
+#   addr: https://vault.example.com   # required
+#   namespace: ""                     # optional
+#   kv: secret                        # KV v2 mount, defaults to "secret"
+#   auth_mount: approle               # AppRole mount, defaults to "approle"
+#   role_id_file: /run/secrets/vault_role_id     # or role_id: <inline>
+#   secret_id_file: /run/secrets/vault_secret_id # or secret_id: <inline>
+#   ca_cert_file: /etc/ssl/vault-ca.pem          # optional
+
 # Landlock sandboxing between projects. When enabled, each project gets
 # its own workers: its checkout is read-only, Ansible writes go to a
 # private scratch directory, reads are limited to the project, /usr and a
 # small /etc set, and only allow-listed binaries may be executed.
-# See docs/configuration.md.
+# See docs/001-server-configuration.md.
 sandbox:
   enabled: true
   # Extra paths every sandboxed worker may read (and write, below):

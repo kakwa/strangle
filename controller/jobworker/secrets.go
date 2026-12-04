@@ -3,6 +3,7 @@ package jobworker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kakwa/strangle/common/anonymizer"
+	"github.com/kakwa/strangle/common/vault"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/model"
 )
@@ -23,10 +25,10 @@ const secretVariable = "strangle_secrets"
 // secret names cross the master/worker wire; the worker looks the values up at
 // run time, so secret material never travels between processes. The project
 // comes from the dispatch, so one provider serves every project a worker runs
-// (a pinned worker always resolves its own project). A false result means the
-// secret is not stored for the project.
+// (a pinned worker always resolves its own project). A result wrapping
+// store.ErrNotFound means the secret is not stored for the project.
 type SecretProvider interface {
-	Secret(ctx context.Context, project, name string) (string, bool)
+	Secret(ctx context.Context, project, name string) (string, error)
 }
 
 // NewStoredSecretProvider returns a SecretProvider that reads the project's
@@ -34,24 +36,44 @@ type SecretProvider interface {
 // the API take effect on the next run without a restart. The project row is
 // resolved lazily per call, like the stored SSH-key provider: the master's
 // startup sync can finish after an early-starting worker has opened its store.
-func NewStoredSecretProvider(st store.Store) SecretProvider {
-	return &storedSecretProvider{store: st}
+// The vault client, when non-nil, resolves vault-type secrets from the
+// configured Vault KV v2 mount at the secret's path; with a nil client a
+// vault-type secret is a resolution error, not a silent omission.
+func NewStoredSecretProvider(st store.Store, v *vault.Client) SecretProvider {
+	return &storedSecretProvider{store: st, vault: v}
 }
 
 type storedSecretProvider struct {
 	store store.Store
+	vault *vault.Client
 }
 
-func (p *storedSecretProvider) Secret(ctx context.Context, project, name string) (string, bool) {
+func (p *storedSecretProvider) Secret(ctx context.Context, project, name string) (string, error) {
 	id, err := p.store.ProjectID(ctx, project)
 	if err != nil {
-		return "", false
+		return "", err
 	}
 	secret, err := p.store.Secret(ctx, id, name)
 	if err != nil {
-		return "", false
+		return "", err
 	}
-	return secret.Value, true
+	if secret.Type != store.SecretTypeVault {
+		return secret.Value, nil
+	}
+	if p.vault == nil {
+		return "", fmt.Errorf("secret %q is stored in vault but the worker has no vault client configured", name)
+	}
+	data, err := p.vault.ReadKV(ctx, secret.Path)
+	if err != nil {
+		return "", fmt.Errorf("resolve secret %q: %w", name, err)
+	}
+	// The KV secret at the path holds one key per secret name, the same
+	// shape the project export used.
+	value, ok := data[name]
+	if !ok {
+		return "", fmt.Errorf("vault secret %q: no key %q at path %q", name, name, secret.Path)
+	}
+	return value, nil
 }
 
 // injectSecrets resolves the run's declared secrets, writes them to a private
@@ -73,7 +95,10 @@ func (s *Server) injectSecrets(req RunArgs) (args []string, anon *anonymizer.Ano
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	values, missing := resolveSecrets(ctx, s.secrets, req.Project, req.Secrets)
+	values, missing, err := resolveSecrets(ctx, s.secrets, req.Project, req.Secrets)
+	if err != nil {
+		return nil, nil, cleanup, err
+	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
 		return nil, nil, cleanup, fmt.Errorf("secret(s) not found for project %q: %s", req.Project, strings.Join(missing, ", "))
@@ -113,24 +138,33 @@ func (s *Server) injectSecrets(req RunArgs) (args []string, anon *anonymizer.Ano
 }
 
 // oldValues returns the stored old-value histories of the resolved secrets. A
-// companion is optional (a secret that was never rotated has none), so a
-// missing companion is not an error. Each companion holds a JSON array of
-// previous values; scrubValues expands it into the individual values to mask,
-// so a rotated value keeps being masked although it is no longer current.
+// companion is optional (a secret that was never rotated has none, and a
+// vault-type secret never has one), so a missing companion is not an error.
+// Each companion holds a JSON array of previous values; scrubValues expands it
+// into the individual values to mask, so a rotated value keeps being masked
+// although it is no longer current.
 func (s *Server) oldValues(ctx context.Context, project string, values map[string]string) []string {
 	var old []string
 	for name := range values {
-		if value, ok := s.secrets.Secret(ctx, project, store.OldValuesName(name)); ok {
-			old = append(old, value)
+		value, err := s.secrets.Secret(ctx, project, store.OldValuesName(name))
+		if err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				s.logger.Warnw("event", "secret.old_values_failed", "secret", name, "error", err)
+				continue
+			}
+			continue
 		}
+		old = append(old, value)
 	}
 	return old
 }
 
 // resolveSecrets looks up every declared secret by name. It returns the
 // resolved values keyed by name and the names that are not stored; a missing
-// name is a run failure, not a silent omission.
-func resolveSecrets(ctx context.Context, p SecretProvider, project string, names []string) (map[string]string, []string) {
+// name is a run failure, not a silent omission. Any other resolution error
+// (a vault read failure, a secret stored in vault without a configured client)
+// fails the run immediately.
+func resolveSecrets(ctx context.Context, p SecretProvider, project string, names []string) (map[string]string, []string, error) {
 	values := make(map[string]string, len(names))
 	var missing []string
 	seen := map[string]struct{}{}
@@ -139,14 +173,17 @@ func resolveSecrets(ctx context.Context, p SecretProvider, project string, names
 			continue
 		}
 		seen[name] = struct{}{}
-		value, ok := p.Secret(ctx, project, name)
-		if !ok {
-			missing = append(missing, name)
-			continue
+		value, err := p.Secret(ctx, project, name)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				missing = append(missing, name)
+				continue
+			}
+			return nil, nil, fmt.Errorf("resolve secret %q for project %q: %w", name, project, err)
 		}
 		values[name] = value
 	}
-	return values, missing
+	return values, missing, nil
 }
 
 // parseSecretValue turns a stored secret value into the variable the playbook

@@ -968,6 +968,90 @@ playbooks:
 	})
 })
 
+var _ = Describe("TestLoadVaultConfig", func() {
+	It("leaves Vault disabled when the block is absent", func() {
+		serverPath, _, err := writeTree("listen_addr: \":9000\"\n", "projects: []\n", strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := LoadServer(serverPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Vault.Enabled()).To(BeFalse())
+	})
+
+	It("loads a vault block and applies its defaults", func() {
+		serverPath, _, err := writeTree(`
+vault:
+  addr: https://vault.example.com:8200
+  namespace: prod
+  role_id: role-1
+  secret_id: secret-1
+  ca_cert_file: /etc/ssl/vault-ca.pem
+`, "projects: []\n", strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := LoadServer(serverPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Vault.Enabled()).To(BeTrue())
+		Expect(cfg.Vault.Addr).To(Equal("https://vault.example.com:8200"))
+		Expect(cfg.Vault.Namespace).To(Equal("prod"))
+		Expect(cfg.Vault.KV).To(Equal("secret"))
+		Expect(cfg.Vault.AuthMount).To(Equal("approle"))
+		Expect(cfg.Vault.RoleID).To(Equal("role-1"))
+		Expect(cfg.Vault.SecretID).To(Equal("secret-1"))
+		Expect(cfg.Vault.CACertFile).To(Equal("/etc/ssl/vault-ca.pem"))
+	})
+
+	It("accepts credential files instead of inline values", func() {
+		serverPath, _, err := writeTree(`
+vault:
+  addr: http://127.0.0.1:8200
+  kv: secret-lab
+  role_id_file: /run/secrets/role_id
+  secret_id_file: /run/secrets/secret_id
+`, "projects: []\n", strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := LoadServer(serverPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Vault.KV).To(Equal("secret-lab"))
+		Expect(cfg.Vault.RoleIDFile).To(Equal("/run/secrets/role_id"))
+		Expect(cfg.Vault.SecretIDFile).To(Equal("/run/secrets/secret_id"))
+	})
+
+	cases := []struct {
+		name     string
+		vault    string
+		contains string
+	}{
+		{
+			name:     "addr is not a URL",
+			vault:    "addr: vault.example.com\n  role_id: r\n  secret_id: s\n",
+			contains: "vault.addr",
+		},
+		{
+			name:     "unsupported scheme",
+			vault:    "addr: ftp://vault.example.com\n  role_id: r\n  secret_id: s\n",
+			contains: "vault.addr",
+		},
+		{
+			name:     "missing AppRole credentials",
+			vault:    "addr: http://127.0.0.1:8200\n",
+			contains: "role_id/secret_id",
+		},
+		{
+			name:     "missing secret ID",
+			vault:    "addr: http://127.0.0.1:8200\n  role_id: r\n",
+			contains: "role_id/secret_id",
+		},
+	}
+	for _, tc := range cases {
+		It("rejects "+tc.name, func() {
+			serverPath, _, err := writeTree("vault:\n  "+tc.vault, "projects: []\n", strangleMinimal)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = LoadServer(serverPath)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(tc.contains))
+		})
+	}
+})
+
 var _ = Describe("TestLoadCertificateValidation", func() {
 	cases := []struct {
 		name     string

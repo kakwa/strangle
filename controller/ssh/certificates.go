@@ -111,7 +111,7 @@ func newInternalCAProvider(conf cfg.SSHConfig, subject ssh.Signer) (SignerProvid
 	if path == "" {
 		return nil, fmt.Errorf("internal certificate backend requires ca_key_file")
 	}
-	data, err := os.ReadFile(expandHome(path))
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read SSH certificate CA key %q: %w", path, err)
 	}
@@ -212,7 +212,7 @@ func newVaultProvider(conf cfg.SSHConfig, subject ssh.Signer) (SignerProvider, e
 
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 	if v.CACertFile != "" {
-		pem, err := os.ReadFile(expandHome(v.CACertFile))
+		pem, err := os.ReadFile(v.CACertFile)
 		if err != nil {
 			return nil, fmt.Errorf("read Vault CA certificate %q: %w", v.CACertFile, err)
 		}
@@ -238,7 +238,7 @@ func newVaultProvider(conf cfg.SSHConfig, subject ssh.Signer) (SignerProvider, e
 
 func vaultSecret(inline, path, label string) (string, error) {
 	if path != "" {
-		data, err := os.ReadFile(expandHome(path))
+		data, err := os.ReadFile(path)
 		if err != nil {
 			return "", fmt.Errorf("read Vault AppRole %s file %q: %w", label, path, err)
 		}

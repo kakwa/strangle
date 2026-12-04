@@ -17,6 +17,7 @@ import (
 
 	"github.com/kakwa/strangle/common/auth"
 	"github.com/kakwa/strangle/common/logging"
+	"github.com/kakwa/strangle/common/vault"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/controller/ssh"
@@ -81,6 +82,15 @@ func WithTLS(certFile, keyFile string) Option {
 	}
 }
 
+// WithVault enables reading vault-type secrets with the given client. Vault
+// is externally managed: the client is only used to read the values of
+// vault-type secrets at their KV path (the export endpoints), never to write.
+// A nil client (the default) leaves those endpoints reporting that Vault is
+// not configured.
+func WithVault(v *vault.Client) Option {
+	return func(s *Server) { s.vault = v }
+}
+
 type Server struct {
 	addr         string
 	applier      *ansible_playbook_wrapper.Ansible
@@ -95,6 +105,7 @@ type Server struct {
 	authDisabled bool
 	authToken    string
 	access       auth.ProjectAccess
+	vault        *vault.Client
 	tlsCertFile  string
 	tlsKeyFile   string
 	logger       *zap.SugaredLogger
@@ -411,6 +422,7 @@ type API struct {
 	Tokens       auth.TokenStore
 	Sessions     *auth.Sessions
 	Access       auth.ProjectAccess
+	Vault        *vault.Client
 	AuthOn       bool
 	AuthDisabled bool
 	AuthToken    string

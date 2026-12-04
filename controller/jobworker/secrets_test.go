@@ -3,6 +3,7 @@ package jobworker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"strings"
@@ -15,14 +16,21 @@ import (
 )
 
 // fakeProvider serves a fixed set of secrets; it stands in for the store so
-// the resolution and redaction logic can be tested without a database.
+// the resolution and redaction logic can be tested without a database. A name
+// in errs always fails with that error; a name in neither map is not found.
 type fakeProvider struct {
 	secrets map[string]string
+	errs    map[string]error
 }
 
-func (f *fakeProvider) Secret(_ context.Context, _, name string) (string, bool) {
-	v, ok := f.secrets[name]
-	return v, ok
+func (f *fakeProvider) Secret(_ context.Context, _, name string) (string, error) {
+	if err := f.errs[name]; err != nil {
+		return "", err
+	}
+	if v, ok := f.secrets[name]; ok {
+		return v, nil
+	}
+	return "", store.ErrNotFound
 }
 
 func TestParseSecretValue(t *testing.T) {
@@ -299,7 +307,10 @@ func TestInjectSecretsNoProvider(t *testing.T) {
 func TestResolveSecrets(t *testing.T) {
 	provider := &fakeProvider{secrets: map[string]string{"a": "1", "b": "2"}}
 
-	values, missing := resolveSecrets(context.Background(), provider, "proj", []string{"a", "b", "c", "a"})
+	values, missing, err := resolveSecrets(context.Background(), provider, "proj", []string{"a", "b", "c", "a"})
+	if err != nil {
+		t.Fatalf("resolveSecrets: %v", err)
+	}
 	if len(missing) != 1 || missing[0] != "c" {
 		t.Errorf("missing = %v, want [c]", missing)
 	}
@@ -311,8 +322,46 @@ func TestResolveSecrets(t *testing.T) {
 	}
 
 	// No declared secrets: nothing resolved, nothing missing.
-	values, missing = resolveSecrets(context.Background(), provider, "proj", nil)
+	values, missing, err = resolveSecrets(context.Background(), provider, "proj", nil)
+	if err != nil {
+		t.Fatalf("resolveSecrets (no names): %v", err)
+	}
 	if len(values) != 0 || len(missing) != 0 {
 		t.Errorf("empty names -> values=%v missing=%v, want none", values, missing)
+	}
+}
+
+func TestResolveSecretsError(t *testing.T) {
+	// A non-not-found failure (a vault read error, a missing vault client)
+	// fails the resolution immediately with the wrapped error.
+	boom := errors.New("vault unavailable")
+	provider := &fakeProvider{errs: map[string]error{"bad": boom}}
+	values, missing, err := resolveSecrets(context.Background(), provider, "proj", []string{"bad"})
+	if err == nil || !errors.Is(err, boom) {
+		t.Fatalf("resolveSecrets = %v, want the wrapped error", err)
+	}
+	if values != nil || len(missing) != 0 {
+		t.Errorf("failed resolution returned values=%v missing=%v, want none", values, missing)
+	}
+}
+
+func TestOldValuesSkipsNotFoundAndVault(t *testing.T) {
+	provider := &fakeProvider{
+		secrets: map[string]string{
+			"plain": "hunter2",
+			// Rotated before: its old values must be returned.
+			store.OldValuesName("plain"): `["old1"]`,
+		},
+		errs: map[string]error{
+			// A vault-type secret never has an old-values companion, and the
+			// lookup must not fail the run for it.
+			store.OldValuesName("vaulted"): store.ErrNotFound,
+		},
+	}
+	s := NewServer(nil, nil, provider, t.TempDir(), zap.NewNop())
+
+	old := s.oldValues(context.Background(), "home", map[string]string{"plain": "hunter2", "vaulted": "v"})
+	if len(old) != 1 || old[0] != `["old1"]` {
+		t.Errorf("oldValues = %v, want [\"[\\\"old1\\\"]\"]", old)
 	}
 }

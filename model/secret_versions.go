@@ -328,10 +328,10 @@ type OldValue struct {
 // its secret. The source of truth for a version's live state is the secret's
 // __metadata__ companion; the index merely locates it.
 type SecretVersionIndex struct {
-	ID        uint64    `gorm:"primaryKey"`
-	UUID      string    `gorm:"size:36;not null;uniqueIndex"`
-	ProjectID uint64    `gorm:"not null;index"`
-	Name      string    `gorm:"size:255;not null"`
+	ID        uint64 `gorm:"primaryKey"`
+	UUID      string `gorm:"size:36;not null;uniqueIndex"`
+	ProjectID uint64 `gorm:"not null;index"`
+	Name      string `gorm:"size:255;not null"`
 	CreatedAt time.Time
 }
 
@@ -377,11 +377,11 @@ type RotateOptions struct {
 
 // --- generators -----------------------------------------------------------
 
-var charsetAlnum   = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-var charsetLower   = "abcdefghijklmnopqrstuvwxyz"
-var charsetUpper   = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-var charsetDigits  = "0123456789"
-var charsetHex     = "0123456789abcdef"
+var charsetAlnum = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+var charsetLower = "abcdefghijklmnopqrstuvwxyz"
+var charsetUpper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+var charsetDigits = "0123456789"
+var charsetHex = "0123456789abcdef"
 var charsetSpecial = "!@#$%^&*()-_=+[]{}"
 
 // charsetFor resolves a charset name to its concrete rune set; an unknown

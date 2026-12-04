@@ -500,7 +500,7 @@ func TestSecretRotationSchedulingAndSilence(t *testing.T) {
 
 	addVersionedSecret(t, d, home, "db_password", "v0", versionSetting(2, 7*24*time.Hour))
 	// A zero-period secret is never due.
-	manual := versionSetting(2, 7 * 24 * time.Hour)
+	manual := versionSetting(2, 7*24*time.Hour)
 	manual.Rotation.Period = 0
 	addVersionedSecret(t, d, home, "manual", "v0", manual)
 
@@ -673,7 +673,7 @@ func TestSecretSettingManagement(t *testing.T) {
 	if err != nil || pid != home || name != "tok" {
 		t.Errorf("VersionOf(seeded) = %d, %q, %v; want the secret", pid, name, err)
 	}
-	noPeriod := versionSetting(1, 7 * 24 * time.Hour)
+	noPeriod := versionSetting(1, 7*24*time.Hour)
 	noPeriod.Rotation.Period = 0
 	if err := d.SetSecretSetting(ctx, home, "tok", noPeriod); err != nil {
 		t.Fatalf("SetSecretSetting(replace): %v", err)

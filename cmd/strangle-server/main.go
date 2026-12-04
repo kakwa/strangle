@@ -20,6 +20,7 @@ import (
 	"github.com/kakwa/strangle/common/auth"
 	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/common/sandboxing"
+	"github.com/kakwa/strangle/common/vault"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/controller/housekeeping"
@@ -241,9 +242,21 @@ func run(cmd *cobra.Command, args []string) error {
 	if collMgr.HasGit() {
 		syncer = collMgr
 	}
+	// The optional Vault block configures the Vault (or OpenBao) KV v2
+	// backend that vault-type secrets are read from. An absent block leaves
+	// the client nil: vault-type secrets then fail to resolve, and the API
+	// cannot read or export them.
+	var vaultClient *vault.Client
+	if conf.Server.Vault.Enabled() {
+		vaultClient, err = vault.New(conf.Server.Vault)
+		if err != nil {
+			return fail("failed to initialize Vault client: %w", err)
+		}
+	}
 	srv := api.New(conf.Server.ListenAddr, apr, st, multi, enqueue, syncer, users, tokens, conf.Server.Auth.Token, lg,
 		api.WithProjectAccess(access),
 		api.WithAuthDisabledIf(conf.Server.AuthDisable),
+		api.WithVault(vaultClient),
 		api.WithTLS(conf.Server.TLS.CertFile, conf.Server.TLS.KeyFile))
 
 	done := make(chan struct{})
@@ -442,6 +455,17 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	}
 	defer keyStore.Close()
 
+	// Vault-type secrets are resolved from the configured Vault KV store at
+	// run time. The client is nil when the server has no vault block, in
+	// which case a vault-type secret is a run error.
+	var vaultClient *vault.Client
+	if conf.Server.Vault.Enabled() {
+		vaultClient, err = vault.New(conf.Server.Vault)
+		if err != nil {
+			return fmt.Errorf("failed to initialize Vault client: %w", err)
+		}
+	}
+
 	providers := map[string]ssh.SignerProvider{}
 	for _, t := range collMgr.Projects() {
 		for _, pb := range t.Playbooks {
@@ -480,8 +504,10 @@ func runWorker(cmd *cobra.Command, args []string) error {
 
 	// The worker resolves the values of a run's declared secrets from the
 	// store at run time (only the names cross the wire) and writes the
-	// per-run secrets file to its private workdir.
-	secretProvider := jobworker.NewStoredSecretProvider(keyStore)
+	// per-run secrets file to its private workdir. Vault-type secrets are
+	// resolved from the configured Vault KV store at their path; the client
+	// is nil when the server has no vault block.
+	secretProvider := jobworker.NewStoredSecretProvider(keyStore, vaultClient)
 	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, secretProvider, workdir, workerBase))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
