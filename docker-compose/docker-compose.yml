@@ -1,0 +1,141 @@
+# Local integration stack for strangle: Vault (KV v2 + AppRole + SSH engine),
+# PostgreSQL, LDAP, Keycloak (OAuth/OIDC) and two simulated SSH target nodes.
+#
+#   make start-deps   # bring the stack up, print the Vault AppRole credentials
+#   make stop-deps    # tear it down (named volumes are kept)
+#
+# Everything listens on a fixed host localhost port so the integration tests
+# can reach it from the host. See docker-compose/README.md.
+services:
+  vault:
+    image: hashicorp/vault:1.17
+    container_name: strangle-vault
+    # Dev mode (root token "root", in-memory): the dev server starts in the
+    # background, the init script configures the KV v2 mount, the SSH secrets
+    # engine, the AppRole auth and a seeded demo secret, and the container
+    # stays up on the server process.
+    command: sh -c "vault server -dev -dev-root-token-id=root -dev-listen-address=0.0.0.0:8200 & pid=$$!; sh /init.sh; wait $$pid"
+    environment:
+      # Picked up by the CLI (init.sh and the healthcheck) and the server.
+      VAULT_ADDR: http://127.0.0.1:8200
+      VAULT_TOKEN: root
+    volumes:
+      - ./vault/init.sh:/init.sh:ro
+    ports:
+      - "8200:8200"
+    healthcheck:
+      test: ["CMD-SHELL", "vault status"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  postgres:
+    image: postgres:16
+    container_name: strangle-postgres
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  ldap:
+    # 1.5.0 (not 2.x): the 2.x "container-openldap" rewrite derives the base DN
+    # from LDAP_DOMAIN oddly, generates random admin passwords and does not
+    # honour classic LDAP_* vars, which makes it unsuitable for a deterministic
+    # test stack.
+    image: osixia/openldap:1.5.0
+    container_name: strangle-ldap
+    ports:
+      - "389:389"
+      - "636:636"
+    environment:
+      LDAP_ORGANISATION: "Strangle"
+      LDAP_DOMAIN: "example.com"
+      LDAP_BASE_DN: "dc=example,dc=com"
+      LDAP_ADMIN_USERNAME: "admin"
+      LDAP_ADMIN_PASSWORD: "admin"
+      # The entrypoint copies this file into its bootstrap dir on first start
+      # and loads it (the file is copied, so sed -i and the post-bootstrap
+      # cleanup work; a bind mount at the bootstrap path itself would not).
+      LDAP_SEED_INTERNAL_LDIF_PATH: /container/service/seed/50-bootstrap.ldif
+      LDAP_LOG_LEVEL: "256"
+    volumes:
+      - ldap-data:/var/lib/ldap
+      # The slapd config must persist too: with data present and an empty
+      # config dir the entrypoint exits with an error.
+      - ldap-config:/etc/ldap/slapd.d
+      - ./ldap/ldif/50-bootstrap.ldif:/container/service/seed/50-bootstrap.ldif
+    healthcheck:
+      # Anonymous read is not allowed by the image's default ACLs, so the
+      # healthcheck binds as the admin user.
+      test: ["CMD-SHELL", "ldapsearch -x -H ldap://127.0.0.1:389 -D cn=admin,dc=example,dc=com -w admin -b dc=example,dc=com -s base -LLL >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:25.0.6
+    container_name: strangle-keycloak
+    command: ["start-dev"]
+    ports:
+      - "8080:8080"
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: "admin"
+    healthcheck:
+      # The image ships no curl/wget, so the check issues a raw HTTP GET over
+      # bash's /dev/tcp socket. The master realm always exists in dev mode; a
+      # 200 means Keycloak is up (Quarkus only binds 8080 once it is ready).
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/master HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q '200 OK'"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
+  node-1:
+    image: lscr.io/linuxserver/openssh-server:latest
+    container_name: strangle-node-1
+    # The linuxserver image runs sshd on 2222 inside the container.
+    ports:
+      - "2201:2222"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: "UTC"
+      USER_PASSWORD: "node-1-password"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222' 2>/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  node-2:
+    image: lscr.io/linuxserver/openssh-server:latest
+    container_name: strangle-node-2
+    # The linuxserver image runs sshd on 2222 inside the container.
+    ports:
+      - "2202:2222"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: "UTC"
+      USER_PASSWORD: "node-2-password"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222' 2>/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+volumes:
+  postgres-data:
+  ldap-data:
+  ldap-config:
