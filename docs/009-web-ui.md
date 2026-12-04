@@ -1,0 +1,17 @@
+# 009. Web UI
+
+React + Mantine single-page app, polled every 10 seconds. When authentication is on, unauthenticated visits show a login screen. `auth_disable: true` forces it off.
+
+| Route           | View                                     |
+| --------------- | ---------------------------------------- |
+| `/`             | Dashboard counts.                        |
+| `/hosts`        | Hosts by playbook and name.              |
+| `/hosts/{host}` | Playbook runs and Ansible facts.         |
+| `/playbooks`    | Jobs, last run, host counts, Run button. |
+| `/runs/{run}`   | Run metadata, logs and task results.     |
+| `/tokens`       | Create/inspect/revoke API tokens.        |
+| `/ssh`          | Approve or reject SSH host keys.         |
+
+Playbook and host pages have Run buttons that accept an optional comment. Run IDs link to `/runs/{run}` with project/playbook (and host when scoped) in the query string.
+
+`make ui-dev` runs Vite on `:5173` and proxies `/api` to `:8080`; `make ui` builds the embedded production UI.
