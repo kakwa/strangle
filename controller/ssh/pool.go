@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -184,7 +183,7 @@ func (m *Manager) Stats() Stats {
 }
 
 func loadPrivateKey(path, passphrase string) (ssh.Signer, error) {
-	data, err := os.ReadFile(expandHome(path))
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read private key %q: %w", path, err)
 	}
@@ -207,7 +206,7 @@ func loadSigner(path, passphrase string) (ssh.Signer, error) {
 	}
 
 	// If an OpenSSH user certificate accompanies the key, wrap the signer.
-	certPath := expandHome(path) + "-cert.pub"
+	certPath := path + "-cert.pub"
 	//nolint:gosec // G304: certPath is the configured key file plus "-cert.pub"
 	if certData, certErr := os.ReadFile(certPath); certErr == nil {
 		key, _, _, _, parseErr := ssh.ParseAuthorizedKey(certData)
@@ -661,14 +660,4 @@ func (m *Manager) Close() {
 	for _, p := range m.providers {
 		_ = p.Close()
 	}
-}
-
-func expandHome(path string) string {
-	if path == "~" || strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
-		if err == nil {
-			return filepath.Join(home, strings.TrimPrefix(path, "~/"))
-		}
-	}
-	return path
 }
