@@ -2,7 +2,6 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } fr
 import {
   IconActivity,
   IconBook,
-  IconFingerprint,
   IconKey,
   IconLayoutSidebar,
   IconLock,
@@ -194,6 +193,7 @@ function normalizePlaybooks(value) {
     if (typeof pb === 'string') return { name: pb, playbook: '', inventory: '' }
     const hosts = Number(pb?.hosts)
     const failedHosts = Number(pb?.failed_hosts)
+    const unreachableHosts = Number(pb?.unreachable_hosts)
     return {
       name: pb?.name ?? '',
       playbook: pb?.playbook ?? '',
@@ -205,6 +205,7 @@ function normalizePlaybooks(value) {
       last_run_at: pb?.last_run_at ?? null,
       hosts: Number.isFinite(hosts) ? hosts : 0,
       failed_hosts: Number.isFinite(failedHosts) ? failedHosts : 0,
+      unreachable_hosts: Number.isFinite(unreachableHosts) ? unreachableHosts : 0,
     }
   })
 }
@@ -525,7 +526,9 @@ function Dashboard({ data, onRefresh }) {
   const entries = data || []
   const allHosts = entries.flatMap((e) => e.hosts || [])
   const allPlaybooks = entries.flatMap((e) => e.playbooks || [])
-  const failed = allPlaybooks.filter((pb) => pb.last_status === 'failed').length
+  // A playbook whose latest run could not reach any of its hosts is a
+  // problem state as far as the overview is concerned.
+  const failed = allPlaybooks.filter((pb) => pb.last_status === 'failed' || pb.last_status === 'unreachable').length
   const lastRuns = allPlaybooks.map((pb) => pb.last_run_at).filter(Boolean).sort()
   const namesOf = (entry) => {
     const fromDetail = playbookNames(entry.detail)
@@ -811,10 +814,7 @@ function PlaybooksView({
   )
 
   return (
-    <Card
-      withBorder
-      style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'visible' }}
-    >
+    <Card withBorder style={{ overflow: 'visible' }}>
       <Group justify="space-between" mb="sm" wrap="wrap">
         <Group gap="xs" align="center">
           <Title order={4}>Playbooks</Title>
@@ -863,7 +863,7 @@ function PlaybooksView({
         </Table.Thead>
         <Table.Tbody>
           {playbooks.map((pb) => {
-            const okHosts = pb.hosts - pb.failed_hosts
+            const okHosts = pb.hosts - pb.failed_hosts - pb.unreachable_hosts
             return (
               <Table.Tr key={pb.name}>
                 <Table.Td>
@@ -1298,7 +1298,7 @@ function RunDetail({ runID, project, playbook, host, loading, onBack }) {
   if (!run) return <Center py="xl"><Loader /></Center>
 
   const state = runState(run)
-  const okHosts = Number(run.hosts || 0) - Number(run.failed_hosts || 0)
+  const okHosts = Number(run.hosts || 0) - Number(run.failed_hosts || 0) - Number(run.unreachable_hosts || 0)
 
   // Count every loaded task, including statuses outside TASK_STATUSES, so the
   // "All" button and the row counter describe the full task list.
@@ -1487,23 +1487,6 @@ function RunDetail({ runID, project, playbook, host, loading, onBack }) {
 function SSHView({ project }) {
   return (
     <Stack gap="md">
-      <Card withBorder>
-        <Group justify="space-between" wrap="wrap">
-          <Group gap="sm">
-            <ThemeIcon variant="light" color="orange" size={32}>
-              <IconFingerprint size={18} stroke={1.5} />
-            </ThemeIcon>
-            <Title order={4}>SSH</Title>
-          </Group>
-          <Text size="xs" c="dimmed">
-            {project}
-          </Text>
-        </Group>
-        <Text size="xs" c="dimmed" mt="xs">
-          The private keys used to dial this project's hosts, and the host
-          keys still awaiting an approve/reject decision.
-        </Text>
-      </Card>
       <Tabs
         defaultValue="keys"
         variant="outline"
@@ -2140,24 +2123,6 @@ function SecretsView({ project }) {
 
   return (
     <Stack gap="md">
-      <Card withBorder>
-        <Group justify="space-between" mb="xs">
-          <Group gap="sm" align="center">
-            <ThemeIcon variant="light" color="indigo" size={32}>
-              <IconLock size={18} stroke={1.5} />
-            </ThemeIcon>
-            <Title order={4}>Secrets</Title>
-          </Group>
-          <Text size="xs" c="dimmed">{project}</Text>
-        </Group>
-        <Text size="sm" c="dimmed" mb="md">
-          Secrets are declared per playbook in <Code>strangle.yml</Code> through
-          the <Code>secrets:</Code> list and are exposed to Ansible as
-          {' '}<Code>{'{{ strangle_secrets.<name> }}'}</Code>. Values are shown
-          once, on creation and rotation, and never returned by the list.
-        </Text>
-      </Card>
-
       <Card withBorder>
         <Title order={5} mb="sm">Store a secret</Title>
         <form onSubmit={create}>

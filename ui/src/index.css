@@ -17,3 +17,43 @@ body {
   border-right: 1px solid
     light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4));
 }
+
+/* Slightly larger code font in the API reference (14 → 15, 12 → 13). */
+elements-api {
+  --fs-code: 15px;
+}
+elements-api .Model {
+  --fs-code: 13px;
+}
+
+/* Stoplight Elements sets syntax-highlight token colours as inline styles
+   tuned for its light theme. Override them in dark mode so code samples stay
+   readable. Palette is modelled on VS Code Dark+. */
+html[data-theme='dark'] .sl-code-highlight {
+  color: #d4d4d4 !important;
+}
+html[data-theme='dark'] .sl-code-highlight .token.punctuation,
+html[data-theme='dark'] .sl-code-highlight .token.operator {
+  color: #d4d4d4 !important;
+}
+html[data-theme='dark'] .sl-code-highlight .token.string {
+  color: #ce9178 !important;
+}
+html[data-theme='dark'] .sl-code-highlight .token.property,
+html[data-theme='dark'] .sl-code-highlight .token.label {
+  color: #9cdcfe !important;
+}
+html[data-theme='dark'] .sl-code-highlight .token.keyword {
+  color: #c586c0 !important;
+}
+html[data-theme='dark'] .sl-code-highlight .token.number,
+html[data-theme='dark'] .sl-code-highlight .token.boolean,
+html[data-theme='dark'] .sl-code-highlight .token.null {
+  color: #b5cea8 !important;
+}
+html[data-theme='dark'] .sl-code-highlight .token.comment {
+  color: #6a9955 !important;
+}
+html[data-theme='dark'] .sl-code-highlight .token.function {
+  color: #dcdcaa !important;
+}
