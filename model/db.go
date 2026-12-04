@@ -219,7 +219,8 @@ func runUpdates(r RunRecord) map[string]any {
 		"project": r.Project, "playbook": r.Playbook, "started_at": r.StartedAt,
 		"finished_at": r.FinishedAt, "duration_ms": r.DurationMS, "exit_code": r.ExitCode,
 		"success": r.Success, "hosts": r.Hosts, "changed_hosts": r.ChangedHosts,
-		"failed_hosts": r.FailedHosts, "state": r.State,
+		"failed_hosts": r.FailedHosts, "unreachable_hosts": r.UnreachableHosts,
+		"state":    r.State,
 		"canceled": r.Canceled, "check": r.Check, "comment": r.Comment,
 		"host_limit": r.Limit, "job_id": r.JobID, "inventory": r.Inventory,
 	}

@@ -18,14 +18,15 @@ import (
 const maxPlaybookFileBytes = 1 << 20
 
 type playbookInfo struct {
-	Name        string     `json:"name"`
-	Playbook    string     `json:"playbook"`
-	Inventory   string     `json:"inventory"`
-	LastStatus  string     `json:"last_status,omitempty"`
-	LastRunID   uint64     `json:"last_run_id,omitempty"`
-	LastRunAt   *time.Time `json:"last_run_at,omitempty"`
-	Hosts       int        `json:"hosts"`
-	FailedHosts int        `json:"failed_hosts"`
+	Name             string     `json:"name"`
+	Playbook         string     `json:"playbook"`
+	Inventory        string     `json:"inventory"`
+	LastStatus       string     `json:"last_status,omitempty"`
+	LastRunID        uint64     `json:"last_run_id,omitempty"`
+	LastRunAt        *time.Time `json:"last_run_at,omitempty"`
+	Hosts            int        `json:"hosts"`
+	FailedHosts      int        `json:"failed_hosts"`
+	UnreachableHosts int        `json:"unreachable_hosts"`
 }
 
 // ProjectPlaybooks godoc
@@ -73,12 +74,20 @@ func (a *API) ProjectPlaybooks(c *echo.Context) error {
 			continue
 		}
 		if run, ok := latest[pb.Name]; ok {
-			pb.LastStatus = map[bool]string{true: "ok", false: "failed"}[run.Success]
+			// A run whose hosts were all unreachable has no failed hosts to
+			// speak of; surface it as "unreachable" so the UI can tell that
+			// the connection failed rather than the tasks.
+			if run.UnreachableHosts > 0 && run.UnreachableHosts == run.Hosts {
+				pb.LastStatus = "unreachable"
+			} else {
+				pb.LastStatus = map[bool]string{true: "ok", false: "failed"}[run.Success]
+			}
 			pb.LastRunID = run.ID
 			at := run.FinishedAt
 			pb.LastRunAt = &at
 			pb.Hosts = run.Hosts
 			pb.FailedHosts = run.FailedHosts
+			pb.UnreachableHosts = run.UnreachableHosts
 		}
 		infos = append(infos, pb)
 	}
@@ -174,19 +183,20 @@ func (a *API) PlaybookFile(c *echo.Context) error {
 
 // runInfo is the run summary used by the run list endpoints.
 type runInfo struct {
-	ID          uint64    `json:"id"`
-	Playbook    string    `json:"playbook"`
-	StartedAt   time.Time `json:"started_at"`
-	FinishedAt  time.Time `json:"finished_at"`
-	DurationMS  int64     `json:"duration_ms"`
-	ExitCode    int       `json:"exit_code"`
-	Success     bool      `json:"success"`
-	State       string    `json:"state,omitempty"`
-	Hosts       int       `json:"hosts"`
-	FailedHosts int       `json:"failed_hosts"`
-	Check       bool      `json:"check,omitempty"`
-	Comment     string    `json:"comment,omitempty"`
-	Limit       string    `json:"limit,omitempty"`
+	ID               uint64    `json:"id"`
+	Playbook         string    `json:"playbook"`
+	StartedAt        time.Time `json:"started_at"`
+	FinishedAt       time.Time `json:"finished_at"`
+	DurationMS       int64     `json:"duration_ms"`
+	ExitCode         int       `json:"exit_code"`
+	Success          bool      `json:"success"`
+	State            string    `json:"state,omitempty"`
+	Hosts            int       `json:"hosts"`
+	FailedHosts      int       `json:"failed_hosts"`
+	UnreachableHosts int       `json:"unreachable_hosts"`
+	Check            bool      `json:"check,omitempty"`
+	Comment          string    `json:"comment,omitempty"`
+	Limit            string    `json:"limit,omitempty"`
 }
 
 // newRunInfo copies a run record into the list summary.
@@ -195,7 +205,8 @@ func newRunInfo(run store.RunRecord) runInfo {
 		ID: run.ID, Playbook: run.Playbook, StartedAt: run.StartedAt,
 		FinishedAt: run.FinishedAt, DurationMS: run.DurationMS,
 		ExitCode: run.ExitCode, Success: run.Success, State: run.State,
-		Hosts: run.Hosts, FailedHosts: run.FailedHosts, Check: run.Check,
+		Hosts: run.Hosts, FailedHosts: run.FailedHosts,
+		UnreachableHosts: run.UnreachableHosts, Check: run.Check,
 		Comment: run.Comment, Limit: run.Limit,
 	}
 }

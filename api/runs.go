@@ -163,24 +163,25 @@ func (a *API) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, er
 // per-task results recorded while it ran. Tasks is never nil; runs without
 // results (queued, or nothing recorded) carry an empty list.
 type runDetailResponse struct {
-	ID           uint64                `json:"id"`
-	Project      string                `json:"project"`
-	Playbook     string                `json:"playbook"`
-	StartedAt    time.Time             `json:"started_at"`
-	FinishedAt   time.Time             `json:"finished_at"`
-	DurationMS   int64                 `json:"duration_ms"`
-	ExitCode     int                   `json:"exit_code"`
-	Success      bool                  `json:"success"`
-	Hosts        int                   `json:"hosts"`
-	ChangedHosts int                   `json:"changed_hosts"`
-	FailedHosts  int                   `json:"failed_hosts"`
-	State        string                `json:"state,omitempty"`
-	Canceled     bool                  `json:"canceled,omitempty"`
-	Check        bool                  `json:"check,omitempty"`
-	Comment      string                `json:"comment,omitempty"`
-	Limit        string                `json:"limit,omitempty"`
-	Inventory    string                `json:"inventory,omitempty"`
-	Tasks        []store.TaskRunRecord `json:"tasks"`
+	ID               uint64                `json:"id"`
+	Project          string                `json:"project"`
+	Playbook         string                `json:"playbook"`
+	StartedAt        time.Time             `json:"started_at"`
+	FinishedAt       time.Time             `json:"finished_at"`
+	DurationMS       int64                 `json:"duration_ms"`
+	ExitCode         int                   `json:"exit_code"`
+	Success          bool                  `json:"success"`
+	Hosts            int                   `json:"hosts"`
+	ChangedHosts     int                   `json:"changed_hosts"`
+	FailedHosts      int                   `json:"failed_hosts"`
+	UnreachableHosts int                   `json:"unreachable_hosts"`
+	State            string                `json:"state,omitempty"`
+	Canceled         bool                  `json:"canceled,omitempty"`
+	Check            bool                  `json:"check,omitempty"`
+	Comment          string                `json:"comment,omitempty"`
+	Limit            string                `json:"limit,omitempty"`
+	Inventory        string                `json:"inventory,omitempty"`
+	Tasks            []store.TaskRunRecord `json:"tasks"`
 }
 
 // tasksForHost keeps only the tasks recorded for host. An empty host keeps all
@@ -211,7 +212,8 @@ func newRunDetail(run store.RunRecord, tasks []store.TaskRunRecord, host string)
 		StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
 		DurationMS: run.DurationMS, ExitCode: run.ExitCode, Success: run.Success,
 		Hosts: run.Hosts, ChangedHosts: run.ChangedHosts, FailedHosts: run.FailedHosts,
-		State: run.State, Canceled: run.Canceled, Check: run.Check,
+		UnreachableHosts: run.UnreachableHosts,
+		State:            run.State, Canceled: run.Canceled, Check: run.Check,
 		Comment: run.Comment, Limit: run.Limit, Inventory: run.Inventory,
 		Tasks: tasks,
 	}

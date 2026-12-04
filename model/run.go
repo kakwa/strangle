@@ -23,7 +23,12 @@ type RunRecord struct {
 	Hosts        int       `json:"hosts"`
 	ChangedHosts int       `json:"changed_hosts"`
 	FailedHosts  int       `json:"failed_hosts"`
-	State        string    `gorm:"size:32;index" json:"state,omitempty"`
+	// UnreachableHosts counts the hosts of this run that ansible could not
+	// reach at all (unreachable recap lines). Ansible exits 4 for them, so
+	// they are never part of a successful run, but they are not failed
+	// hosts either: the connection failed before any task could run.
+	UnreachableHosts int    `json:"unreachable_hosts"`
+	State            string `gorm:"size:32;index" json:"state,omitempty"`
 	// Canceled records when cancellation was requested for the run.
 	Canceled bool `json:"canceled,omitempty"`
 	// Check records a dry run triggered with --check.

@@ -275,7 +275,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 		canceled = true
 	}
 
-	changedHosts, failedHosts := 0, 0
+	changedHosts, failedHosts, unreachableHosts := 0, 0, 0
 	hostRuns := make([]store.HostRunRecord, 0, len(summaries))
 	for _, s := range summaries {
 		status := hostStatus(s)
@@ -284,6 +284,8 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 			changedHosts++
 		case "failed":
 			failedHosts++
+		case "unreachable":
+			unreachableHosts++
 		}
 		hostRuns = append(hostRuns, store.HostRunRecord{
 			Project:      pb.ProjectName,
@@ -307,21 +309,22 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 	}
 
 	run := store.RunRecord{
-		ID:           id,
-		Project:      pb.ProjectName,
-		Playbook:     pb.Name,
-		StartedAt:    started,
-		FinishedAt:   finished,
-		DurationMS:   finished.Sub(started).Milliseconds(),
-		ExitCode:     result.ExitCode,
-		Success:      !canceled && runErr == nil && result.ExitCode == 0,
-		Hosts:        len(summaries),
-		ChangedHosts: changedHosts,
-		FailedHosts:  failedHosts,
-		State:        state,
-		Canceled:     canceled,
-		Check:        check,
-		Inventory:    pb.Inventory,
+		ID:               id,
+		Project:          pb.ProjectName,
+		Playbook:         pb.Name,
+		StartedAt:        started,
+		FinishedAt:       finished,
+		DurationMS:       finished.Sub(started).Milliseconds(),
+		ExitCode:         result.ExitCode,
+		Success:          !canceled && runErr == nil && result.ExitCode == 0,
+		Hosts:            len(summaries),
+		ChangedHosts:     changedHosts,
+		FailedHosts:      failedHosts,
+		UnreachableHosts: unreachableHosts,
+		State:            state,
+		Canceled:         canceled,
+		Check:            check,
+		Inventory:        pb.Inventory,
 	}
 
 	// The run has completed: persist its results even if the context was

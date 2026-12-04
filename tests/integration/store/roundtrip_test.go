@@ -194,6 +194,65 @@ func TestDBRoundTrip(t *testing.T) {
 	}
 }
 
+// TestDBRunUnreachableHosts pins that the run-level unreachable count is
+// persisted by both SaveRun paths: the direct insert and the finalization of
+// a run created earlier with CreateRun (the normal queue flow).
+func TestDBRunUnreachableHosts(t *testing.T) {
+	d, _ := openTestDB(t)
+	defer d.Close()
+	ctx := context.Background()
+	finished := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+
+	// Direct save: the run row is inserted with the count in one go. SaveRun
+	// assigns the ID on its own copy, so the caller looks the run up.
+	direct := store.RunRecord{
+		Project: "home", Playbook: "site.yml",
+		StartedAt: finished.Add(-time.Minute), FinishedAt: finished,
+		ExitCode: 4, Success: false, Hosts: 2, UnreachableHosts: 2,
+	}
+	if err := d.SaveRun(ctx, store.RunInput{Run: direct}); err != nil {
+		t.Fatalf("SaveRun(direct) error: %v", err)
+	}
+	got, err := d.Run(ctx, lookupRunID(t, d, "site.yml"))
+	if err != nil || got.UnreachableHosts != 2 || got.Hosts != 2 || got.FailedHosts != 0 {
+		t.Errorf("Run(direct) = %+v, %v; want 2 of 2 hosts unreachable", got, err)
+	}
+
+	// Finalized save: the same run ID is saved again with a new outcome.
+	// The update path must write the zero-valued counter as well, so a
+	// retried run that became reachable clears the earlier count.
+	first := store.RunRecord{
+		Project: "home", Playbook: "retry.yml",
+		StartedAt: finished.Add(-2 * time.Minute), FinishedAt: finished,
+		ExitCode: 4, Success: false, Hosts: 1, UnreachableHosts: 1,
+	}
+	if err := d.SaveRun(ctx, store.RunInput{
+		Run:   first,
+		Hosts: []store.HostRunRecord{{Project: "home", Host: "h1", Status: "unreachable", Unreachable: 1}},
+	}); err != nil {
+		t.Fatalf("SaveRun(attempt 1) error: %v", err)
+	}
+	firstID := lookupRunID(t, d, "retry.yml")
+	retry := store.RunRecord{
+		ID: firstID, Project: "home", Playbook: "retry.yml",
+		StartedAt: finished.Add(-time.Minute), FinishedAt: finished,
+		DurationMS: 1000, Success: true, Hosts: 1,
+	}
+	if err := d.SaveRun(ctx, store.RunInput{
+		Run:   retry,
+		Hosts: []store.HostRunRecord{{Project: "home", Host: "h1", Status: "ok", Ok: 3}},
+	}); err != nil {
+		t.Fatalf("SaveRun(attempt 2) error: %v", err)
+	}
+	got, err = d.Run(ctx, firstID)
+	if err != nil {
+		t.Fatalf("Run(retry) error: %v", err)
+	}
+	if got.UnreachableHosts != 0 || !got.Success {
+		t.Errorf("Run(retry) = %+v, want the retried success without unreachable hosts", got)
+	}
+}
+
 func TestDBTaskHistoryAcrossRuns(t *testing.T) {
 	d, _ := openTestDB(t)
 	defer d.Close()
@@ -236,4 +295,22 @@ func TestDBTaskHistoryAcrossRuns(t *testing.T) {
 	if err != nil || len(changes) != 1 {
 		t.Fatalf("HostChanges(h1) = %v, %v; want one latest state", changes, err)
 	}
+}
+
+// lookupRunID returns the ID of the saved run with the given playbook. It
+// exists because SaveRun assigns the run ID on its own copy, so the caller's
+// record does not carry it back.
+func lookupRunID(t *testing.T, d *store.DB, playbook string) uint64 {
+	t.Helper()
+	runs, err := d.ListRuns(context.Background(), 100)
+	if err != nil {
+		t.Fatalf("ListRuns() error: %v", err)
+	}
+	for _, r := range runs {
+		if r.Playbook == playbook {
+			return r.ID
+		}
+	}
+	t.Fatalf("no saved run for playbook %q", playbook)
+	return 0
 }

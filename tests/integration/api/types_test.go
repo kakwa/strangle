@@ -14,14 +14,15 @@ type projectInfo struct {
 }
 
 type playbookInfo struct {
-	Name        string     `json:"name"`
-	Playbook    string     `json:"playbook"`
-	Inventory   string     `json:"inventory"`
-	LastStatus  string     `json:"last_status,omitempty"`
-	LastRunID   uint64     `json:"last_run_id,omitempty"`
-	LastRunAt   *time.Time `json:"last_run_at,omitempty"`
-	Hosts       int        `json:"hosts"`
-	FailedHosts int        `json:"failed_hosts"`
+	Name             string     `json:"name"`
+	Playbook         string     `json:"playbook"`
+	Inventory        string     `json:"inventory"`
+	LastStatus       string     `json:"last_status,omitempty"`
+	LastRunID        uint64     `json:"last_run_id,omitempty"`
+	LastRunAt        *time.Time `json:"last_run_at,omitempty"`
+	Hosts            int        `json:"hosts"`
+	FailedHosts      int        `json:"failed_hosts"`
+	UnreachableHosts int        `json:"unreachable_hosts"`
 }
 
 type meResponse struct {

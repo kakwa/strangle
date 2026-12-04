@@ -63,6 +63,48 @@ func TestProjectPlaybooksHostCounts(t *testing.T) {
 	}
 }
 
+// TestProjectPlaybooksUnreachableStatus pins the status the playbooks list
+// reports for a run whose hosts ansible could not reach at all: it is
+// "unreachable", not "failed", and the unreachable count is exposed so the
+// UI can show "0 of N hosts reachable" instead of a green OK badge.
+func TestProjectPlaybooksUnreachableStatus(t *testing.T) {
+	st := testutil.OpenDB(t, "playbook-unreachable-status")
+	finished := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	runs := []store.RunRecord{
+		// Every host unreachable: the whole run failed before any task ran.
+		{Project: "home", Playbook: "site", StartedAt: finished.Add(-time.Minute),
+			FinishedAt: finished, ExitCode: 4, Success: false,
+			Hosts: 1, FailedHosts: 0, UnreachableHosts: 1},
+		// Mixed outcome: some hosts failed, some unreachable. The run is
+		// "failed"; the unreachable count is still reported.
+		{Project: "home", Playbook: "other", StartedAt: finished.Add(-2 * time.Minute),
+			FinishedAt: finished, ExitCode: 4, Success: false,
+			Hosts: 3, FailedHosts: 1, UnreachableHosts: 1},
+	}
+	for _, r := range runs {
+		if err := st.SaveRun(context.Background(), store.RunInput{Run: r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newProjectServer(st)
+
+	rec := doGet(t, s, "/api/v1/projects/home/playbooks")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET playbooks: status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	pbs, _ := decodeList[playbookInfo](t, rec.Body.Bytes())
+	byName := map[string]playbookInfo{}
+	for _, pb := range pbs {
+		byName[pb.Name] = pb
+	}
+	if got := byName["site"]; got.LastStatus != "unreachable" || got.UnreachableHosts != 1 || got.FailedHosts != 0 {
+		t.Errorf("site playbook = %+v, want last_status=unreachable with 1 of 1 hosts unreachable", got)
+	}
+	if got := byName["other"]; got.LastStatus != "failed" || got.UnreachableHosts != 1 || got.FailedHosts != 1 {
+		t.Errorf("other playbook = %+v, want last_status=failed with 1 failed and 1 unreachable host", got)
+	}
+}
+
 func TestPlaybookFile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "site.yml"), []byte("- name: Configure site\n"), 0o600); err != nil {
