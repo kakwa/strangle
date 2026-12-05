@@ -1,9 +1,9 @@
 # Per-project configuration for the `stack-multi` project (this directory).
-# Add a `stack-multi` entry to config/project.yml pointing at this directory
-# to run it. Targets node-1..node-3 of the docker-compose stack
+# Part of the docker-compose test stack (tests/project.yml, see
+# tests/README.md). Targets node-1..node-3 of the docker-compose stack
 # (docker-compose/README.md); the shared Ed25519 key is loaded into the
-# database by docker-compose/ssh/load.sh and its public half is mounted into
-# the nodes' authorized_keys.
+# database by the loader tool (go run ./tests/stackload) and its public half
+# is mounted into the nodes' authorized_keys.
 
 options:
   user: abc
@@ -19,6 +19,6 @@ playbooks:
     inventory: inventory.ini
     # Resolved at run time into the strangle_secrets variable, used as
     # {{ strangle_secrets.marker_secret }}. The internal secret is loaded
-    # into the database by docker-compose/ssh/load.sh; a missing secret
-    # fails the run before any task starts.
+    # into the database by the loader tool (go run ./tests/stackload); a
+    # missing secret fails the run before any task starts.
     secrets: [marker_secret]
