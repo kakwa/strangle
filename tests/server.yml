@@ -11,7 +11,8 @@
 #
 # See tests/README.md for the full procedure.
 
-# HTTP listen address. Defaults to :8080.
+# HTTP listen address. Defaults to :8080. (The docker-compose stack's
+# Keycloak listens on 10443, so 8080 is free for the strangle server.)
 listen_addr: ":8080"
 
 # Log level: debug, info, warn or error. Defaults to info.

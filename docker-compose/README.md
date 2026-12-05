@@ -9,11 +9,15 @@ host:
 | `vault`     | `hashicorp/vault:1.17` (dev mode) | 8200         | KV v2 vault-type secrets + SSH certificate engine |
 | `postgres`  | `postgres:16`                     | 5432         | strangle's database                               |
 | `ldap`      | `osixia/openldap:1.5.0`           | 389, 636     | LDAP-backed authentication                        |
-| `keycloak`  | `keycloak:25.0.6` (start-dev)     | 8080         | OAuth2/OIDC-backed authentication                 |
-| `node-1`    | `linuxserver/openssh-server`      | 2201         | Simulated SSH target node (user `abc`)            |
-| `node-2`    | `linuxserver/openssh-server`      | 2202         | Simulated SSH target node (user `abc`)            |
-| `node-3`    | `linuxserver/openssh-server`      | 2203         | Simulated SSH target node (user `abc`)            |
-| `node-4`    | `linuxserver/openssh-server`      | 2204         | Simulated SSH target node (user `abc`)            |
+| `keycloak`  | `quay.io/keycloak/keycloak:25.0.6` (start-dev) | 10443 | OAuth2/OIDC-backed authentication |
+| `node-1`    | `strangle-test-ssh-node:local`    | 2201         | Simulated SSH target node (user `abc`)            |
+| `node-2`    | `strangle-test-ssh-node:local`    | 2202         | Simulated SSH target node (user `abc`)            |
+| `node-3`    | `strangle-test-ssh-node:local`    | 2203         | Simulated SSH target node (user `abc`)            |
+| `node-4`    | `strangle-test-ssh-node:local`    | 2204         | Simulated SSH target node (user `abc`)            |
+
+The node image is built from `linuxserver/openssh-server` through
+[`Dockerfile.node`](Dockerfile.node), which adds `python3` — Ansible modules
+require a Python interpreter on the remote hosts.
 
 ## Usage
 
@@ -33,27 +37,33 @@ Everything is dev-mode with throwaway credentials:
   which seed KV entries themselves; strangle itself only reads.
   `make start-deps` prints the AppRole `role_id`/`secret_id`; the secret ID
   is a fresh one each time.
-- **PostgreSQL**: user `postgres`, trust auth, no password.
+- **PostgreSQL**: user `postgres`, trust auth, no password. Not needed by the
+  dedicated test stack under `tests/` (it uses SQLite) — if a host PostgreSQL
+  already binds 5432, the service simply cannot start and can be left down.
 - **LDAP**: base DN `dc=example,dc=com`, admin `cn=admin,dc=example,dc=com`
   / `admin`, and a service user `uid=strangle,ou=people,dc=example,dc=com` /
   `strangle` (seeded from `ldap/ldif/50-bootstrap.ldif`). Anonymous reads
   are not allowed by the image's ACLs — bind as admin or the service user.
-- **Keycloak**: admin `admin` / `admin` (console on `http://127.0.0.1:8080`),
+- **Keycloak**: admin `admin` / `admin` (console on `http://127.0.0.1:10443`),
   master realm.
 - **Nodes**: user `abc`, passwords `node-1-password` / `node-2-password` /
   `node-3-password` / `node-4-password` (sshd listens on 2222 inside the
-  container, mapped to 2201/2202/2203/2204 on the host).
+  container, mapped to 2201/2202/2203/2204 on the host). `USER_NAME: abc` keeps
+  the image's built-in `abc` user (the entrypoint would otherwise rename it to
+  `linuxserver.io`); `PUID`/`PGID: 1001` set its uid/gid. The shared public key
+  is mounted read-only at `/keys/authorized_keys` and copied to
+  `/config/.ssh/authorized_keys` by the entrypoint via `PUBLIC_KEY_FILE`.
 
 ## SSH key for strangle
 
 A shared Ed25519 keypair lives in [`ssh/`](ssh/README.md): the public key is
-bind-mounted to `/home/abc/.ssh/authorized_keys` on all four nodes, so strangle
-can dial every node with the key instead of the per-node passwords (passwords
-are per-node, but a playbook's static `options.ssh.password` is a single value,
-so key auth is the practical choice for multi-host playbooks). The private key
-is loaded into the `ssh_keys` table — one row per project — by the SQL scripts
-in `ssh/` (SQLite and PostgreSQL variants), run after the server has started
-once so the projects exist.
+bind-mounted read-only at `/keys/authorized_keys` on all four nodes (the image
+entrypoint copies it to the user's `authorized_keys`), so strangle can dial
+every node with the key instead of the per-node passwords (passwords are
+per-node, but a playbook's static `options.ssh.password` is a single value, so
+key auth is the practical choice for multi-host playbooks). The private key is
+loaded into the `ssh_keys` table — one row per project — by the loader tool
+[`tests/stackload`](../tests/stackload/main.go), which is idempotent.
 
 ## Running the integration tests
 

@@ -5,8 +5,19 @@ simulated nodes in `../docker-compose.yml`:
 
 - `id_ed25519` — the private key (PEM, `OPENSSH PRIVATE KEY` format). This is
   what the loader tool loads into strangle's `ssh_keys` table.
-- `id_ed25519.pub` / `authorized_keys` — the public key; bind-mounted to
-  `/home/abc/.ssh/authorized_keys` inside every node container.
+- `id_ed25519.pub` / `authorized_keys` — the public key. It is bind-mounted
+  read-only at `/keys/authorized_keys` inside every node container; the image
+  entrypoint copies it to the user's `/config/.ssh/authorized_keys` (via the
+  `PUBLIC_KEY_FILE` env var, see `../docker-compose.yml`).
+
+## Node setup
+
+Each node is the `linuxserver/openssh-server` image built through
+[`../Dockerfile.node`](../Dockerfile.node) (which adds `python3`, required by
+Ansible modules). The image ships a built-in `abc` user that the entrypoint
+renames to `linuxserver.io` unless `USER_NAME=abc`; the compose file sets
+`USER_NAME: abc` (so the user stays `abc`) and `PUID`/`PGID: 1001`, and the
+test playbooks connect as `abc` with this key (host-key policy `insecure`).
 
 ## Loading the key into the database
 

@@ -1,0 +1,9 @@
+# Simulated SSH target node for the strangle test stack.
+#
+# The base image ships a built-in 'abc' user; the entrypoint keeps it as
+# 'abc' (USER_NAME=abc) and applies PUID/PGID (see docker-compose.yml).
+# Ansible modules need a Python interpreter on the target host, which the
+# base image does not ship, so we add it here.
+FROM lscr.io/linuxserver/openssh-server:latest
+
+RUN apk add --no-cache python3

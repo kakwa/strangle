@@ -1,9 +1,9 @@
 # Per-project configuration for the `stack-single` project (this directory).
-# Add a `stack-single` entry to config/project.yml pointing at this
-# directory to run it. Targets node-4 of the docker-compose stack
+# Part of the docker-compose test stack (tests/project.yml, see
+# tests/README.md). Targets node-4 of the docker-compose stack
 # (docker-compose/README.md); the shared Ed25519 key is loaded into the
-# database by docker-compose/ssh/load.sh and its public half is mounted
-# into the nodes' authorized_keys.
+# database by the loader tool (go run ./tests/stackload) and its public half
+# is mounted into the nodes' authorized_keys.
 
 options:
   user: abc
