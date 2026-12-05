@@ -1,19 +1,19 @@
-  
-
-# Strangle 
-
+# Strangle
 
 [![CI](https://github.com/kakwa/strangle/actions/workflows/ci.yml/badge.svg)](https://github.com/kakwa/strangle/actions/workflows/ci.yml)
 <img src="assets/strangle_logo.svg" alt="Strangle logo" width="130" align="right" /> 
 
-Strangle applies Ansible playbooks on a schedule and reports the results through
-an HTTP API and a web UI. Playbooks run inside Go worker processes with an
-embedded CPython interpreter ([cpy/v3](https://pkg.go.dev/go.nhat.io/cpy/v3));
-no `ansible-playbook` process is spawned.
+Strangle is an Ansible Master Server ensuring your infrastructure is in sync
+with your Ansible playbooks.
 
-Every run is persisted with its per-host recap and per-task status, diff and
-error. Projects can be git-backed and re-synced through a webhook, and SSH
-connections can be handled by Go instead of the `ssh` binary.
+It provides a sandboxed environment to run these playbooks periodically and report the changes.
+
+It also provides other goodies like:
+* Ansible facts recording
+* Secrets Management
+* Git & Webhook integration
+* Vault integration
+* One demand triggers
 
 Full documentation: [docs/](docs/README.md).
 
@@ -67,27 +67,4 @@ workers. River's SQLite driver is experimental; use PostgreSQL for production.
 
 ## Develop
 
-```sh
-make build          # all binaries (also used by CI)
-make test           # go test ./...; PostgreSQL suites need STRANGLE_TEST_DSN
-make coverage       # -coverpkg=./..., writes coverage.out and coverage.html
-make lint           # golangci-lint (also: make vet, make vulncheck)
-make ui-dev         # Vite dev server on :5173, proxies /api to :8080
-```
-
-For UI work against a realistic dataset, use the deterministic generator
-([tests/seed/README.md](tests/seed/README.md)):
-
-```sh
-go run ./tests/seed \
-  -dsn /tmp/strangle-seed.db \
-  -config-dir /tmp/strangle-seed
-
-# Start server with the generated SQLite config
-go run ./cmd/strangle-server serve \
-  -s /tmp/strangle-seed/server.yml \
-  -c /tmp/strangle-seed/project.yml
-```
-
-Always start with the generated config: server startup removes database
-projects that are absent from `project.yml`.
+TODO
