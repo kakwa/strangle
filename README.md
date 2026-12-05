@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/strangle_logo.svg" alt="Strangle logo" width="180" />
+</p>
+
 # strangle
 
 [![CI](https://github.com/kakwa/strangle/actions/workflows/ci.yml/badge.svg)](https://github.com/kakwa/strangle/actions/workflows/ci.yml)

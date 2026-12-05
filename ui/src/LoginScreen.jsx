@@ -38,6 +38,13 @@ export default function LoginScreen({ onSuccess }) {
       <Card withBorder w={380} maw="100%">
         <form onSubmit={submit}>
           <Stack gap="md" p="lg">
+            <Center>
+              <img
+                src="/favicon.svg"
+                alt="Strangle logo"
+                style={{ height: 112, width: 'auto' }}
+              />
+            </Center>
             <Title order={3} ta="center">strangle</Title>
             {error && (
               <Alert color="red" title="Sign in failed">
