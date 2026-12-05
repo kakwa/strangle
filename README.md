@@ -1,7 +1,7 @@
 # Strangle
 
 [![CI](https://github.com/kakwa/strangle/actions/workflows/ci.yml/badge.svg)](https://github.com/kakwa/strangle/actions/workflows/ci.yml)
-<img src="assets/strangle_logo.svg" alt="Strangle logo" width="130" align="right" /> 
+<img src="assets/strangle_logo.svg" alt="Strangle logo" width="160" align="right" /> 
 
 Strangle is an Ansible Master Server ensuring your infrastructure is in sync
 with your Ansible playbooks.
