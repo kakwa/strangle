@@ -1,0 +1,163 @@
+import { useEffect, useState } from 'react'
+import { IconRefresh, IconSearch } from '@tabler/icons-react'
+import {
+  ActionIcon,
+  Alert,
+  Badge,
+  Card,
+  Group,
+  Input,
+  Loader,
+  NativeSelect,
+  Table,
+  Text,
+} from '@mantine/core'
+import { StatusBadge } from './StatusBadge'
+import { InfiniteScrollSentinel } from './InfiniteScrollSentinel'
+import { fmtAgo } from './format'
+
+export function HostsTable({
+  hosts, playbooks, playbook, onPlaybookChange, onHost,
+  group, onGroupChange, groupOptions,
+  match, onMatchChange, loadMore, hasMore, loading, loadingMore, listError, onRefresh,
+}) {
+  const [search, setSearch] = useState(match)
+
+  useEffect(() => { setSearch(match) }, [match])
+  const options = playbooks.map((pb) => pb.name).filter(Boolean)
+  const optionsKey = options.join('\u0000')
+  // last_runs ships with each host, so selecting a playbook no longer needs
+  // one run-history request per row.
+  const visible = hosts.filter((h) => !playbook || Boolean(
+    h.last_runs?.[playbook] || h.last_run?.playbook === playbook,
+  ))
+
+  useEffect(() => {
+    if (options.length === 0) return
+    if (!playbook || !options.includes(playbook)) {
+      onPlaybookChange(options[0], true)
+    }
+  }, [optionsKey, playbook, onPlaybookChange])
+
+  return (
+    <Card withBorder style={{ overflow: 'visible' }}>
+      <Group justify="space-between" mb="md" wrap="wrap">
+        <Group gap="xs" align="center" wrap="wrap">
+          <Text component="label" htmlFor="hosts-playbook-select" size="sm" fw={500}>
+            Playbook
+          </Text>
+          <NativeSelect
+            id="hosts-playbook-select"
+            aria-label="Playbook"
+            data={options}
+            value={playbook}
+            onChange={(event) => onPlaybookChange(event.currentTarget.value)}
+            disabled={options.length === 0}
+            style={{ minWidth: 220 }}
+          />
+          {groupOptions.length > 0 && (
+            <NativeSelect
+              id="hosts-group-select"
+              aria-label="Group"
+              label="Group"
+              data={groupOptions}
+              value={group}
+              onChange={(event) => onGroupChange(event.currentTarget.value)}
+              clearable
+              clearableLabel="All groups"
+              searchable
+              style={{ minWidth: 180 }}
+            />
+          )}
+          {onRefresh && (
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              aria-label="Refresh hosts"
+              title="Refresh"
+              onClick={onRefresh}
+            >
+              <IconRefresh size={16} />
+            </ActionIcon>
+          )}
+        </Group>
+        <Input
+          aria-label="Search hosts by name"
+          placeholder="Search hosts by name"
+          leftSection={<IconSearch size={14} />}
+          value={search}
+          onChange={(event) => {
+            const value = event.currentTarget.value
+            setSearch(value)
+            onMatchChange(value)
+          }}
+          style={{ width: 220 }}
+        />
+      </Group>
+      {listError && <Alert color="red" mb="sm" title="Could not load hosts">{listError}</Alert>}
+      <Table>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>Host</Table.Th>
+            <Table.Th>IP</Table.Th>
+            <Table.Th>Groups</Table.Th>
+            <Table.Th>Status</Table.Th>
+            <Table.Th>Last run</Table.Th>
+            <Table.Th>Last change</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {visible.map((h) => (
+            <Table.Tr key={h.name} onClick={() => onHost(h.name)} style={{ cursor: 'pointer' }}>
+              <Table.Td>
+                <Text fw="bold">{h.name}</Text>
+              </Table.Td>
+              <Table.Td>{h.ip || '—'}</Table.Td>
+              <Table.Td>
+                <Group gap={4} wrap="wrap">
+                  {(h.groups || []).map((g) => (
+                    <Badge key={g} size="xs" variant="subtle">{g}</Badge>
+                  ))}
+                </Group>
+              </Table.Td>
+              <Table.Td><StatusBadge status={h.last_status} /></Table.Td>
+              <Table.Td>
+                {fmtAgo(
+                  (playbook ? h.last_runs?.[playbook] : null)?.started_at
+                    || h.last_run?.started_at
+                    || h.last_run_at,
+                )}
+              </Table.Td>
+              <Table.Td>{h.last_change_at ? fmtAgo(h.last_change_at) : '—'}</Table.Td>
+            </Table.Tr>
+          ))}
+          {visible.length === 0 && (
+            <Table.Tr>
+              <Table.Td colSpan={6}>
+                {loading
+                ? 'Loading hosts…'
+                : options.length === 0
+                  ? 'No playbooks configured for this project'
+                  : search.trim()
+                    ? `No hosts matching “${search.trim()}”`
+                    : `No hosts have runs in ${playbook || 'this playbook'} yet`}
+              </Table.Td>
+            </Table.Tr>
+          )}
+        </Table.Tbody>
+      </Table>
+      {loadingMore && (
+        <Group justify="center" py="sm">
+          <Loader size="sm" aria-label="Loading more hosts" />
+        </Group>
+      )}
+      <InfiniteScrollSentinel
+        enabled={!loading}
+        hasMore={hasMore}
+        loading={loading || loadingMore}
+        watch={hosts.length}
+        onLoadMore={loadMore}
+      />
+    </Card>
+  )
+}
