@@ -68,6 +68,11 @@ hostkeys.pending.json
 api/docs/docs.go
 api/docs/swagger*
 
+# Local test databases (tests/stackload, tests/seed)
+*.db
+*.db-shm
+*.db-wal
+
 # Generated database schema diagram (scripts/gen-dbschema)
 strangle-dbschema.dot
 strangle-dbschema.svg
