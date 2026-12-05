@@ -28,8 +28,8 @@ playbooks:
     # schedule: "0 3 * * 1"   # overrides the project-level schedule above
     # Secret names this job uses, resolved at run time into the
     # `strangle_secrets` variable: {{ strangle_secrets.db_creds }}.
-    # Values are managed per project (API, the Secrets UI or
-    # `strangle-cli secrets list`), not in this file: internal values live
+    # Values are managed per project (API or the *Secrets* UI), not in this
+    # file: internal values live
     # in the database, vault-type secrets only their KV path and read the
     # value from the store configured under `vault:` in server.yml.
     # A missing secret fails the run before any task starts.

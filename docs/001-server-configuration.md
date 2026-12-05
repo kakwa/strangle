@@ -27,7 +27,7 @@ Project files are described in [Projects and playbooks](003-projects.md).
 | `workdir`                        | `workdir` beside `server.yml` | Worker sockets, sandbox scratch and runtime files. Relative paths resolve against `server.yml`. |
 | `auth_disable`                   | `false`                       | Force authentication off even when accounts exist.                                              |
 | `auth.token`                     | —                             | Static token accepted only on project `hook` routes.                                            |
-| `auth.cli_token`                 | —                             | Token the CLI reads; ignored by the server.                                                     |
+| `auth.cli_token`                 | —                             | User API token for out-of-band API clients; ignored by the server.                              |
 | `auth.roles.default`             | `viewer`                      | Role for identities without a more specific mapping.                                            |
 | `auth.roles.users`               | —                             | `username: role` map; `viewer`, `machine`, `user`, `secret-manager` or `admin`.                 |
 | `auth.roles.groups`              | —                             | `group: role` map applied to groups from the login backend.                                     |

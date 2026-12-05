@@ -252,8 +252,9 @@ type AuthConfig struct {
 	// Token is the static machine token. It is accepted only by project
 	// hook endpoints and is never treated as a user identity.
 	Token string `yaml:"token,omitempty"`
-	// CLIToken is a user API token (st_...) used by strangle-cli commands.
-	// The server ignores it: it is a client-side setting only.
+	// CLIToken is a user API token (st_...) for out-of-band API clients such
+	// as scripts and dashboards. The server ignores it: it is a client-side
+	// setting only.
 	CLIToken string `yaml:"cli_token,omitempty"`
 	// Roles maps identities (users and directory groups) to permission
 	// roles. Optional: when the block is absent every authenticated

@@ -51,10 +51,10 @@ workdir: ../tests/workdir/
 auth_disable: true
 
 # Accounts live in the database above:
-#   strangle-cli user add <name> --password-stdin
+#   strangle-server user add <name> --password-stdin
 # auth:
 #   token: change-me       # webhook token, only accepted by project hooks
-#   cli_token: st_...      # user API token used by the CLI subcommands
+#   cli_token: st_...      # user API token for out-of-band API clients
 
 # Optional Vault (or OpenBao) KV v2 store that vault-type secrets read
 # from at run time; strangle only reads, never writes. The block is active

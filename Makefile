@@ -25,7 +25,6 @@ all: build
 # end up baked into bin/strangle-server.
 build: swag ui
 	$(GO) build -o bin/strangle-server ./cmd/strangle-server
-	$(GO) build -o bin/strangle-cli ./cmd/strangle-cli
 
 run: build
 	./bin/strangle-server serve

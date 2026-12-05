@@ -11,7 +11,6 @@ Start with the task you want to accomplish.
 - [005. Secrets](005-secrets.md) — declaring, storing, masking, rotating.
 - [006. Vault secrets](006-secrets-vault.md) — Vault/OpenBao KV v2 backend.
 - [007. Facts](007-facts.md) — stored per-host facts, cross-host `external_facts` and limitations.
-- [008. CLI](008-cli.md) — `strangle-cli` commands.
 - [009. Web UI](009-web-ui.md) — screens and development.
 - [010. Encryption at rest](010-encryption-at-rest.md) — symmetric encryption of stored secrets and SSH keys.
 

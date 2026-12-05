@@ -84,7 +84,7 @@ func (a *API) Login(c *echo.Context) error {
 	}
 	if !a.AuthOn || a.Users == nil {
 		return apiStatus(http.StatusUnauthorized,
-			errors.New("authentication is not enabled: no users are configured (strangle-cli user add <name> --password <pw>)"))
+			errors.New("authentication is not enabled: no users are configured (strangle-server user add <name> --password <pw>)"))
 	}
 	user, err := a.Users.GetUser(c.Request().Context(), req.Username)
 	if err != nil || !auth.VerifyPassword(user.Hash, req.Password) {

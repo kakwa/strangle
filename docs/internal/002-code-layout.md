@@ -3,8 +3,7 @@
 Go uses an MVC-style split: `api` is HTTP, `controller` is application logic, `model` is persistence. UI assets are embedded in the server binary.
 
 ```text
-cmd/strangle-server/  entrypoint, worker subcommand, shutdown
-cmd/strangle-cli/     API client and administration
+cmd/strangle-server/  entrypoint, worker subcommand, user provisioning, shutdown
 api/                  Echo, auth middleware, routes, generated OpenAPI
 controller/
   ansible_playbook_wrapper/  embedded CPython runner and result recording

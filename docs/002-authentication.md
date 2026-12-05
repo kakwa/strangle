@@ -11,12 +11,12 @@ When authentication is on, every `/api/v1` request needs a session or user token
 ## Local accounts
 
 ```sh
-strangle-cli user add <name> --password-stdin
-strangle-cli user list
-strangle-cli user remove <name>
+strangle-server user add <name> --password-stdin
+strangle-server user list
+strangle-server user remove <name>
 ```
 
-Passwords are hashed with argon2id. The CLI reads the database DSN from `server.yml`; pass `-s` when it is not `config/server.yml`.
+Passwords are hashed with argon2id. The command reads the database DSN from `server.yml`; pass `-s` when it is not `config/server.yml`.
 
 ## Browser sessions
 
@@ -31,34 +31,32 @@ Login sets the `strangle_session` cookie (`HttpOnly`, `SameSite=Lax`, 12 hours).
 
 ## API tokens
 
-Tokens are bearer credentials scoped to one project.
+Tokens are bearer credentials scoped to one project, managed through the API (the **admin** role) or the UI's token screen:
 
-```sh
-strangle-cli token create ci --user admin --project edge --ttl 72h
-strangle-cli token list [--user admin] [--project edge]
-strangle-cli token remove ci --user admin --project edge
+```http
+POST   /api/v1/projects/edge/tokens
+{"name": "ci", "ttl_hours": 72}
+
+GET    /api/v1/projects/edge/tokens
+DELETE /api/v1/projects/edge/tokens/ci
 ```
 
-The raw value is printed once; only its SHA-256 digest is stored. Send it as:
+The raw value is returned once, in the create response; only its SHA-256 digest is stored. Send it as:
 
 ```http
 Authorization: Bearer st_...
 X-Strangle-Token: st_...
 ```
 
-`--ttl` is optional; without it a token does not expire.
+`ttl_hours` is optional; without it a token does not expire.
 
 ### Static hook token
 
-`auth.token` is a machine credential accepted only by `POST /api/v1/projects/{project}/hook`. It is never a user identity. `auth.cli_token` is only the token the CLI reads from `server.yml`.
+`auth.token` is a machine credential accepted only by `POST /api/v1/projects/{project}/hook`. It is never a user identity. `auth.cli_token` is only a client-side setting for out-of-band API clients; the server ignores it.
 
 ## Project access
 
-```sh
-strangle-cli project grant alice edge
-strangle-cli project revoke alice edge
-strangle-cli project list [--user alice]
-```
+Memberships are rows in the `project_members` table, managed directly in the database; there is no API or UI for them.
 
 While no membership exists, every authenticated user sees every project. After the first membership is created, users see only their projects. Project tokens are always restricted to their own project.
 

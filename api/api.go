@@ -184,7 +184,7 @@ func New(addr string, apr *ansible_playbook_wrapper.Ansible, st store.Store, ssh
 // least one user: every /api/* request then needs a valid session or user
 // token, except the login endpoints, GET /api/v1/health (liveness), the docs
 // and GET /api/v1/openapi.json. Without users the server runs open and logs a
-// warning pointing at `strangle-cli user add`.
+// warning pointing at `strangle-server user add`.
 func (s *Server) Routes() http.Handler {
 	return s.buildRoutes()
 }
@@ -272,7 +272,7 @@ func (s *Server) initAuth() {
 	}
 	if n == 0 && s.ldap == nil && s.oauth2 == nil {
 		s.authOn = false
-		s.authLogger.Warnw("no users configured; the API is open. Create the first account with: strangle-cli user add <name> --password <pw>")
+		s.authLogger.Warnw("no users configured; the API is open. Create the first account with: strangle-server user add <name> --password <pw>")
 		return
 	}
 	s.authOn = true

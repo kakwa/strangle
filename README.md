@@ -53,12 +53,10 @@ The included SQLite configuration needs no database server. The demo project in
 
 Open <http://localhost:8080> for the web UI; the API reference is the embedded
 Swagger UI at <http://localhost:8080/api/docs> (OpenAPI JSON at
-`/api/v1/openapi.json`). Query the demo through the CLI:
+`/api/v1/openapi.json`). Query the demo through the API:
 
 ```sh
-./bin/strangle-cli hosts demo \
-  -s config/server.sqlite.yml \
-  -c config/project.demo.yml
+curl http://localhost:8080/api/v1/projects/demo/hosts
 ```
 
 Jobs wait for their first cron tick — 30 seconds with the demo config; there is

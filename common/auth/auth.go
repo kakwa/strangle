@@ -2,9 +2,9 @@
 // hashing, store interfaces backed by PostgreSQL and in-memory server-side
 // sessions.
 //
-// Users are provisioned out of band (the `strangle-cli user` subcommand), not
-// through the API. Sessions live in the master process only, so they do not
-// survive a restart: the UI asks for a login again afterwards.
+// Users are provisioned out of band (the `strangle-server user` subcommand),
+// not through the API. Sessions live in the master process only, so they do
+// not survive a restart: the UI asks for a login again afterwards.
 package auth
 
 import (

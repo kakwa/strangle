@@ -11,8 +11,8 @@ import (
 
 // Token is one API credential owned by a user and scoped to one project.
 // The raw value is returned exactly once, at creation; afterwards only its
-// hash is known. An empty Project denotes a legacy, unscoped token created
-// by the strangle-cli token command; it keeps full access.
+// hash is known. An empty Project denotes a legacy, unscoped token; it keeps
+// full access.
 type Token struct {
 	Owner      string     `json:"-"` // the user the token belongs to
 	Project    string     `json:"project"`

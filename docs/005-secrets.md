@@ -25,7 +25,7 @@ Names must match `[A-Za-z0-9._-]`. A value that parses as a JSON object or array
 
 ## Managing secrets
 
-Per project, through the API, the *Secrets* UI or `strangle-cli secrets list`:
+Per project, through the API or the *Secrets* UI:
 
 ```text
 GET    /api/v1/projects/{project}/secrets

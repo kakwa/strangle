@@ -2,8 +2,8 @@
 //
 // "strangle-server serve" runs the master process, which spawns worker child
 // processes that each own one embedded Ansible interpreter and dispatch
-// playbook runs to them over unix sockets (the "worker" subcommand).
-// Operator-facing commands live in the separate strangle-cli binary.
+// playbook runs to them over unix sockets (the "worker" subcommand). Local
+// UI accounts are provisioned out of band with the "user" subcommand.
 package main
 
 import (
@@ -56,11 +56,12 @@ func main() {
 			"It reads two configuration files: a server file with process-level " +
 			"settings and a project file listing the Ansible projects to apply. " +
 			"Each project directory must contain its own strangle.yml.\n\n" +
-			"Run \"strangle-server serve\" to start the master process. Operator " +
-			"commands (user, token, project, run, hosts, ...) are in strangle-cli.",
+			"Run \"strangle-server serve\" to start the master process, and " +
+			"\"strangle-server user\" to create the local UI accounts it logs in with.",
 	}
 
 	root.AddCommand(serveCmd())
+	root.AddCommand(userCmd())
 	root.AddCommand(workerCmd())
 
 	if err := root.Execute(); err != nil {
