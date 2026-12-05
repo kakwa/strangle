@@ -5,7 +5,7 @@ React + Mantine single-page app, polled every 10 seconds. When authentication is
 | Route           | View                                     |
 | --------------- | ---------------------------------------- |
 | `/`             | Dashboard counts.                        |
-| `/hosts`        | Hosts by playbook and name.              |
+| `/hosts`        | Hosts by playbook, name and group; filterable by group. |
 | `/hosts/{host}` | Playbook runs and Ansible facts.         |
 | `/playbooks`    | Jobs, last run, host counts, Run button. |
 | `/runs/{run}`   | Run metadata, logs and task results.     |

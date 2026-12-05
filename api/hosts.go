@@ -66,6 +66,7 @@ func mergeLatestRun(record *store.HostRecord, run store.HostRunRecord) {
 // @Param   limit query int false "Maximum number of entries" default(50)
 // @Param   cursor query string false "Opaque pagination cursor"
 // @Param   match query string false "Case-insensitive substring match on host name"
+// @Param   group query string false "Only hosts that carry this inventory group"
 // @Success 200 {object} hostListResponse "Hosts"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
@@ -87,9 +88,11 @@ func (a *API) ListHosts(c *echo.Context) error {
 	if a.restricted(r.Context()) {
 		allowed = a.accessibleTargets(r.Context(), r)
 	}
+	group := r.URL.Query().Get("group")
 	filtered := make([]store.HostRecord, 0, len(hosts))
 	for _, h := range hosts {
-		if h.Project == coll && targetVisible(allowed, h.Project) && matchFilter(r, h.Name) {
+		if h.Project == coll && targetVisible(allowed, h.Project) &&
+			matchFilter(r, h.Name) && hostGroupMatch(h.Groups, group) {
 			filtered = append(filtered, h)
 		}
 	}
@@ -125,6 +128,20 @@ func (a *API) ListHosts(c *echo.Context) error {
 		return err
 	}
 	return c.JSON(http.StatusOK, hostListResponse(page))
+}
+
+// hostGroupMatch reports whether a host carries the requested inventory
+// group. An empty group (no filter) matches every host.
+func hostGroupMatch(hostGroups []string, group string) bool {
+	if group == "" {
+		return true
+	}
+	for _, g := range hostGroups {
+		if g == group {
+			return true
+		}
+	}
+	return false
 }
 
 // HostRuns godoc

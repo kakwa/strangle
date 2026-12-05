@@ -23,7 +23,7 @@
 * [x] For SSH certificate generation
 
 ## Ansible Inventory
-* better integrate the group layer notion (at least display, if possible filters)
+* [x] better integrate the group layer notion (at least display, if possible filters) — the inventory view shows the group layer and the hosts listing filters by group (`group=` query param, UI select)
 
 ## Roles management
 * [x] Map users/groups into 3 roles:

@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   IconActivity,
   IconBook,
@@ -213,7 +213,7 @@ function normalizePlaybooks(value) {
 // usePagedList walks a project list endpoint with the cursors advertised by
 // the API. `match` is sent to the server so filtering happens before paging;
 // local state keeps every page loaded so far until the scope or filter changes.
-function usePagedList(resource, project, match, externalReloadKey = 0) {
+function usePagedList(resource, project, match, externalReloadKey = 0, group = '') {
   const [items, setItems] = useState([])
   const [links, setLinks] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -235,6 +235,8 @@ function usePagedList(resource, project, match, externalReloadKey = 0) {
     const qs = new URLSearchParams({ limit: String(PAGE_SIZE) })
     const needle = match.trim()
     if (needle) qs.set('match', needle)
+    const groupFilter = group.trim()
+    if (resource === 'hosts' && groupFilter) qs.set('group', groupFilter)
     ;(async () => {
       try {
         const res = await fetch(`${projectPath(project, resource)}?${qs}`)
@@ -251,7 +253,7 @@ function usePagedList(resource, project, match, externalReloadKey = 0) {
       }
     })()
     return () => { active = false }
-  }, [resource, project, match, reloadKey, externalReloadKey])
+  }, [resource, project, match, group, reloadKey, externalReloadKey])
 
   const loadMore = useCallback(async () => {
     // The ref guards against repeated scroll events racing the state update;
@@ -600,6 +602,7 @@ function Dashboard({ data, onRefresh }) {
 
 function HostsTable({
   hosts, playbooks, playbook, onPlaybookChange, onHost,
+  group, onGroupChange, groupOptions,
   match, onMatchChange, loadMore, hasMore, loading, loadingMore, listError, onRefresh,
 }) {
   const [search, setSearch] = useState(match)
@@ -636,6 +639,20 @@ function HostsTable({
             disabled={options.length === 0}
             style={{ minWidth: 220 }}
           />
+          {groupOptions.length > 0 && (
+            <NativeSelect
+              id="hosts-group-select"
+              aria-label="Group"
+              label="Group"
+              data={groupOptions}
+              value={group}
+              onChange={(event) => onGroupChange(event.currentTarget.value)}
+              clearable
+              clearableLabel="All groups"
+              searchable
+              style={{ minWidth: 180 }}
+            />
+          )}
           {onRefresh && (
             <ActionIcon
               variant="subtle"
@@ -2453,12 +2470,24 @@ function AppInner({ onLogout }) {
   const scopeLoaded = Boolean(current)
   const match = params.get('match') || ''
   const [debouncedMatch] = useDebouncedValue(match, 250)
+  const group = params.get('group') || ''
+  // The group filter options are the union of the groups on the project's
+  // hosts; the full per-project host list is already loaded for the
+  // dashboard counts, so no extra request is needed.
+  const groupOptions = useMemo(() => {
+    const set = new Set()
+    for (const h of current?.hosts || []) {
+      for (const g of h.groups || []) set.add(g)
+    }
+    return [...set].sort()
+  }, [current])
   // The search input is the URL's `match` parameter. Keep it scoped to the
   // list page so selectors on other screens still see the whole project.
   const hostsPage = usePagedList(
     'hosts', selectedProject,
     location.pathname === '/hosts' ? debouncedMatch : '',
     dataReloadKey,
+    group,
   )
   const playbooksPage = usePagedList(
     'playbooks', selectedProject,
@@ -2541,6 +2570,7 @@ function AppInner({ onLogout }) {
     next.delete('playbook')
     next.delete('host')
     next.delete('match')
+    next.delete('group')
     setParams(next)
   }
 
@@ -2556,6 +2586,15 @@ function AppInner({ onLogout }) {
       const next = new URLSearchParams(prev)
       if (value) next.set('match', value)
       else next.delete('match')
+      return next
+    }, { replace: true })
+  }, [setParams])
+
+  const setGroup = useCallback((value) => {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (value) next.set('group', value)
+      else next.delete('group')
       return next
     }, { replace: true })
   }, [setParams])
@@ -2589,9 +2628,11 @@ function AppInner({ onLogout }) {
 
   const goSection = (label) => {
     closeMobile()
-    // A name filter belongs to one list page; do not carry it to another one.
+    // Name and group filters belong to one list page; do not carry them to
+    // another one.
     const next = new URLSearchParams(location.search)
     next.delete('match')
+    next.delete('group')
     const query = next.toString()
     const target = (path) => `${path}${query ? `?${query}` : ''}`
     refreshData()
@@ -2682,6 +2723,9 @@ function AppInner({ onLogout }) {
                   playbook={params.get('playbook') || ''}
                   onPlaybookChange={setPlaybook}
                   onHost={openHost}
+                  group={group}
+                  onGroupChange={setGroup}
+                  groupOptions={groupOptions}
                   match={match}
                   onMatchChange={setMatch}
                   loadMore={hostsPage.loadMore}
