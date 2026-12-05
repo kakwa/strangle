@@ -33,7 +33,7 @@
   - Remove the groups notion from DB, instead just add a mapping Group <-> Role in configuration file (under a dedicated auth section) — `auth.roles` in server.yml; the DB group tables are gone and every API route is role-gated, see [docs/002-authentication.md](docs/002-authentication.md)
 
 ## Authz
-* Support LDAP-backed auth
+* [x] Support LDAP-backed auth — `auth.ldap` in server.yml, login endpoint and live test against the docker-compose stack
 * Support OAuth2-backed auth
 * In both cases, provide group mechanism to determine role (search for ldapgroup/group fields).
 

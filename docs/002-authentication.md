@@ -1,12 +1,12 @@
 # 002. Authentication and access
 
-Strangle has local accounts, browser sessions and project-scoped API tokens. Every identity resolves to one of five roles — **admin**, **secret-manager**, **user**, **machine** and **viewer** — configured under `auth.roles` in `server.yml`.
+Strangle has local accounts, browser sessions, project-scoped API tokens, and an optional LDAP login. Every identity resolves to one of five roles — **admin**, **secret-manager**, **user**, **machine** and **viewer** — configured under `auth.roles` in `server.yml`.
 
 ## When authentication is on
 
-Authentication is enabled as soon as one local account exists. With no accounts, the server is open. `auth_disable: true` forces it off even when accounts exist; use only on trusted development setups.
+Authentication is enabled as soon as one local account exists **or** the LDAP login backend (`auth.ldap`) is configured. Without either, the server is open. `auth_disable: true` forces it off even when accounts exist; use only on trusted development setups.
 
-When authentication is on, every `/api/v1` request needs a session or user token except `GET /health`, `POST /login`, `POST /logout`, `GET /me` and the OpenAPI/Swagger endpoints. Project `hook` routes also accept `auth.token`.
+When authentication is on, every `/api/v1` request needs a session or user token except `GET /health`, `POST /login`, `POST /login/ldap`, `POST /logout`, `GET /me` and the OpenAPI/Swagger endpoints. Project `hook` routes also accept `auth.token`.
 
 ## Local accounts
 
@@ -93,3 +93,19 @@ The roles, most to least privileged:
 An identity's role is the **highest** of its default, its `users` entry and its groups' entries; a mapping never downgrades an identity. `machine` ranks just above `viewer` so that an explicit machine mapping survives the resolution against a viewer default. Roles apply to sessions (frozen at login, re-evaluated at the next login) and to bearer tokens (resolved from the token owner on every request; tokens carry no groups). When `auth.roles` is absent, every authenticated identity is admin, i.e. roles are not in effect.
 
 Route gates: `user` or better is required to trigger runs and to patch/accept host keys; `secret-manager` or better is required to manage secrets and SSH keys; `admin` is required to manage API tokens; the sync hook admits `user` or better **or** `machine`. The ticker has no role gate — any authenticated identity may tick, including machine accounts; the handler re-checks project access. All read routes are open to every authenticated role. A rejected request gets `403` naming the required role(s).
+
+## LDAP login
+
+With an `auth.ldap` block, identities authenticate against a directory through `POST /api/v1/login/ldap` (username and password in the body, same shape as the local login):
+
+```yaml
+auth:
+  ldap:
+    url: ldap://ldap.example.com:389
+    base_dn: dc=example,dc=com
+    bind_dn: cn=admin,dc=example,dc=com   # service account, when anonymous reads are off
+    bind_password: ...
+    group_base_dn: ou=groups,dc=example,dc=com   # optional; enables group-role mapping
+```
+
+`POST /api/v1/login/ldap` authenticates the username/password pair: the server searches for the user under `base_dn` (filter `auth.ldap.user_filter`, default `(uid=%s)`), then verifies the password with a bind as the user's DN. Group membership comes from groups under `group_base_dn` whose `member` attribute contains the user DN, and feeds the `auth.roles.groups` mapping. A missing `group_base_dn` simply means no groups.

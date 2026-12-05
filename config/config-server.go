@@ -254,6 +254,9 @@ type AuthConfig struct {
 	// roles. Optional: when the block is absent every authenticated
 	// identity is an admin, the behaviour before roles existed.
 	Roles RolesConfig `yaml:"roles,omitempty"`
+	// LDAP configures LDAP-backed login. Optional; an absent block leaves
+	// LDAP login disabled.
+	LDAP LDAPServerConfig `yaml:"ldap,omitempty"`
 }
 
 // RolesConfig maps identities to permission roles. Resolution takes the
@@ -273,6 +276,36 @@ type RolesConfig struct {
 // Enabled reports whether role settings are configured.
 func (r RolesConfig) Enabled() bool {
 	return r.Default != "" || len(r.Users) > 0 || len(r.Groups) > 0
+}
+
+// LDAPServerConfig is the auth.ldap block of server.yml: an LDAP directory
+// to authenticate users against, with optional group resolution.
+type LDAPServerConfig struct {
+	// URL of the LDAP server, e.g. ldap://127.0.0.1:389 or
+	// ldaps://127.0.0.1:636.
+	URL string `yaml:"url,omitempty"`
+	// BaseDN is the search base for user lookups.
+	BaseDN string `yaml:"base_dn,omitempty"`
+	// UserFilter is the search filter for the user entry; %s is replaced
+	// with the escaped username. Defaults to "(uid=%s)".
+	UserFilter string `yaml:"user_filter,omitempty"`
+	// BindDN and BindPassword are an optional service account used for the
+	// user search; empty performs an anonymous search.
+	BindDN       string `yaml:"bind_dn,omitempty"`
+	BindPassword string `yaml:"bind_password,omitempty"`
+	// GroupBaseDN is the search base for group entries. Empty disables
+	// group (and therefore group-based role) resolution.
+	GroupBaseDN string `yaml:"group_base_dn,omitempty"`
+	// GroupUserAttr is the group attribute that holds member DNs.
+	// Defaults to "member".
+	GroupUserAttr string `yaml:"group_user_attr,omitempty"`
+	// SkipVerify disables TLS certificate verification.
+	SkipVerify bool `yaml:"skip_verify,omitempty"`
+}
+
+// Enabled reports whether an LDAP block is configured.
+func (l LDAPServerConfig) Enabled() bool {
+	return l.URL != "" && l.BaseDN != ""
 }
 
 // DatabaseConfig configures the database that stores run history.
@@ -408,13 +441,27 @@ func (s *ServerConfig) validateVault() error {
 	return nil
 }
 
-// validateAuth checks the auth block: the role map. The part is optional;
-// an absent block is valid.
+// validateAuth checks the auth block: the role map and the LDAP login
+// backend. Each part is independent and optional.
 func (s *ServerConfig) validateAuth() error {
 	a := &s.Auth
 	if a.Roles.Enabled() {
 		if _, err := auth.NewRoleSettings(a.Roles.Default, a.Roles.Users, a.Roles.Groups); err != nil {
 			return fmt.Errorf("server: auth.roles: %w", err)
+		}
+	}
+	if a.LDAP.Enabled() {
+		if _, err := auth.NewLDAPClient(auth.LDAPConfig{
+			URL:           a.LDAP.URL,
+			BaseDN:        a.LDAP.BaseDN,
+			UserFilter:    a.LDAP.UserFilter,
+			BindDN:        a.LDAP.BindDN,
+			BindPassword:  a.LDAP.BindPassword,
+			GroupBaseDN:   a.LDAP.GroupBaseDN,
+			GroupUserAttr: a.LDAP.GroupUserAttr,
+			SkipVerify:    a.LDAP.SkipVerify,
+		}); err != nil {
+			return fmt.Errorf("server: auth.ldap: %w", err)
 		}
 	}
 	return nil

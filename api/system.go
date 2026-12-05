@@ -105,6 +105,46 @@ func (a *API) Login(c *echo.Context) error {
 	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: user.Name, Role: string(role)})
 }
 
+// LoginLDAP godoc
+//
+// @ID      post_login_ldap
+// @Summary Log in against the configured LDAP directory and start a session
+// @Tags    auth
+// @Produce json
+// @Param   request body loginRequest true "LDAP credentials"
+// @Success 200 {object} meResponse "Authenticated; sets the strangle_session cookie"
+// @Failure 400 {object} apiError "invalid JSON"
+// @Failure 401 {object} apiError "invalid credentials or LDAP not configured"
+// @Router  /api/v1/login/ldap [post]
+func (a *API) LoginLDAP(c *echo.Context) error {
+	var req loginRequest
+	if err := c.Bind(&req); err != nil {
+		return apiStatus(http.StatusBadRequest, err)
+	}
+	if a.AuthDisabled {
+		return apiStatus(http.StatusUnauthorized,
+			errors.New("authentication is disabled by auth_disable"))
+	}
+	if a.LDAP == nil {
+		return apiStatus(http.StatusUnauthorized, errors.New("LDAP login is not configured"))
+	}
+	id, err := a.LDAP.Authenticate(c.Request().Context(), req.Username, req.Password)
+	if err != nil {
+		if a.AuthLogger != nil {
+			a.AuthLogger.Warnw("ldap login rejected", "username", req.Username, "error", err)
+		}
+		// Same error for unknown user and wrong password: no account enumeration.
+		return apiStatus(http.StatusUnauthorized, errors.New("invalid username or password"))
+	}
+	role := a.resolveRole(id.Name, id.Groups)
+	token := a.Sessions.Create(id.Name, role)
+	setSessionCookie(c, token)
+	if a.AuthLogger != nil {
+		a.AuthLogger.Infow("user logged in via ldap", "username", id.Name, "role", role)
+	}
+	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: id.Name, Role: string(role)})
+}
+
 // Logout godoc
 //
 // @ID      post_logout

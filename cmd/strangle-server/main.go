@@ -255,9 +255,10 @@ func run(cmd *cobra.Command, args []string) error {
 			return fail("failed to initialize Vault client: %w", err)
 		}
 	}
-	// The optional auth.roles block configures role resolution. When
-	// absent the API resolves every identity to admin, i.e. roles are
-	// not in effect.
+	// The optional auth sub-blocks configure role resolution and the LDAP
+	// login backend. Each absent block leaves the corresponding feature
+	// off, so the options are only applied when the block is present and
+	// valid.
 	apiOpts := []api.Option{
 		api.WithProjectAccess(access),
 		api.WithAuthDisabledIf(conf.Server.AuthDisable),
@@ -270,6 +271,22 @@ func run(cmd *cobra.Command, args []string) error {
 			return fail("failed to parse role settings: %w", rerr)
 		}
 		apiOpts = append(apiOpts, api.WithRoles(rs))
+	}
+	if conf.Server.Auth.LDAP.Enabled() {
+		l, lerr := auth.NewLDAPClient(auth.LDAPConfig{
+			URL:           conf.Server.Auth.LDAP.URL,
+			BaseDN:        conf.Server.Auth.LDAP.BaseDN,
+			UserFilter:    conf.Server.Auth.LDAP.UserFilter,
+			BindDN:        conf.Server.Auth.LDAP.BindDN,
+			BindPassword:  conf.Server.Auth.LDAP.BindPassword,
+			GroupBaseDN:   conf.Server.Auth.LDAP.GroupBaseDN,
+			GroupUserAttr: conf.Server.Auth.LDAP.GroupUserAttr,
+			SkipVerify:    conf.Server.Auth.LDAP.SkipVerify,
+		})
+		if lerr != nil {
+			return fail("failed to initialize LDAP client: %w", lerr)
+		}
+		apiOpts = append(apiOpts, api.WithLDAPClient(l))
 	}
 	srv := api.New(conf.Server.ListenAddr, apr, st, multi, enqueue, syncer, users, tokens, conf.Server.Auth.Token, lg,
 		apiOpts...)

@@ -99,6 +99,13 @@ func WithRoles(r *auth.RoleSettings) Option {
 	return func(s *Server) { s.roles = r }
 }
 
+// WithLDAPClient enables LDAP-backed login on POST /api/v1/login/ldap.
+// A nil client (the default) leaves that endpoint reporting that LDAP is
+// not configured.
+func WithLDAPClient(l *auth.LDAPClient) Option {
+	return func(s *Server) { s.ldap = l }
+}
+
 type Server struct {
 	addr         string
 	applier      *ansible_playbook_wrapper.Ansible
@@ -115,6 +122,7 @@ type Server struct {
 	access       auth.ProjectAccess
 	vault        *vault.Client
 	roles        *auth.RoleSettings
+	ldap         *auth.LDAPClient
 	tlsCertFile  string
 	tlsKeyFile   string
 	logger       *zap.SugaredLogger
@@ -237,28 +245,34 @@ func (s *Server) registerDocsRoutes(e *echo.Echo) {
 }
 
 // initAuth sets up the session table and decides, once, whether UI
-// authentication is enforced: a user store must be configured and hold at
-// least one user. Without that the API runs open (dev mode, fresh install).
-// It is idempotent, so Routes() can be called repeatedly.
+// authentication is enforced: a user store must hold at least one user, or
+// the LDAP login backend must be configured. Without either the API runs
+// open (dev mode, fresh install). It is idempotent, so Routes() can be
+// called repeatedly.
 func (s *Server) initAuth() {
 	if s.authDisabled {
 		s.authOn = false
 		return
 	}
-	if s.sessions != nil || s.users == nil {
+	if s.sessions != nil {
 		return
 	}
 	s.sessions = auth.NewSessions()
-	n, err := s.users.Count(context.Background())
-	switch {
-	case err != nil:
-		s.authLogger.Warnw("cannot count users; running open", "error", err)
-	case n == 0:
-		s.authLogger.Warnw("no users configured; the API is open. Create the first account with: strangle-cli user add <name> --password <pw>")
-	default:
-		s.authOn = true
-		s.authLogger.Infow("UI authentication enabled", "users", n)
+	var n int
+	if s.users != nil {
+		n, _ = s.users.Count(context.Background()) //nolint:errcheck // store errors degrade to the open-mode warning below
 	}
+	if n == 0 && s.ldap == nil {
+		s.authOn = false
+		s.authLogger.Warnw("no users configured; the API is open. Create the first account with: strangle-cli user add <name> --password <pw>")
+		return
+	}
+	s.authOn = true
+	if n == 0 {
+		s.authLogger.Infow("UI authentication enabled via the LDAP login backend")
+		return
+	}
+	s.authLogger.Infow("UI authentication enabled", "users", n)
 }
 
 // resolveAuth checks the credentials carried by r. A session wins over a
@@ -315,6 +329,8 @@ func (s *Server) authOpen(r *http.Request) bool {
 	case r.Method == http.MethodGet && r.URL.Path == apiPrefix+"/health":
 		return true
 	case r.Method == http.MethodPost && r.URL.Path == apiPrefix+"/login":
+		return true
+	case r.Method == http.MethodPost && r.URL.Path == apiPrefix+"/login/ldap":
 		return true
 	case r.Method == http.MethodPost && r.URL.Path == apiPrefix+"/logout":
 		return true
@@ -443,6 +459,7 @@ type API struct {
 	Access       auth.ProjectAccess
 	Vault        *vault.Client
 	Roles        *auth.RoleSettings
+	LDAP         *auth.LDAPClient
 	AuthOn       bool
 	AuthDisabled bool
 	AuthToken    string
