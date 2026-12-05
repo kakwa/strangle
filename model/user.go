@@ -10,14 +10,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// UserRecord is the users table: one row per local UI account. Group
-// membership is expressed by the many-to-many join table. Users and groups
-// are global to the server.
+// UserRecord is the users table: one row per local UI account. Users are
+// global to the server; roles come from the server configuration, not the
+// database.
 type UserRecord struct {
-	ID     uint64   `gorm:"primaryKey"`
-	Name   string   `gorm:"size:255;uniqueIndex"`
-	Hash   string   `gorm:"size:512"` // argon2id PHC string
-	Groups []*Group `gorm:"many2many:group_users;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
+	ID   uint64 `gorm:"primaryKey"`
+	Name string `gorm:"size:255;uniqueIndex"`
+	Hash string `gorm:"size:512"` // argon2id PHC string
 }
 
 // TableName pins the table name; gorm's default for UserRecord would be

@@ -59,14 +59,19 @@ func TestProjectSchema(t *testing.T) {
 		t.Errorf("reloaded project = (%q, %s), want (/tmp/other, [])", path, playbooks)
 	}
 
-	for _, table := range []string{"group_users", "project_members"} {
-		var count int
-		if err := conn.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&count); err != nil {
-			t.Errorf("many-to-many table %s is missing: %v", table, err)
-		}
+	var count int
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM project_members`).Scan(&count); err != nil {
+		t.Errorf("many-to-many table project_members is missing: %v", err)
+	}
+	// The DB group layer is gone: roles are resolved from configuration, so
+	// there is no group table left.
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM information_schema.tables
+		WHERE table_name IN ('groups', 'group_users')`).Scan(&count); err != nil {
+		t.Errorf("query group tables: %v", err)
+	} else if count != 0 {
+		t.Errorf("group tables still exist: %d", count)
 	}
 	// The org layer is gone: no orgs table.
-	var count int
 	if err := conn.QueryRow(`SELECT COUNT(*) FROM information_schema.tables
 		WHERE table_name IN ('orgs', 'org_users', 'org_groups')`).Scan(&count); err != nil {
 		t.Errorf("query org tables: %v", err)
