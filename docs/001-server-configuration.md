@@ -38,6 +38,13 @@ Project files are described in [Projects and playbooks](003-projects.md).
 | `auth.ldap.group_base_dn`        | —                             | Base DN for group searches; empty disables group (and group-role) resolution.                   |
 | `auth.ldap.group_user_attr`      | `member`                      | Group attribute that lists member DNs.                                                          |
 | `auth.ldap.skip_verify`          | `false`                       | Disable TLS certificate verification.                                                           |
+| `auth.oauth2.client_id` / `client_secret` | —                    | Registered OAuth2 client credentials; enables OAuth2 login when both are set.                   |
+| `auth.oauth2.auth_url` / `token_url` / `user_info_url` | —          | Provider endpoints.                                                                             |
+| `auth.oauth2.scopes`             | `openid profile email`        | Requested scopes.                                                                               |
+| `auth.oauth2.redirect_url`       | —                             | Must point at this server's `/api/v1/login/oauth2/callback`.                                    |
+| `auth.oauth2.username_claim`     | `preferred_username`          | Userinfo claim carrying the username (falls back to `sub`).                                     |
+| `auth.oauth2.groups_claim`       | —                             | Userinfo claim carrying group names (list or comma string); empty disables group-role mapping.  |
+| `auth.oauth2.skip_verify`        | `false`                       | Disable TLS certificate verification.                                                           |
 | `sandbox.enabled`                | `false`                       | Enable Landlock worker isolation.                                                               |
 | `sandbox.read_only`              | —                             | Extra readable paths.                                                                           |
 | `sandbox.writable`               | —                             | Extra writable paths.                                                                           |

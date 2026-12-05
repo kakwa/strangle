@@ -34,8 +34,8 @@
 
 ## Authz
 * [x] Support LDAP-backed auth — `auth.ldap` in server.yml, login endpoint and live test against the docker-compose stack
-* Support OAuth2-backed auth
-* In both cases, provide group mechanism to determine role (search for ldapgroup/group fields).
+* [x] Support OAuth2-backed auth — `auth.oauth2` in server.yml (authorization-code flow with a registered client)
+* [x] In both cases, provide group mechanism to determine role (search for ldapgroup/group fields). — LDAP group membership and the OAuth2 groups claim both feed the `auth.roles` mapping; with no group information the user-level mapping and the default apply
 
 ## Facts leveraging
 * Add a way to expose facts about other hosts of the playbook (for example, to have one host declare in a fact "monitoring_url": "http://stuff.local", and another consuming external_fact["host1"]["monitoring_url"] to set up monitoring).

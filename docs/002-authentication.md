@@ -1,12 +1,12 @@
 # 002. Authentication and access
 
-Strangle has local accounts, browser sessions, project-scoped API tokens, and an optional LDAP login. Every identity resolves to one of five roles — **admin**, **secret-manager**, **user**, **machine** and **viewer** — configured under `auth.roles` in `server.yml`.
+Strangle has local accounts, browser sessions, project-scoped API tokens, and optional LDAP or OAuth2 logins. Every identity resolves to one of five roles — **admin**, **secret-manager**, **user**, **machine** and **viewer** — configured under `auth.roles` in `server.yml`.
 
 ## When authentication is on
 
-Authentication is enabled as soon as one local account exists **or** the LDAP login backend (`auth.ldap`) is configured. Without either, the server is open. `auth_disable: true` forces it off even when accounts exist; use only on trusted development setups.
+Authentication is enabled as soon as one local account exists **or** a login backend (`auth.ldap` or `auth.oauth2`) is configured. With neither, the server is open. `auth_disable: true` forces it off even when accounts exist; use only on trusted development setups.
 
-When authentication is on, every `/api/v1` request needs a session or user token except `GET /health`, `POST /login`, `POST /login/ldap`, `POST /logout`, `GET /me` and the OpenAPI/Swagger endpoints. Project `hook` routes also accept `auth.token`.
+When authentication is on, every `/api/v1` request needs a session or user token except `GET /health`, the `POST /login*` and `GET /login/oauth2*` endpoints, `POST /logout`, `GET /me` and the OpenAPI/Swagger endpoints. Project `hook` routes also accept `auth.token`.
 
 ## Local accounts
 
@@ -109,3 +109,21 @@ auth:
 ```
 
 `POST /api/v1/login/ldap` authenticates the username/password pair: the server searches for the user under `base_dn` (filter `auth.ldap.user_filter`, default `(uid=%s)`), then verifies the password with a bind as the user's DN. Group membership comes from groups under `group_base_dn` whose `member` attribute contains the user DN, and feeds the `auth.roles.groups` mapping. A missing `group_base_dn` simply means no groups.
+
+## OAuth2 login
+
+With an `auth.oauth2` block, the UI logs in through an OAuth2/OIDC provider (e.g. Keycloak) via the authorization-code flow:
+
+```yaml
+auth:
+  oauth2:
+    client_id: strangle
+    client_secret: ...
+    auth_url: https://keycloak.example.com/realms/master/protocol/openid-connect/auth
+    token_url: https://keycloak.example.com/realms/master/protocol/openid-connect/token
+    user_info_url: https://keycloak.example.com/realms/master/protocol/openid-connect/userinfo
+    redirect_url: https://strangle.example.com/api/v1/login/oauth2/callback
+    groups_claim: groups   # optional userinfo claim
+```
+
+`GET /api/v1/login/oauth2` redirects the browser to the provider with a random one-use state; `GET /api/v1/login/oauth2/callback` exchanges the code, fetches the userinfo, resolves the identity from `username_claim` (default `preferred_username`, falling back to `sub`) and the groups from `groups_claim` (a JSON list or a comma-separated string), then sets the session cookie and returns to the UI. A failed exchange lands back at the UI with `?login_error=1`.

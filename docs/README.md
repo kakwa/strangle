@@ -5,7 +5,7 @@ Start with the task you want to accomplish.
 ## User guides
 
 - [001. Server configuration](001-server-configuration.md) — `server.yml`, database, workers, retention, sandboxing, TLS.
-- [002. Authentication and access](002-authentication.md) — accounts, sessions, tokens, project access.
+- [002. Authentication and access](002-authentication.md) — accounts, sessions, tokens, roles, LDAP and OAuth2, project access.
 - [003. Projects and playbooks](003-projects.md) — `project.yml`, `strangle.yml`, schedules, git, options.
 - [004. SSH](004-ssh.md) — transport, keys, certificates, host-key trust.
 - [005. Secrets](005-secrets.md) — declaring, storing, masking, rotating.

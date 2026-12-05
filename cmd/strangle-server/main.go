@@ -255,10 +255,10 @@ func run(cmd *cobra.Command, args []string) error {
 			return fail("failed to initialize Vault client: %w", err)
 		}
 	}
-	// The optional auth sub-blocks configure role resolution and the LDAP
-	// login backend. Each absent block leaves the corresponding feature
-	// off, so the options are only applied when the block is present and
-	// valid.
+	// The optional auth sub-blocks configure role resolution and the
+	// LDAP and OAuth2 login backends. Each absent block leaves the
+	// corresponding feature off, so the options are only applied when the
+	// block is present and valid.
 	apiOpts := []api.Option{
 		api.WithProjectAccess(access),
 		api.WithAuthDisabledIf(conf.Server.AuthDisable),
@@ -287,6 +287,24 @@ func run(cmd *cobra.Command, args []string) error {
 			return fail("failed to initialize LDAP client: %w", lerr)
 		}
 		apiOpts = append(apiOpts, api.WithLDAPClient(l))
+	}
+	if conf.Server.Auth.OAuth2.Enabled() {
+		o, oerr := auth.NewOAuth2Client(auth.OAuth2Config{
+			ClientID:      conf.Server.Auth.OAuth2.ClientID,
+			ClientSecret:  conf.Server.Auth.OAuth2.ClientSecret,
+			AuthURL:       conf.Server.Auth.OAuth2.AuthURL,
+			TokenURL:      conf.Server.Auth.OAuth2.TokenURL,
+			UserInfoURL:   conf.Server.Auth.OAuth2.UserInfoURL,
+			Scopes:        conf.Server.Auth.OAuth2.Scopes,
+			RedirectURL:   conf.Server.Auth.OAuth2.RedirectURL,
+			UsernameClaim: conf.Server.Auth.OAuth2.UsernameClaim,
+			GroupsClaim:   conf.Server.Auth.OAuth2.GroupsClaim,
+			SkipVerify:    conf.Server.Auth.OAuth2.SkipVerify,
+		})
+		if oerr != nil {
+			return fail("failed to initialize OAuth2 client: %w", oerr)
+		}
+		apiOpts = append(apiOpts, api.WithOAuth2Client(o))
 	}
 	srv := api.New(conf.Server.ListenAddr, apr, st, multi, enqueue, syncer, users, tokens, conf.Server.Auth.Token, lg,
 		apiOpts...)

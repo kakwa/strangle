@@ -257,6 +257,9 @@ type AuthConfig struct {
 	// LDAP configures LDAP-backed login. Optional; an absent block leaves
 	// LDAP login disabled.
 	LDAP LDAPServerConfig `yaml:"ldap,omitempty"`
+	// OAuth2 configures OAuth2/OIDC-backed login (e.g. Keycloak).
+	// Optional; an absent block leaves OAuth2 login disabled.
+	OAuth2 OAuth2ServerConfig `yaml:"oauth2,omitempty"`
 }
 
 // RolesConfig maps identities to permission roles. Resolution takes the
@@ -306,6 +309,40 @@ type LDAPServerConfig struct {
 // Enabled reports whether an LDAP block is configured.
 func (l LDAPServerConfig) Enabled() bool {
 	return l.URL != "" && l.BaseDN != ""
+}
+
+// OAuth2ServerConfig is the auth.oauth2 block of server.yml: an
+// OAuth2/OIDC provider (e.g. Keycloak) to log in through.
+type OAuth2ServerConfig struct {
+	// ClientID and ClientSecret are the registered OAuth2 client
+	// credentials.
+	ClientID     string `yaml:"client_id,omitempty"`
+	ClientSecret string `yaml:"client_secret,omitempty"`
+	// AuthURL, TokenURL and UserInfoURL are the provider endpoints.
+	AuthURL     string `yaml:"auth_url,omitempty"`
+	TokenURL    string `yaml:"token_url,omitempty"`
+	UserInfoURL string `yaml:"user_info_url,omitempty"`
+	// Scopes requested at authorization. Defaults to
+	// ["openid", "profile", "email"].
+	Scopes []string `yaml:"scopes,omitempty"`
+	// RedirectURL is where the provider sends the user back with the
+	// authorization code; it must point at this server's
+	// /api/v1/login/oauth2/callback.
+	RedirectURL string `yaml:"redirect_url,omitempty"`
+	// UsernameClaim is the userinfo claim that carries the username.
+	// Defaults to "preferred_username".
+	UsernameClaim string `yaml:"username_claim,omitempty"`
+	// GroupsClaim is the userinfo claim that carries group names; it may
+	// hold a list of strings or a single string. Empty disables group
+	// (and therefore group-based role) resolution.
+	GroupsClaim string `yaml:"groups_claim,omitempty"`
+	// SkipVerify disables TLS certificate verification.
+	SkipVerify bool `yaml:"skip_verify,omitempty"`
+}
+
+// Enabled reports whether an OAuth2 block is configured.
+func (o OAuth2ServerConfig) Enabled() bool {
+	return o.ClientID != "" && o.ClientSecret != ""
 }
 
 // DatabaseConfig configures the database that stores run history.
@@ -441,8 +478,8 @@ func (s *ServerConfig) validateVault() error {
 	return nil
 }
 
-// validateAuth checks the auth block: the role map and the LDAP login
-// backend. Each part is independent and optional.
+// validateAuth checks the auth block: the role map and the external login
+// backends. Each part is independent and optional.
 func (s *ServerConfig) validateAuth() error {
 	a := &s.Auth
 	if a.Roles.Enabled() {
@@ -462,6 +499,22 @@ func (s *ServerConfig) validateAuth() error {
 			SkipVerify:    a.LDAP.SkipVerify,
 		}); err != nil {
 			return fmt.Errorf("server: auth.ldap: %w", err)
+		}
+	}
+	if a.OAuth2.Enabled() {
+		if _, err := auth.NewOAuth2Client(auth.OAuth2Config{
+			ClientID:      a.OAuth2.ClientID,
+			ClientSecret:  a.OAuth2.ClientSecret,
+			AuthURL:       a.OAuth2.AuthURL,
+			TokenURL:      a.OAuth2.TokenURL,
+			UserInfoURL:   a.OAuth2.UserInfoURL,
+			Scopes:        a.OAuth2.Scopes,
+			RedirectURL:   a.OAuth2.RedirectURL,
+			UsernameClaim: a.OAuth2.UsernameClaim,
+			GroupsClaim:   a.OAuth2.GroupsClaim,
+			SkipVerify:    a.OAuth2.SkipVerify,
+		}); err != nil {
+			return fmt.Errorf("server: auth.oauth2: %w", err)
 		}
 	}
 	return nil

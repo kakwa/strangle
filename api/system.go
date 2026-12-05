@@ -145,6 +145,69 @@ func (a *API) LoginLDAP(c *echo.Context) error {
 	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: id.Name, Role: string(role)})
 }
 
+// LoginOAuth2 godoc
+//
+// @ID      get_login_oauth2
+// @Summary Start the OAuth2/OIDC login flow; redirects to the provider
+// @Tags    auth
+// @Produce html
+// @Param   next query string false "UI path to return to after login"
+// @Success 302 {string} string "Redirect to the provider's authorization URL"
+// @Failure 401 {object} apiError "OAuth2 not configured"
+// @Router  /api/v1/login/oauth2 [get]
+func (a *API) LoginOAuth2(c *echo.Context) error {
+	if a.AuthDisabled {
+		return apiStatus(http.StatusUnauthorized,
+			errors.New("authentication is disabled by auth_disable"))
+	}
+	if a.OAuth2 == nil {
+		return apiStatus(http.StatusUnauthorized, errors.New("OAuth2 login is not configured"))
+	}
+	// Begin embeds a random state in the provider URL; the callback matches
+	// the echoed state against the in-memory state store.
+	_, providerURL := a.OAuth2.Begin()
+	return c.Redirect(http.StatusFound, providerURL)
+}
+
+// LoginOAuth2Callback godoc
+//
+// @ID      get_login_oauth2_callback
+// @Summary Complete the OAuth2/OIDC login flow; starts a session and redirects to the UI
+// @Tags    auth
+// @Produce html
+// @Param   code query string true "Authorization code from the provider"
+// @Param   state query string true "Opaque state from the provider"
+// @Success 302 {string} string "Redirect to the UI with the session cookie set"
+// @Failure 302 {string} string "Redirect to the UI with ?login_error on failure"
+// @Router  /api/v1/login/oauth2/callback [get]
+func (a *API) LoginOAuth2Callback(c *echo.Context) error {
+	if a.AuthDisabled || a.OAuth2 == nil {
+		return apiStatus(http.StatusUnauthorized, errors.New("OAuth2 login is not configured"))
+	}
+	q := c.Request().URL.Query()
+	state, code := q.Get("state"), q.Get("code")
+	if code == "" {
+		_ = c.Redirect(http.StatusFound, "/?login_error=1")
+		return nil
+	}
+	id, err := a.OAuth2.Complete(c.Request().Context(), state, code)
+	if err != nil {
+		if a.AuthLogger != nil {
+			a.AuthLogger.Warnw("oauth2 login rejected", "error", err)
+		}
+		_ = c.Redirect(http.StatusFound, "/?login_error=1")
+		return nil
+	}
+	role := a.resolveRole(id.Name, id.Groups)
+	token := a.Sessions.Create(id.Name, role)
+	setSessionCookie(c, token)
+	if a.AuthLogger != nil {
+		a.AuthLogger.Infow("user logged in via oauth2", "username", id.Name, "role", role)
+	}
+	_ = c.Redirect(http.StatusFound, "/")
+	return nil
+}
+
 // Logout godoc
 //
 // @ID      post_logout

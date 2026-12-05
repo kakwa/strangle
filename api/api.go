@@ -106,6 +106,13 @@ func WithLDAPClient(l *auth.LDAPClient) Option {
 	return func(s *Server) { s.ldap = l }
 }
 
+// WithOAuth2Client enables OAuth2/OIDC login on GET /api/v1/login/oauth2
+// and its callback. A nil client (the default) leaves those endpoints
+// reporting that OAuth2 is not configured.
+func WithOAuth2Client(o *auth.OAuth2Client) Option {
+	return func(s *Server) { s.oauth2 = o }
+}
+
 type Server struct {
 	addr         string
 	applier      *ansible_playbook_wrapper.Ansible
@@ -123,6 +130,7 @@ type Server struct {
 	vault        *vault.Client
 	roles        *auth.RoleSettings
 	ldap         *auth.LDAPClient
+	oauth2       *auth.OAuth2Client
 	tlsCertFile  string
 	tlsKeyFile   string
 	logger       *zap.SugaredLogger
@@ -246,9 +254,9 @@ func (s *Server) registerDocsRoutes(e *echo.Echo) {
 
 // initAuth sets up the session table and decides, once, whether UI
 // authentication is enforced: a user store must hold at least one user, or
-// the LDAP login backend must be configured. Without either the API runs
-// open (dev mode, fresh install). It is idempotent, so Routes() can be
-// called repeatedly.
+// an LDAP or OAuth2 login backend must be configured. Without any of that
+// the API runs open (dev mode, fresh install). It is idempotent, so
+// Routes() can be called repeatedly.
 func (s *Server) initAuth() {
 	if s.authDisabled {
 		s.authOn = false
@@ -262,14 +270,14 @@ func (s *Server) initAuth() {
 	if s.users != nil {
 		n, _ = s.users.Count(context.Background()) //nolint:errcheck // store errors degrade to the open-mode warning below
 	}
-	if n == 0 && s.ldap == nil {
+	if n == 0 && s.ldap == nil && s.oauth2 == nil {
 		s.authOn = false
 		s.authLogger.Warnw("no users configured; the API is open. Create the first account with: strangle-cli user add <name> --password <pw>")
 		return
 	}
 	s.authOn = true
 	if n == 0 {
-		s.authLogger.Infow("UI authentication enabled via the LDAP login backend")
+		s.authLogger.Infow("UI authentication enabled via external login backends")
 		return
 	}
 	s.authLogger.Infow("UI authentication enabled", "users", n)
@@ -331,6 +339,10 @@ func (s *Server) authOpen(r *http.Request) bool {
 	case r.Method == http.MethodPost && r.URL.Path == apiPrefix+"/login":
 		return true
 	case r.Method == http.MethodPost && r.URL.Path == apiPrefix+"/login/ldap":
+		return true
+	case r.Method == http.MethodGet && r.URL.Path == apiPrefix+"/login/oauth2":
+		return true
+	case r.Method == http.MethodGet && r.URL.Path == apiPrefix+"/login/oauth2/callback":
 		return true
 	case r.Method == http.MethodPost && r.URL.Path == apiPrefix+"/logout":
 		return true
@@ -460,6 +472,7 @@ type API struct {
 	Vault        *vault.Client
 	Roles        *auth.RoleSettings
 	LDAP         *auth.LDAPClient
+	OAuth2       *auth.OAuth2Client
 	AuthOn       bool
 	AuthDisabled bool
 	AuthToken    string

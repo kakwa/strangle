@@ -28,6 +28,7 @@ func (s *Server) api() *API {
 		Vault:        s.vault,
 		Roles:        s.roles,
 		LDAP:         s.ldap,
+		OAuth2:       s.oauth2,
 		AuthOn:       s.authOn,
 		AuthDisabled: s.authDisabled,
 		AuthToken:    s.authToken,
@@ -55,6 +56,8 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	e.GET(apiPrefix+"/health", api.Health)
 	e.POST(apiPrefix+"/login", api.Login)
 	e.POST(apiPrefix+"/login/ldap", api.LoginLDAP)
+	e.GET(apiPrefix+"/login/oauth2", api.LoginOAuth2)
+	e.GET(apiPrefix+"/login/oauth2/callback", api.LoginOAuth2Callback)
 	e.POST(apiPrefix+"/logout", api.Logout)
 	e.GET(apiPrefix+"/me", api.Me)
 	// GET /api/v1/openapi.json is registered with the docs routes in api.go.
