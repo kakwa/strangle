@@ -38,7 +38,7 @@
 * [x] In both cases, provide group mechanism to determine role (search for ldapgroup/group fields). — LDAP group membership and the OAuth2 groups claim both feed the `auth.roles` mapping; with no group information the user-level mapping and the default apply
 
 ## Facts leveraging
-* Add a way to expose facts about other hosts of the playbook (for example, to have one host declare in a fact "monitoring_url": "http://stuff.local", and another consuming external_fact["host1"]["monitoring_url"] to set up monitoring).
+* [x] Add a way to expose facts about other hosts of the playbook (for example, to have one host declare in a fact "monitoring_url": "http://stuff.local", and another consuming external_fact["host1"]["monitoring_url"] to set up monitoring). — per-playbook `external_facts` in strangle.yml; the worker injects an `external_fact` variable mapping each host of the project to its facts, see [docs/007-facts.md](docs/007-facts.md)
 
 ## Encryption at rest
 * [x] Encrypt secrets and SSH keys stored in the database with a symmetric key from server.yml (`encryption.key`, AES-GCM base64 key); values are stored with a `strangle:` prefix and legacy plaintext rows pass through unchanged, see [docs/010-encryption-at-rest.md](docs/010-encryption-at-rest.md)

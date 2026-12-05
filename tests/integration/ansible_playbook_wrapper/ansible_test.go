@@ -17,10 +17,10 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 )
 
-type executorFunc func(ctx context.Context, project, scope, workingDir string, secrets []string, args ...string) (ansible_playbook_wrapper.Result, error)
+type executorFunc func(ctx context.Context, project, scope, workingDir string, secrets []string, externalFacts bool, args ...string) (ansible_playbook_wrapper.Result, error)
 
-func (f executorFunc) RunPlaybook(ctx context.Context, project, scope, workingDir string, secrets []string, args ...string) (ansible_playbook_wrapper.Result, error) {
-	return f(ctx, project, scope, workingDir, secrets, args...)
+func (f executorFunc) RunPlaybook(ctx context.Context, project, scope, workingDir string, secrets []string, externalFacts bool, args ...string) (ansible_playbook_wrapper.Result, error) {
+	return f(ctx, project, scope, workingDir, secrets, externalFacts, args...)
 }
 
 func testTarget(dir string) cfg.ProjectConfig {
@@ -42,7 +42,7 @@ func TestCheckModeRun(t *testing.T) {
 	var gotArgs []string
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.ProjectConfig{testTarget(t.TempDir())},
-		executorFunc(func(_ context.Context, _, _, _ string, _ []string, args ...string) (ansible_playbook_wrapper.Result, error) {
+		executorFunc(func(_ context.Context, _, _, _ string, _ []string, _ bool, args ...string) (ansible_playbook_wrapper.Result, error) {
 			gotArgs = args
 			return ansible_playbook_wrapper.Result{}, nil
 		}),
@@ -75,7 +75,7 @@ func TestHostLimitFromQueuedRunIsPassedToAnsible(t *testing.T) {
 	var gotArgs []string
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.ProjectConfig{testTarget(t.TempDir())},
-		executorFunc(func(_ context.Context, _, _, _ string, _ []string, args ...string) (ansible_playbook_wrapper.Result, error) {
+		executorFunc(func(_ context.Context, _, _, _ string, _ []string, _ bool, args ...string) (ansible_playbook_wrapper.Result, error) {
 			gotArgs = args
 			return ansible_playbook_wrapper.Result{}, nil
 		}),
@@ -113,7 +113,7 @@ func TestTaskResultsAreKeptForEveryRun(t *testing.T) {
 	st := testutil.OpenDB(t, "applier")
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.ProjectConfig{testTarget(t.TempDir())},
-		executorFunc(func(context.Context, string, string, string, []string, ...string) (ansible_playbook_wrapper.Result, error) {
+		executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 			return result, nil
 		}),
 		st, zap.NewNop(),
@@ -163,7 +163,7 @@ func TestTaskApplicationEventsAreLogged(t *testing.T) {
 	}
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.ProjectConfig{testTarget(dir)},
-		executorFunc(func(context.Context, string, string, string, []string, ...string) (ansible_playbook_wrapper.Result, error) {
+		executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 			return result, nil
 		}),
 		st, zap.New(core),
@@ -298,7 +298,7 @@ func TestFactsAreSavedAndRefreshed(t *testing.T) {
 	facts := result.Facts
 	apr := ansible_playbook_wrapper.NewAnsible(
 		[]cfg.ProjectConfig{testTarget(t.TempDir())},
-		executorFunc(func(context.Context, string, string, string, []string, ...string) (ansible_playbook_wrapper.Result, error) {
+		executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 			return result, nil
 		}),
 		st, zap.NewNop(),
@@ -320,7 +320,7 @@ func TestFactsAreSavedAndRefreshed(t *testing.T) {
 	// A later run without facts must not erase the last known blob.
 	apr = ansible_playbook_wrapper.NewAnsible(
 		[]cfg.ProjectConfig{testTarget(t.TempDir())},
-		executorFunc(func(context.Context, string, string, string, []string, ...string) (ansible_playbook_wrapper.Result, error) {
+		executorFunc(func(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {
 			return ansible_playbook_wrapper.Result{}, nil
 		}),
 		st, zap.NewNop(),

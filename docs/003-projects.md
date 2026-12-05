@@ -38,12 +38,15 @@ playbooks:
     inventory: inventory
     schedule: "0 3 * * 1"        # job > project > server
     secrets: [db_creds]
+    external_facts: true         # inject the project's host facts as external_fact
     options:
       user: kakwa
       become: false
 ```
 
 `playbook` and `inventory` resolve against `working_dir` (default: project path). Playbook and secret names must match `[A-Za-z0-9._-]`. Jobs wait for their first cron tick; there is no startup run. `--diff` is always passed to Ansible.
+
+`external_facts` opts a job in for cross-host facts: the stored facts of every host of the project are injected as the `external_fact` variable, keyed by host name. See [Facts](007-facts.md#cross-host-facts-external_facts).
 
 ### Schedules
 

@@ -374,7 +374,7 @@ func workerOptions(conf cfg.Config, projects []cfg.ProjectConfig, lg *zap.Logger
 		logging.WithComponent(lg, logging.ComponentWorkerManager).
 			Warnw("Landlock is not supported by this kernel: project sandboxing will not be enforced")
 	}
-	manifests, err := sandboxing.Build(conf.Server.Sandbox, projects, serverConfigPath, projectConfigPath)
+	manifests, err := sandboxing.Build(conf.Server.Sandbox, projects, serverConfigPath, projectConfigPath, conf.Server.Database.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("build sandbox policies: %w", err)
 	}
@@ -578,7 +578,10 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// resolved from the configured Vault KV store at their path; the client
 	// is nil when the server has no vault block.
 	secretProvider := jobworker.NewStoredSecretProvider(keyStore, vaultClient)
-	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, secretProvider, workdir, workerBase))
+	// The store resolves the stored facts of every project host for runs
+	// that opt into external facts (only the flag crosses the wire; the
+	// facts themselves stay in this process).
+	srv := jobworker.NewRPCServer(jobworker.NewServer(runner, multi, secretProvider, workdir, workerBase).WithExternalFacts(keyStore))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

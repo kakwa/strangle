@@ -5,6 +5,7 @@ package jobworker
 
 import (
 	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/kakwa/strangle/common/jobprotocol"
@@ -27,6 +28,10 @@ type Server struct {
 	// when the worker has no store, in which case no playbook may declare
 	// secrets.
 	secrets SecretProvider
+	// facts lists the stored hosts and their facts for runs that opt into
+	// external facts; it is nil when the worker has no store, in which case
+	// no playbook may request external facts.
+	facts ExternalFactsProvider
 	// scratch is the worker's private directory, where the per-run secrets
 	// file is created and removed.
 	scratch string
@@ -42,6 +47,13 @@ func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi, secret
 	if scratch == "" {
 		scratch = os.TempDir()
 	}
+	// The runner chdirs into the playbook's directory before invoking
+	// ansible, so the per-run secrets file is referenced from there. It must
+	// therefore be addressed by an absolute path, otherwise the relative
+	// scratch path resolves against the playbook directory and is not found.
+	if abs, err := filepath.Abs(scratch); err == nil {
+		scratch = abs
+	}
 	return &Server{
 		runner:  runner,
 		multi:   multi,
@@ -49,6 +61,16 @@ func NewServer(runner *ansible_playbook_wrapper.Runner, multi *ssh.Multi, secret
 		scratch: scratch,
 		logger:  logging.WithComponent(logger, logging.ComponentWorker),
 	}
+}
+
+// WithExternalFacts sets the provider that resolves a run's external facts
+// (the stored facts of every project host). It is a setter rather than a
+// NewServer parameter because most workers never serve a run that needs it;
+// with no provider a run that requests external facts fails, like a run that
+// declares secrets on a worker without a store.
+func (s *Server) WithExternalFacts(p ExternalFactsProvider) *Server {
+	s.facts = p
+	return s
 }
 
 // RunPlaybook executes one playbook and returns its exit code, structured
@@ -67,6 +89,22 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 			"error", err,
 		)
 		return RunReply{Error: err.Error()}
+	}
+
+	if req.ExternalFacts {
+		var factsCleanup func()
+		args, factsCleanup, err = s.injectExternalFacts(req, args)
+		if factsCleanup != nil {
+			defer factsCleanup()
+		}
+		if err != nil {
+			s.logger.Errorw("worker external facts injection failed",
+				"working_dir", req.WorkingDir,
+				"project", req.Project,
+				"error", err,
+			)
+			return RunReply{Error: err.Error()}
+		}
 	}
 
 	s.logger.Infow("worker running playbook",

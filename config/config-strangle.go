@@ -85,6 +85,11 @@ type PlaybookSpec struct {
 	// the value is injected into the run under the strangle_secrets variable
 	// at the key of the name.
 	Secrets []string `yaml:"secrets,omitempty"`
+	// ExternalFacts, when true, injects the facts of every host in the
+	// project into the run under the external_fact variable, keyed by host
+	// name. One playbook can then consume another host's facts (for example
+	// a monitoring URL gathered on a different node).
+	ExternalFacts bool `yaml:"external_facts,omitempty"`
 	// Options override the project-level `options` defaults for this job.
 	Options OptionsSpec `yaml:"options,omitempty"`
 }
@@ -194,6 +199,10 @@ type PlaybookConfig struct {
 	// resolves their values from the store at run time and injects them under
 	// the strangle_secrets variable.
 	Secrets []string
+	// ExternalFacts, when true, makes the worker inject the facts of every
+	// project host into the run under the external_fact variable, keyed by
+	// host name.
+	ExternalFacts bool
 	// Options are the merged project-level and per-playbook options.
 	Options PlaybookOptions
 }
@@ -451,15 +460,16 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: %w", spec.Name, ps.Name, err)
 		}
 		t.Playbooks = append(t.Playbooks, PlaybookConfig{
-			Name:        ps.Name,
-			ProjectName: spec.Name,
-			ProjectPath: path,
-			Playbook:    ps.Playbook,
-			Inventory:   ps.Inventory,
-			Schedule:    pbSchedule,
-			WorkingDir:  t.WorkingDir,
-			Secrets:     ps.Secrets,
-			Options:     options,
+			Name:          ps.Name,
+			ProjectName:   spec.Name,
+			ProjectPath:   path,
+			Playbook:      ps.Playbook,
+			Inventory:     ps.Inventory,
+			Schedule:      pbSchedule,
+			WorkingDir:    t.WorkingDir,
+			Secrets:       ps.Secrets,
+			ExternalFacts: ps.ExternalFacts,
+			Options:       options,
 		})
 	}
 	return t, nil

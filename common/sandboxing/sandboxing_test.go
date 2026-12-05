@@ -123,7 +123,7 @@ func TestLandlockIsolation(t *testing.T) {
 	}
 	manifests, err := Build(cfg.SandboxConfig{Enabled: true}, []cfg.ProjectConfig{{
 		Name: "test", Path: project, WorkingDir: project,
-	}}, server, collCfg)
+	}}, server, collCfg, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestBuildAllowsCertificateSecretsReadOnly(t *testing.T) {
 		}},
 	}
 	manifests, err := Build(cfg.SandboxConfig{Enabled: true}, []cfg.ProjectConfig{project},
-		filepath.Join(root, "server.yml"), filepath.Join(root, "project.yml"))
+		filepath.Join(root, "server.yml"), filepath.Join(root, "project.yml"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestBuildKeepsProjectsReadOnly(t *testing.T) {
 	manifests, err := Build(cfg.SandboxConfig{
 		Enabled:  true,
 		Writable: []string{collDir},
-	}, []cfg.ProjectConfig{project}, filepath.Join(root, "server.yml"), filepath.Join(root, "project.yml"))
+	}, []cfg.ProjectConfig{project}, filepath.Join(root, "server.yml"), filepath.Join(root, "project.yml"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,6 +284,79 @@ func TestBuildKeepsProjectsReadOnly(t *testing.T) {
 	}
 }
 
+func TestBuildAllowsSQLiteDatabase(t *testing.T) {
+	root := t.TempDir()
+	dbDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dbDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbFile := filepath.Join(dbDir, "strangle.db")
+	if err := os.WriteFile(dbFile, []byte("sqlite"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project := cfg.ProjectConfig{
+		Name: "home", Path: filepath.Join(root, "project"), WorkingDir: filepath.Join(root, "project"),
+	}
+	build := func(dsn string) map[string]Rule {
+		manifests, err := Build(cfg.SandboxConfig{Enabled: true}, []cfg.ProjectConfig{project},
+			filepath.Join(root, "server.yml"), filepath.Join(root, "project.yml"), dsn)
+		if err != nil {
+			t.Fatalf("dsn %q: %v", dsn, err)
+		}
+		rules := map[string]Rule{}
+		for _, r := range manifests["home"].Rules {
+			rules[r.Path] = r
+		}
+		return rules
+	}
+	// Every shape the store opens must yield read/write rules for the file
+	// and its directory (the journal and WAL files live there).
+	for _, dsn := range []string{
+		dbFile,
+		"file:" + dbFile,
+		"file:" + dbFile + "?_pragma=foreign_keys(1)",
+		"file:" + dbFile + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_txlock=immediate",
+		"sqlite://" + dbFile,
+		"sqlite3://" + dbFile,
+	} {
+		rules := build(dsn)
+		file, ok := rules[dbFile]
+		if !ok || file.Mode != ModeRW || file.Kind != KindFile {
+			t.Errorf("dsn %q: rule for db file = %+v (present: %t), want rw file", dsn, file, ok)
+		}
+		dir, ok := rules[dbDir]
+		if !ok || dir.Mode != ModeRW || dir.Kind != KindDir {
+			t.Errorf("dsn %q: rule for db dir = %+v (present: %t), want rw dir", dsn, dir, ok)
+		}
+	}
+	// A relative path resolves against the process working directory, the
+	// same one the worker inherits.
+	t.Chdir(root)
+	rules := build("data/strangle.db")
+	if file := rules[dbFile]; file.Mode != ModeRW || file.Kind != KindFile {
+		t.Errorf("relative dsn: rule for db file = %+v, want rw file", file)
+	}
+	// A database that does not exist yet still gets rules, marked
+	// ignore-missing so a worker can apply the sandbox before the file is
+	// created and rely on the directory rule to create it.
+	missing := filepath.Join(dbDir, "fresh.db")
+	rules = build(missing)
+	file := rules[missing]
+	if file.Mode != ModeRW || !file.IgnoreMissing {
+		t.Errorf("missing db file: rule = %+v, want rw ignore-missing", file)
+	}
+	if dir := rules[dbDir]; dir.Mode != ModeRW || !dir.IgnoreMissing {
+		t.Errorf("missing db dir: rule = %+v, want rw ignore-missing", dir)
+	}
+	// A PostgreSQL DSN addresses a server, not a file: no database rules.
+	rules = build("postgres://user:pass@localhost:5432/strangle")
+	for _, p := range []string{dbFile, dbDir} {
+		if r := rules[p]; r.Mode != "" {
+			t.Errorf("postgres dsn: unexpected rule for %q: %+v", p, r)
+		}
+	}
+}
+
 func TestBuildEtcAllow(t *testing.T) {
 	projectDir := t.TempDir()
 	project := cfg.ProjectConfig{
@@ -292,7 +365,7 @@ func TestBuildEtcAllow(t *testing.T) {
 	manifests, err := Build(cfg.SandboxConfig{
 		Enabled:  true,
 		EtcAllow: []string{"machine-id", "/etc/ssl/certs"},
-	}, []cfg.ProjectConfig{project}, filepath.Join(t.TempDir(), "server.yml"), filepath.Join(t.TempDir(), "project.yml"))
+	}, []cfg.ProjectConfig{project}, filepath.Join(t.TempDir(), "server.yml"), filepath.Join(t.TempDir(), "project.yml"), "")
 	if err != nil {
 		t.Fatal(err)
 	}

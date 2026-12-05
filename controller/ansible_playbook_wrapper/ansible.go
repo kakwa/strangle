@@ -23,9 +23,10 @@ import (
 // interpreter (setup, transport or a closed worker). The master's worker pool
 // implements it; tests can provide their own. secrets carries the names of the
 // secret documents this run declares; only the names are passed, the worker
-// resolves the values.
+// resolves the values. externalFacts makes the worker inject the stored facts
+// of every project host into the run under the external_fact variable.
 type Executor interface {
-	RunPlaybook(ctx context.Context, project, scope, workingDir string, secrets []string, args ...string) (Result, error)
+	RunPlaybook(ctx context.Context, project, scope, workingDir string, secrets []string, externalFacts bool, args ...string) (Result, error)
 }
 
 type runIDKey struct{}
@@ -262,7 +263,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 	if limit == "" {
 		limit = a.storedRunLimit(ctx, id)
 	}
-	result, runErr := a.exec.RunPlaybook(ctx, project.Name, sshScope, pb.WorkingDir, pb.Secrets, pb.ArgsWithLimit(check, limit)...)
+	result, runErr := a.exec.RunPlaybook(ctx, project.Name, sshScope, pb.WorkingDir, pb.Secrets, pb.ExternalFacts, pb.ArgsWithLimit(check, limit)...)
 	finished := time.Now().UTC()
 
 	summaries, tasks := result.Hosts, result.Tasks

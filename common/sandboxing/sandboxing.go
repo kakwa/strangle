@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,7 +160,10 @@ func Apply(m Manifest) error {
 
 // Build creates one base manifest per project. The master adds a scratch
 // directory and socket rules for each worker slot before writing them out.
-func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, projectPath string) (map[string]Manifest, error) {
+// dsn is the configured database DSN: when it addresses a local SQLite file,
+// the file and its directory are made writable in every manifest, because a
+// worker opens the store itself before it can run a playbook.
+func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, projectPath, dsn string) (map[string]Manifest, error) {
 	if !conf.Enabled {
 		return nil, nil
 	}
@@ -171,18 +175,61 @@ func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, pro
 	if err != nil {
 		return nil, err
 	}
+	dbFile, err := dsnFilePath(dsn)
+	if err != nil {
+		return nil, err
+	}
 	read := defaultReadPaths()
 	exec := defaultExecPaths()
 
 	out := make(map[string]Manifest, len(projects))
 	for _, t := range projects {
-		m, err := buildManifest(conf, t, projects, serverAbs, collAbs, read, exec)
+		m, err := buildManifest(conf, t, projects, serverAbs, collAbs, dbFile, read, exec)
 		if err != nil {
 			return nil, err
 		}
 		out[t.Name] = m
 	}
 	return out, nil
+}
+
+// dsnFilePath resolves a database DSN to the absolute path of a local SQLite
+// file, or "" when the DSN does not address a local file (for example a
+// PostgreSQL URL). It accepts the same shapes the store opens: a bare path,
+// a file: URI, and a sqlite:// or sqlite3:// prefix in front of either.
+func dsnFilePath(dsn string) (string, error) {
+	s := strings.TrimSpace(dsn)
+	if s == "" {
+		return "", nil
+	}
+	lower := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(lower, "postgres://"), strings.HasPrefix(lower, "postgresql://"):
+		return "", nil
+	case strings.HasPrefix(lower, "sqlite3://"):
+		s = strings.TrimPrefix(s, "sqlite3://")
+	case strings.HasPrefix(lower, "sqlite://"):
+		s = strings.TrimPrefix(s, "sqlite://")
+	}
+	var path string
+	if strings.HasPrefix(strings.ToLower(s), "file:") {
+		u, err := url.Parse(s)
+		if err != nil {
+			return "", fmt.Errorf("parse database DSN %q: %w", dsn, err)
+		}
+		path = u.Path
+	} else {
+		// A bare path may carry driver query parameters (for example the
+		// foreign-key pragma); they are not part of the file name.
+		if i := strings.IndexByte(s, '?'); i >= 0 {
+			s = s[:i]
+		}
+		path = s
+	}
+	if path == "" {
+		return "", nil
+	}
+	return filepath.Abs(path)
 }
 
 // manifestBuilder accumulates deduplicated rules for one project.
@@ -228,7 +275,7 @@ func (b *manifestBuilder) addRW(path string, roots ...string) {
 	b.add(Rule{Path: p, Mode: ModeRW, Kind: kind})
 }
 
-func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.ProjectConfig, serverAbs, collAbs string, read, exec []string) (Manifest, error) {
+func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.ProjectConfig, serverAbs, collAbs, dbFile string, read, exec []string) (Manifest, error) {
 	b := &manifestBuilder{
 		manifest: Manifest{Project: t.Name},
 		seen:     map[string]bool{},
@@ -270,6 +317,19 @@ func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.P
 	}
 	for _, p := range conf.Writable {
 		b.addRW(p, projectRoots...)
+	}
+	if dbFile != "" {
+		// The worker opens the store itself; a local SQLite database needs
+		// read/write on the file and on its directory, where SQLite keeps
+		// its journal and WAL files. Both rules ignore a missing path: on a
+		// fresh database a worker may apply the sandbox before the file
+		// exists, and the directory rule is what lets it create the file.
+		if p, kind, err := normalize(dbFile, KindFile); err == nil {
+			b.add(Rule{Path: p, Mode: ModeRW, Kind: kind, IgnoreMissing: true})
+		}
+		if d, kind, err := normalize(filepath.Dir(dbFile), KindDir); err == nil {
+			b.add(Rule{Path: d, Mode: ModeRW, Kind: kind, IgnoreMissing: true})
+		}
 	}
 	if err := b.addSSHPaths(t); err != nil {
 		return Manifest{}, err
