@@ -1,5 +1,5 @@
 # Local integration stack for strangle: Vault (KV v2 + AppRole + SSH engine),
-# PostgreSQL, LDAP, Keycloak (OAuth/OIDC) and two simulated SSH target nodes.
+# PostgreSQL, LDAP, Keycloak (OAuth/OIDC) and four simulated SSH target nodes.
 #
 #   make start-deps   # bring the stack up, print the Vault AppRole credentials
 #   make stop-deps    # tear it down (named volumes are kept)
@@ -110,6 +110,10 @@ services:
       PGID: "1000"
       TZ: "UTC"
       USER_PASSWORD: "node-1-password"
+    volumes:
+      # Shared test key for strangle (see ./ssh/README.md). Mounted rw: the
+      # image entrypoint chowns/chmods the .ssh directory and file.
+      - ./ssh/authorized_keys:/home/abc/.ssh/authorized_keys
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222' 2>/dev/null"]
       interval: 5s
@@ -128,6 +132,54 @@ services:
       PGID: "1000"
       TZ: "UTC"
       USER_PASSWORD: "node-2-password"
+    volumes:
+      # Shared test key for strangle (see ./ssh/README.md). Mounted rw: the
+      # image entrypoint chowns/chmods the .ssh directory and file.
+      - ./ssh/authorized_keys:/home/abc/.ssh/authorized_keys
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222' 2>/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  node-3:
+    image: lscr.io/linuxserver/openssh-server:latest
+    container_name: strangle-node-3
+    # The linuxserver image runs sshd on 2222 inside the container.
+    ports:
+      - "2203:2222"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: "UTC"
+      USER_PASSWORD: "node-3-password"
+    volumes:
+      # Shared test key for strangle (see ./ssh/README.md). Mounted rw: the
+      # image entrypoint chowns/chmods the .ssh directory and file.
+      - ./ssh/authorized_keys:/home/abc/.ssh/authorized_keys
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222' 2>/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  node-4:
+    image: lscr.io/linuxserver/openssh-server:latest
+    container_name: strangle-node-4
+    # The linuxserver image runs sshd on 2222 inside the container.
+    ports:
+      - "2204:2222"
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: "UTC"
+      USER_PASSWORD: "node-4-password"
+    volumes:
+      # Shared test key for strangle (see ./ssh/README.md). Mounted rw: the
+      # image entrypoint chowns/chmods the .ssh directory and file.
+      - ./ssh/authorized_keys:/home/abc/.ssh/authorized_keys
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222' 2>/dev/null"]
       interval: 5s

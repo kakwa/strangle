@@ -12,6 +12,8 @@ host:
 | `keycloak`  | `keycloak:25.0.6` (start-dev)     | 8080         | OAuth2/OIDC-backed authentication                 |
 | `node-1`    | `linuxserver/openssh-server`      | 2201         | Simulated SSH target node (user `abc`)            |
 | `node-2`    | `linuxserver/openssh-server`      | 2202         | Simulated SSH target node (user `abc`)            |
+| `node-3`    | `linuxserver/openssh-server`      | 2203         | Simulated SSH target node (user `abc`)            |
+| `node-4`    | `linuxserver/openssh-server`      | 2204         | Simulated SSH target node (user `abc`)            |
 
 ## Usage
 
@@ -38,9 +40,20 @@ Everything is dev-mode with throwaway credentials:
   are not allowed by the image's ACLs — bind as admin or the service user.
 - **Keycloak**: admin `admin` / `admin` (console on `http://127.0.0.1:8080`),
   master realm.
-- **Nodes**: user `abc`, passwords `node-1-password` / `node-2-password`
-  (sshd listens on 2222 inside the container, mapped to 2201/2202 on the
-  host).
+- **Nodes**: user `abc`, passwords `node-1-password` / `node-2-password` /
+  `node-3-password` / `node-4-password` (sshd listens on 2222 inside the
+  container, mapped to 2201/2202/2203/2204 on the host).
+
+## SSH key for strangle
+
+A shared Ed25519 keypair lives in [`ssh/`](ssh/README.md): the public key is
+bind-mounted to `/home/abc/.ssh/authorized_keys` on all four nodes, so strangle
+can dial every node with the key instead of the per-node passwords (passwords
+are per-node, but a playbook's static `options.ssh.password` is a single value,
+so key auth is the practical choice for multi-host playbooks). The private key
+is loaded into the `ssh_keys` table — one row per project — by the SQL scripts
+in `ssh/` (SQLite and PostgreSQL variants), run after the server has started
+once so the projects exist.
 
 ## Running the integration tests
 

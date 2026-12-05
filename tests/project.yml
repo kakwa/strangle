@@ -1,0 +1,26 @@
+# The Ansible projects of the docker-compose test stack (project.yml).
+# Start the server from the repository root with:
+#
+#   ./bin/strangle-server serve -s tests/server.yml -c tests/project.yml
+#
+# Each entry points at a project directory in this directory; each project
+# directory carries its own strangle.yml with its named playbooks. Relative
+# paths resolve against this file's directory (tests/). The projects target
+# the simulated nodes of docker-compose/docker-compose.yml (see
+# docker-compose/README.md); their SSH key and the internal secret are
+# loaded into the database by the loader tool (go run ./tests/stackload).
+
+projects:
+  # Three hosts (node-1..node-3): an always-changed playbook that also
+  # proves internal-secret injection (strangle_secrets.marker_secret).
+  - name: stack-multi
+    path: ./stack-multi
+
+  # One host (node-4): an always-failing playbook, so the run history has
+  # a failure to show.
+  - name: stack-single
+    path: ./stack-single
+
+  # The home.tf Ansible project (default configuration):
+  # - name: homelab
+  #   path: /home/kakwa/Geek/GitHub/home.tf/ansible/
