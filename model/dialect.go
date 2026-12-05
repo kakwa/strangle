@@ -40,21 +40,26 @@ func dialectorFor(dsn string) (dialect, error) {
 		// Strip the scheme and hand the driver the path (or file: URI).
 		path := strings.TrimPrefix(s, "sqlite3://")
 		path = strings.TrimPrefix(path, "sqlite://")
-		return dialect{name: "sqlite", open: sqlite.Open(sqliteFKDSN(path))}, nil
+		return dialect{name: "sqlite", open: sqlite.Open(sqliteDSN(path))}, nil
 	default:
 		// No scheme: a bare file path, or a file: URI the driver understands.
-		return dialect{name: "sqlite", open: sqlite.Open(sqliteFKDSN(s))}, nil
+		return dialect{name: "sqlite", open: sqlite.Open(sqliteDSN(s))}, nil
 	}
 }
 
-// sqliteFKDSN rewrites a SQLite path or file: URI so the mattn driver enables
-// foreign key enforcement per connection. Without the pragma SQLite ignores
-// foreign key constraints entirely, which would make deletes and prunes
-// behave differently from PostgreSQL.
-func sqliteFKDSN(path string) string {
-	const pragma = "_pragma=foreign_keys(1)"
+// sqliteDSN rewrites a SQLite path or file: URI so the mattn driver enables
+// the same pragmas as the queue driver (riverqueue.sqliteDriverDSN): foreign
+// key enforcement (without it SQLite ignores foreign key constraints
+// entirely, which would make deletes and prunes behave differently from
+// PostgreSQL), a busy timeout, WAL journaling and immediate transaction
+// locking. The queue and the store open the same file, so both pools must use
+// identical locking semantics — with different _txlock/busy_timeout settings
+// the file corrupts under concurrent writes ("database disk image is
+// malformed").
+func sqliteDSN(path string) string {
+	const pragmas = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_txlock=immediate"
 	if strings.Contains(path, "?") {
-		return path + "&" + pragma
+		return path + "&" + pragmas
 	}
-	return "file:" + path + "?" + pragma
+	return "file:" + path + "?" + pragmas
 }
