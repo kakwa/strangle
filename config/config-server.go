@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kakwa/strangle/common/auth"
 	"github.com/robfig/cron/v3"
 	"gopkg.in/yaml.v3"
 )
@@ -240,7 +241,8 @@ type SandboxConfig struct {
 	EtcAllow []string `yaml:"etc_allow,omitempty"`
 }
 
-// AuthConfig holds the two independent credentials read from server.yml.
+// AuthConfig configures API authentication from the auth section of
+// server.yml.
 type AuthConfig struct {
 	// Token is the static machine token. It is accepted only by project
 	// hook endpoints and is never treated as a user identity.
@@ -248,6 +250,29 @@ type AuthConfig struct {
 	// CLIToken is a user API token (st_...) used by strangle-cli commands.
 	// The server ignores it: it is a client-side setting only.
 	CLIToken string `yaml:"cli_token,omitempty"`
+	// Roles maps identities (users and directory groups) to permission
+	// roles. Optional: when the block is absent every authenticated
+	// identity is an admin, the behaviour before roles existed.
+	Roles RolesConfig `yaml:"roles,omitempty"`
+}
+
+// RolesConfig maps identities to permission roles. Resolution takes the
+// highest of the default role, the role configured for the username, and
+// the roles configured for each of the identity's directory groups. Local
+// accounts have no groups, so for them only Default and Users apply.
+type RolesConfig struct {
+	// Default is the role every authenticated identity gets unless a
+	// Users or Groups entry grants a higher one. Defaults to "viewer".
+	Default string `yaml:"default,omitempty"`
+	// Users maps usernames to the role they get on top of Default.
+	Users map[string]string `yaml:"users,omitempty"`
+	// Groups maps directory (LDAP/OAuth2) group names to roles.
+	Groups map[string]string `yaml:"groups,omitempty"`
+}
+
+// Enabled reports whether role settings are configured.
+func (r RolesConfig) Enabled() bool {
+	return r.Default != "" || len(r.Users) > 0 || len(r.Groups) > 0
 }
 
 // DatabaseConfig configures the database that stores run history.
@@ -354,6 +379,9 @@ func (s *ServerConfig) validate() error {
 	if err := s.validateVault(); err != nil {
 		return err
 	}
+	if err := s.validateAuth(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -376,6 +404,18 @@ func (s *ServerConfig) validateVault() error {
 	}
 	if v.AuthMount == "" {
 		v.AuthMount = "approle"
+	}
+	return nil
+}
+
+// validateAuth checks the auth block: the role map. The part is optional;
+// an absent block is valid.
+func (s *ServerConfig) validateAuth() error {
+	a := &s.Auth
+	if a.Roles.Enabled() {
+		if _, err := auth.NewRoleSettings(a.Roles.Default, a.Roles.Users, a.Roles.Groups); err != nil {
+			return fmt.Errorf("server: auth.roles: %w", err)
+		}
 	}
 	return nil
 }

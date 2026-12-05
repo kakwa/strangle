@@ -190,8 +190,10 @@ func run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf(format, err)
 	}
 
+	storeOpts := []store.OpenOption{store.WithLogger(lg), store.WithQueryLogger(dbQueryLG)}
+
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	d, err = store.Open(dctx, conf.Server.Database.DSN, store.WithLogger(lg), store.WithQueryLogger(dbQueryLG))
+	d, err = store.Open(dctx, conf.Server.Database.DSN, storeOpts...)
 	cancel()
 	if err != nil {
 		return fail("failed to open database: %w", err)
@@ -253,11 +255,24 @@ func run(cmd *cobra.Command, args []string) error {
 			return fail("failed to initialize Vault client: %w", err)
 		}
 	}
-	srv := api.New(conf.Server.ListenAddr, apr, st, multi, enqueue, syncer, users, tokens, conf.Server.Auth.Token, lg,
+	// The optional auth.roles block configures role resolution. When
+	// absent the API resolves every identity to admin, i.e. roles are
+	// not in effect.
+	apiOpts := []api.Option{
 		api.WithProjectAccess(access),
 		api.WithAuthDisabledIf(conf.Server.AuthDisable),
 		api.WithVault(vaultClient),
-		api.WithTLS(conf.Server.TLS.CertFile, conf.Server.TLS.KeyFile))
+		api.WithTLS(conf.Server.TLS.CertFile, conf.Server.TLS.KeyFile),
+	}
+	if conf.Server.Auth.Roles.Enabled() {
+		rs, rerr := auth.NewRoleSettings(conf.Server.Auth.Roles.Default, conf.Server.Auth.Roles.Users, conf.Server.Auth.Roles.Groups)
+		if rerr != nil {
+			return fail("failed to parse role settings: %w", rerr)
+		}
+		apiOpts = append(apiOpts, api.WithRoles(rs))
+	}
+	srv := api.New(conf.Server.ListenAddr, apr, st, multi, enqueue, syncer, users, tokens, conf.Server.Auth.Token, lg,
+		apiOpts...)
 
 	done := make(chan struct{})
 	go func() {
@@ -447,8 +462,9 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// every dial, so the store is opened before the transport is built. The
 	// project rows themselves are resolved lazily per dial: the master's
 	// startup sync can still be in flight when this process opens.
+	keyOpts := []store.OpenOption{store.WithLogger(workerBase), store.WithQueryLogger(workerQueryLG)}
 	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	keyStore, err := store.Open(sctx, conf.Server.Database.DSN, store.WithLogger(workerBase), store.WithQueryLogger(workerQueryLG))
+	keyStore, err := store.Open(sctx, conf.Server.Database.DSN, keyOpts...)
 	cancel()
 	if err != nil {
 		return fmt.Errorf("failed to open database: %w", err)

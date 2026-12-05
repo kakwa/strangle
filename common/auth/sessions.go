@@ -12,9 +12,12 @@ import (
 // after every request, since tokens are re-issued on login only).
 const SessionTTL = 12 * time.Hour
 
-// Session is one authenticated UI login.
+// Session is one authenticated UI login. Role is resolved from the
+// configured role settings at login time; changing role assignments takes
+// effect on the next login.
 type Session struct {
 	Username string
+	Role     Role
 	Expires  time.Time
 }
 
@@ -36,12 +39,13 @@ func NewSessions() *Sessions {
 	}
 }
 
-// Create stores a new session for username and returns its random token.
-func (s *Sessions) Create(username string) string {
+// Create stores a new session for username with the given role and returns
+// its random token.
+func (s *Sessions) Create(username string, role Role) string {
 	token := randomToken()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.items[token] = &Session{Username: username, Expires: s.now().Add(s.ttl)}
+	s.items[token] = &Session{Username: username, Role: role, Expires: s.now().Add(s.ttl)}
 	s.pruneLocked()
 	return token
 }

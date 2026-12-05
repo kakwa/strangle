@@ -28,6 +28,9 @@ Project files are described in [Projects and playbooks](003-projects.md).
 | `auth_disable`                   | `false`                       | Force authentication off even when accounts exist.                                              |
 | `auth.token`                     | —                             | Static token accepted only on project `hook` routes.                                            |
 | `auth.cli_token`                 | —                             | Token the CLI reads; ignored by the server.                                                     |
+| `auth.roles.default`             | `viewer`                      | Role for identities without a more specific mapping.                                            |
+| `auth.roles.users`               | —                             | `username: role` map; `viewer`, `machine`, `user`, `secret-manager` or `admin`.                 |
+| `auth.roles.groups`              | —                             | `group: role` map applied to groups from the login backend.                                     |
 | `sandbox.enabled`                | `false`                       | Enable Landlock worker isolation.                                                               |
 | `sandbox.read_only`              | —                             | Extra readable paths.                                                                           |
 | `sandbox.writable`               | —                             | Extra writable paths.                                                                           |

@@ -20,11 +20,35 @@ type loginRequest struct {
 type meResponse struct {
 	Authenticated bool   `json:"authenticated"`
 	Username      string `json:"username,omitempty"`
+	Role          string `json:"role,omitempty"`
 }
 
 // SessionCookie is the cookie carrying a UI session token. It lives here so
 // handlers and the server's auth middleware share one definition.
 const SessionCookie = "strangle_session"
+
+// setSessionCookie writes the session cookie for token. Secure is not set:
+// the API also serves plain HTTP for local use, and browsers would drop a
+// Secure cookie set over HTTP.
+func setSessionCookie(c *echo.Context, token string) {
+	c.SetCookie(&http.Cookie{ //nolint:gosec // G124: Secure omitted for plain-HTTP local use
+		Name:     SessionCookie,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(auth.SessionTTL.Seconds()),
+	})
+}
+
+// resolveRole maps an authenticated identity to its role. A nil role
+// settings (roles not configured) resolves everything to admin.
+func (a *API) resolveRole(name string, groups []string) auth.Role {
+	if a.Roles == nil {
+		return auth.RoleAdmin
+	}
+	return a.Roles.Resolve(name, groups)
+}
 
 // Health godoc
 //
@@ -70,21 +94,15 @@ func (a *API) Login(c *echo.Context) error {
 		// Same error for unknown user and wrong password: no account enumeration.
 		return apiStatus(http.StatusUnauthorized, errors.New("invalid username or password"))
 	}
-	token := a.Sessions.Create(user.Name)
-	// Secure is not set: the API also serves plain HTTP for local use, and
-	// browsers would drop a Secure cookie set over HTTP.
-	c.SetCookie(&http.Cookie{ //nolint:gosec // G124: Secure omitted for plain-HTTP local use
-		Name:     SessionCookie,
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(auth.SessionTTL.Seconds()),
-	})
+	// The role is fixed for the lifetime of the session; a role reassignment
+	// takes effect at the next login.
+	role := a.resolveRole(user.Name, nil)
+	token := a.Sessions.Create(user.Name, role)
+	setSessionCookie(c, token)
 	if a.AuthLogger != nil {
-		a.AuthLogger.Infow("user logged in", "username", user.Name)
+		a.AuthLogger.Infow("user logged in", "username", user.Name, "role", role)
 	}
-	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: user.Name})
+	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: user.Name, Role: string(role)})
 }
 
 // Logout godoc
@@ -125,11 +143,11 @@ func (a *API) Me(c *echo.Context) error {
 	if !a.AuthOn {
 		return c.JSON(http.StatusOK, meResponse{})
 	}
-	username, ok := SessionUserFrom(c.Request())
-	if !ok {
+	id := FromRequest(c.Request())
+	if id.SessionUser == "" {
 		return apiStatus(http.StatusUnauthorized, errors.New("not authenticated"))
 	}
-	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: username})
+	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: id.SessionUser, Role: string(id.Role)})
 }
 
 // OpenAPISpec godoc

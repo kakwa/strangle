@@ -89,6 +89,6 @@ Content-Type: application/json
 {"client": "svc-billing", "comment": "optional"}
 ```
 
-`204` = current; `200` = a newer version exists; `410` = retired. The ticker is optional.
+`204` = current; `200` = a newer version exists; `410` = retired. The ticker is optional. It has no role gate: any authenticated identity may tick, including the [machine role](002-authentication.md#roles) that exists for exactly these service accounts. The handler re-checks project access on the resolved project.
 
 See the [internal rotation design](internal/005-secret-rotation.md) for companion records and lifecycle details.

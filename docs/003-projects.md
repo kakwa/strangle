@@ -82,6 +82,15 @@ curl -X POST localhost:8080/api/v1/projects/site/hook \
   -H "X-Strangle-Token: <token>" -d '{"branch": "release-1.4"}'
 ```
 
+The hook admits the [machine role](002-authentication.md#roles) in addition to `user` and above, so a dedicated service account (`auth.roles.users` or a group mapping) can trigger re-syncs from a CI system without any other write access:
+
+```yaml
+auth:
+  roles:
+    users:
+      sync-bot: machine
+```
+
 A bad new `strangle.yml` keeps the old playbook list and reports the error; the checkout is not rolled back. The scheduler applies changes within about 10 seconds.
 
 ### Branch templating

@@ -91,6 +91,14 @@ func WithVault(v *vault.Client) Option {
 	return func(s *Server) { s.vault = v }
 }
 
+// WithRoles enables role-based access control: the settings resolve a role
+// for every authenticated identity, and the role-gated routes reject
+// identities whose role is too low. A nil setting (the default) resolves
+// every identity to admin, i.e. roles are not in effect.
+func WithRoles(r *auth.RoleSettings) Option {
+	return func(s *Server) { s.roles = r }
+}
+
 type Server struct {
 	addr         string
 	applier      *ansible_playbook_wrapper.Ansible
@@ -106,6 +114,7 @@ type Server struct {
 	authToken    string
 	access       auth.ProjectAccess
 	vault        *vault.Client
+	roles        *auth.RoleSettings
 	tlsCertFile  string
 	tlsKeyFile   string
 	logger       *zap.SugaredLogger
@@ -256,20 +265,30 @@ func (s *Server) initAuth() {
 // bearer token; both are checked before the static token so a token endpoint
 // never mistakes the machine credential for a user. Project-scoped user
 // tokens add a scope restriction to the resolved identity.
+//
+// The role: a session carries the role fixed at login time; a bearer token
+// resolves its owner's role on every request (no group claims are stored
+// with tokens). With authentication off every request is treated as admin,
+// so role gates never restrict an open deployment.
 func (s *Server) resolveAuth(r *http.Request) Auth {
 	var a Auth
 	if sess, ok := s.sessionFrom(r); ok {
 		a.User = sess.Username
 		a.SessionUser = sess.Username
+		a.Role = sess.Role
 	} else if raw, ok := bearerTokenValue(r); ok && s.tokens != nil {
 		if tok, err := s.tokens.Lookup(r.Context(), raw); err == nil {
 			a.User = tok.Owner
+			a.Role = s.roles.Resolve(tok.Owner, nil)
 			if tok.Project != "" {
 				a.TokenScopes = []TokenScope{{Project: tok.Project}}
 			}
 		}
 	}
 	a.StaticToken = s.bearerTokenOK(r)
+	if !s.authOn {
+		a.Role = auth.RoleAdmin
+	}
 	return a
 }
 
@@ -423,6 +442,7 @@ type API struct {
 	Sessions     *auth.Sessions
 	Access       auth.ProjectAccess
 	Vault        *vault.Client
+	Roles        *auth.RoleSettings
 	AuthOn       bool
 	AuthDisabled bool
 	AuthToken    string
@@ -434,12 +454,15 @@ type API struct {
 
 // Auth is the identity resolved for one request by the server's auth
 // middleware. TokenScopes narrows a bearer token's access to the projects
-// it was created for; an empty slice means an unscoped (CLI) token.
+// it was created for; an empty slice means an unscoped (CLI) token. Role
+// is the permission level enforced by the role-gated routes; it is admin
+// when roles are not in effect.
 type Auth struct {
 	User        string
 	SessionUser string
 	StaticToken bool
 	TokenScopes []TokenScope
+	Role        auth.Role
 }
 
 // TokenScope names one project a bearer token may access.

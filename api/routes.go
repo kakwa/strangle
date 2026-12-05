@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/kakwa/strangle/common/auth"
 	"github.com/labstack/echo/v5"
 )
 
@@ -25,6 +26,7 @@ func (s *Server) api() *API {
 		Sessions:     s.sessions,
 		Access:       s.access,
 		Vault:        s.vault,
+		Roles:        s.roles,
 		AuthOn:       s.authOn,
 		AuthDisabled: s.authDisabled,
 		AuthToken:    s.authToken,
@@ -39,6 +41,15 @@ func (s *Server) api() *API {
 // file is the single source of truth for the URL layout. Project access
 // is enforced by middleware, not by per-route wrappers.
 func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
+	// Role gates for the mutating routes. Read routes stay open to every
+	// authenticated role; these are the minimum roles for the writes.
+	asAdmin := requireRole(auth.RoleAdmin)
+	asUser := requireRole(auth.RoleUser)
+	asSecretManager := requireRole(auth.RoleSecretManager)
+	// The sync hook also admits the machine role, which ranks below user
+	// and must not reach the other user-gated routes.
+	asHook := requireRoleAny(auth.RoleUser, auth.RoleMachine)
+
 	// --- system / authentication -------------------------------------------
 	e.GET(apiPrefix+"/health", api.Health)
 	e.POST(apiPrefix+"/login", api.Login)
@@ -48,7 +59,9 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 
 	// --- secret version ticker ---------------------------------------------
 	// Not project-scoped: the client presents a version UUID, and the handler
-	// resolves the owning project and re-checks access on it.
+	// resolves the owning project and re-checks access on it. No role gate:
+	// any authenticated identity may tick, machine accounts included; the
+	// handler's access check is the only restriction.
 	e.POST(apiPrefix+"/ticker/:uuid", api.TickSecret)
 
 	// --- projects --------------------------------------------------------
@@ -62,40 +75,40 @@ func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	coll.GET("/playbooks/:playbook/files/:kind", api.PlaybookFile)
 	coll.GET("/runs", api.ProjectRuns)
 	coll.GET("/runs/:run", api.ProjectRun)
-	coll.POST("/hook", api.Hook)
+	coll.POST("/hook", api.Hook, asHook(api))
 	coll.GET("/tokens", api.ListTokens)
-	coll.POST("/tokens", api.CreateToken)
-	coll.DELETE("/tokens/:name", api.DeleteToken)
+	coll.POST("/tokens", api.CreateToken, asAdmin(api))
+	coll.DELETE("/tokens/:name", api.DeleteToken, asAdmin(api))
 	coll.GET("/ssh-keys", api.ListSSHKeys)
-	coll.POST("/ssh-keys", api.CreateSSHKey)
-	coll.DELETE("/ssh-keys/:name", api.DeleteSSHKey)
+	coll.POST("/ssh-keys", api.CreateSSHKey, asSecretManager(api))
+	coll.DELETE("/ssh-keys/:name", api.DeleteSSHKey, asSecretManager(api))
 	coll.GET("/secrets", api.ListSecrets)
-	coll.POST("/secrets", api.CreateSecret)
+	coll.POST("/secrets", api.CreateSecret, asSecretManager(api))
 	coll.GET("/secrets/export", api.ExportSecrets)
 	// Static /secrets/export takes precedence over /secrets/:name in Echo v5.
 	coll.GET("/secrets/:name", api.GetSecret)
-	coll.PUT("/secrets/:name", api.UpdateSecret)
-	coll.POST("/secrets/:name/rotate", api.RotateSecret)
-	coll.DELETE("/secrets/:name", api.DeleteSecret)
+	coll.PUT("/secrets/:name", api.UpdateSecret, asSecretManager(api))
+	coll.POST("/secrets/:name/rotate", api.RotateSecret, asSecretManager(api))
+	coll.DELETE("/secrets/:name", api.DeleteSecret, asSecretManager(api))
 
 	// --- host key resources -------------------------------------------------
 	// Host keys are stored per project: the pending/rejected list and the
 	// approve/reject patch live on the project, not on a playbook.
 	host := e.Group(apiPrefix + "/projects/:project/hosts/:host")
-	host.PATCH("", api.PatchHost)
+	host.PATCH("", api.PatchHost, asUser(api))
 	coll.GET("/hostkeys", api.ListHostKeys)
 
 	// --- playbook-scoped run resources -------------------------------------
 	playbook := e.Group(apiPrefix + "/projects/:project/playbooks/:playbook")
 	playbook.GET("/runs", api.PlaybookRuns)
-	playbook.POST("/runs", api.TriggerPlaybookRun)
+	playbook.POST("/runs", api.TriggerPlaybookRun, asUser(api))
 	playbook.GET("/runs/:run", api.PlaybookRun)
 	playbook.GET("/runs/:run/tasks", api.PlaybookRunTasks)
 
 	// --- playbook-scoped host resources ------------------------------------
 	pbHost := e.Group(apiPrefix + "/projects/:project/playbooks/:playbook/hosts/:host")
 	pbHost.GET("/runs", api.HostRuns)
-	pbHost.POST("/runs", api.TriggerHostRun)
+	pbHost.POST("/runs", api.TriggerHostRun, asUser(api))
 	pbHost.GET("/runs/:run", api.HostRun)
 	pbHost.GET("/runs/:run/tasks", api.HostRunTasks)
 }

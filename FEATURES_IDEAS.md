@@ -26,11 +26,11 @@
 * better integrate the group layer notion (at least display, if possible filters)
 
 ## Roles management
-* Map users/groups into 3 roles:
+* [x] Map users/groups into 3 roles:
   - Admin (can do everything)
   - User (can trigger jobs, view, and accept host keys)
   - Viewer (read only)
-  - Remove the groups notion from DB, instead just add a mapping Group <-> Role in configuration file (under a dedicated auth section)
+  - Remove the groups notion from DB, instead just add a mapping Group <-> Role in configuration file (under a dedicated auth section) — `auth.roles` in server.yml; the DB group tables are gone and every API route is role-gated, see [docs/002-authentication.md](docs/002-authentication.md)
 
 ## Authz
 * Support LDAP-backed auth

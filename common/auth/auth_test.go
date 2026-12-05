@@ -59,7 +59,7 @@ func TestVerifyPasswordForeignParameters(t *testing.T) {
 func TestSessions(t *testing.T) {
 	s := NewSessions()
 
-	tok := s.Create("alice")
+	tok := s.Create("alice", RoleUser)
 	if tok == "" {
 		t.Fatal("Create() returned an empty token")
 	}
@@ -69,6 +69,9 @@ func TestSessions(t *testing.T) {
 	}
 	if sess.Username != "alice" {
 		t.Errorf("session username = %q, want alice", sess.Username)
+	}
+	if sess.Role != RoleUser {
+		t.Errorf("session role = %q, want %q", sess.Role, RoleUser)
 	}
 	if n := s.Len(); n != 1 {
 		t.Errorf("Len() = %d, want 1", n)
@@ -87,7 +90,7 @@ func TestSessions(t *testing.T) {
 	s.Destroy("nope") // must not panic
 
 	// Two tokens are independent.
-	a, b := s.Create("a"), s.Create("b")
+	a, b := s.Create("a", RoleUser), s.Create("b", RoleViewer)
 	s.Destroy(a)
 	if s.Lookup(a) != nil || s.Lookup(b) == nil {
 		t.Error("Destroy(a) must not affect b")
@@ -103,7 +106,7 @@ func TestSessionsExpire(t *testing.T) {
 	var now time.Time
 	s.now = func() time.Time { return now }
 
-	tok := s.Create("alice")
+	tok := s.Create("alice", RoleAdmin)
 
 	now = now.Add(30 * time.Second)
 	if s.Lookup(tok) == nil {
@@ -130,7 +133,7 @@ func TestSessionTokensAreUnique(t *testing.T) {
 	s := NewSessions()
 	seen := map[string]bool{}
 	for i := 0; i < 100; i++ {
-		tok := s.Create("u")
+		tok := s.Create("u", RoleUser)
 		if len(tok) != 64 {
 			t.Fatalf("token length = %d, want 64 hex chars", len(tok))
 		}
