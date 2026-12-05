@@ -14,6 +14,7 @@
 package cfg
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/url"
@@ -67,6 +68,10 @@ type ServerConfig struct {
 	// Auth configures API authentication. Token is the static sync token;
 	// CLIToken is a user bearer token used by the CLI subcommands.
 	Auth AuthConfig `yaml:"auth,omitempty"`
+	// Encryption holds the symmetric key used to encrypt secret values and
+	// SSH private keys at rest in the database. Optional: an absent block
+	// stores them in clear, the legacy behaviour.
+	Encryption EncryptionConfig `yaml:"encryption,omitempty"`
 	// Sandbox configures Landlock isolation of playbook runs. Disabled by
 	// default: enabling it pins each worker to one project and denies
 	// Ansible writes outside a per-worker scratch directory.
@@ -345,6 +350,21 @@ func (o OAuth2ServerConfig) Enabled() bool {
 	return o.ClientID != "" && o.ClientSecret != ""
 }
 
+// EncryptionConfig is the top-level encryption block of server.yml. It
+// holds the symmetric key with which secret values and SSH private keys
+// are encrypted at rest in the database.
+type EncryptionConfig struct {
+	// Key is the base64-encoded AES key of 16, 24 or 32 bytes. When set,
+	// secret values and SSH private keys are stored encrypted; without it
+	// they are stored in clear, the legacy behaviour.
+	Key string `yaml:"key,omitempty"`
+}
+
+// Enabled reports whether at-rest encryption is configured.
+func (e EncryptionConfig) Enabled() bool {
+	return strings.TrimSpace(e.Key) != ""
+}
+
 // DatabaseConfig configures the database that stores run history.
 type DatabaseConfig struct {
 	// DSN is the connection string. It is required: run history, users and
@@ -452,6 +472,9 @@ func (s *ServerConfig) validate() error {
 	if err := s.validateAuth(); err != nil {
 		return err
 	}
+	if err := s.validateEncryption(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -516,6 +539,25 @@ func (s *ServerConfig) validateAuth() error {
 		}); err != nil {
 			return fmt.Errorf("server: auth.oauth2: %w", err)
 		}
+	}
+	return nil
+}
+
+// validateEncryption checks the top-level encryption block. An absent key
+// is valid (no at-rest encryption); a present key must decode to 16, 24 or
+// 32 bytes of AES key material.
+func (s *ServerConfig) validateEncryption() error {
+	if !s.Encryption.Enabled() {
+		return nil
+	}
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s.Encryption.Key))
+	if err != nil {
+		return fmt.Errorf("server: encryption.key is not valid base64: %w", err)
+	}
+	switch len(key) {
+	case 16, 24, 32:
+	default:
+		return fmt.Errorf("server: encryption.key must decode to 16, 24 or 32 bytes (got %d)", len(key))
 	}
 	return nil
 }

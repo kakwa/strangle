@@ -121,8 +121,13 @@ func (d *DB) readOldValues(ctx context.Context, gdb *gorm.DB, projectID uint64, 
 	if !found {
 		return nil, false, nil
 	}
+	// The blob is stored encrypted as a whole; decrypt before parsing.
+	plain, err := d.decValue(raw)
+	if err != nil {
+		return nil, false, fmt.Errorf("decrypt old values for %q: %w", name, err)
+	}
 	var values []OldValue
-	if err := json.Unmarshal([]byte(raw), &values); err != nil {
+	if err := json.Unmarshal([]byte(plain), &values); err != nil {
 		// Not the versioned shape (legacy plain-string history or corrupt);
 		// treat as empty rather than failing the rotation.
 		return []OldValue{}, true, nil
@@ -142,7 +147,12 @@ func (d *DB) writeOldValues(ctx context.Context, gdb *gorm.DB, projectID uint64,
 	if err != nil {
 		return err
 	}
-	return d.upsertCompanion(ctx, gdb, projectID, OldValuesName(name), string(encoded))
+	// The blob holds secret material; encrypt it before storage.
+	stored, err := d.encValue(string(encoded))
+	if err != nil {
+		return fmt.Errorf("encrypt old values for %q: %w", name, err)
+	}
+	return d.upsertCompanion(ctx, gdb, projectID, OldValuesName(name), stored)
 }
 
 // ensureVersionIndex makes sure a row exists in the version index for each
@@ -524,7 +534,11 @@ func (d *DB) RotateSecret(ctx context.Context, projectID uint64, name string, op
 
 	// --- Update metadata + value + history --------------------------------
 	err = d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		secret.Value = value
+		stored, err := d.encValue(value)
+		if err != nil {
+			return fmt.Errorf("encrypt secret %q: %w", name, err)
+		}
+		secret.Value = stored
 		if err := tx.Save(&secret).Error; err != nil {
 			return err
 		}

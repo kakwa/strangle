@@ -47,14 +47,29 @@ func (d *DB) ProjectID(ctx context.Context, name string) (uint64, error) {
 	return coll.ID, nil
 }
 
-// ListSSHKeys returns the keys stored for one project, in name order.
+// ListSSHKeys returns the keys stored for one project, in name order, with
+// the private key material and passphrases decrypted.
 func (d *DB) ListSSHKeys(ctx context.Context, projectID uint64) ([]SSHKeyRecord, error) {
 	var keys []SSHKeyRecord
-	err := d.gdb.WithContext(ctx).
+	if err := d.gdb.WithContext(ctx).
 		Where("project_id = ?", projectID).
 		Order("name").
-		Find(&keys).Error
-	return keys, err
+		Find(&keys).Error; err != nil {
+		return nil, err
+	}
+	for i := range keys {
+		pk, err := d.decValue(keys[i].PrivateKey)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt ssh key %q: %w", keys[i].Name, err)
+		}
+		keys[i].PrivateKey = pk
+		pp, err := d.decValue(keys[i].Passphrase)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt ssh key %q: %w", keys[i].Name, err)
+		}
+		keys[i].Passphrase = pp
+	}
+	return keys, nil
 }
 
 // AddSSHKey stores a new key for a project. It fails with
@@ -66,6 +81,17 @@ func (d *DB) AddSSHKey(ctx context.Context, key SSHKeyRecord) error {
 	if key.PrivateKey == "" {
 		return errors.New("ssh key requires private key material")
 	}
+	// Encrypt the key material before it touches the database.
+	pk, err := d.encValue(key.PrivateKey)
+	if err != nil {
+		return fmt.Errorf("encrypt ssh key %q: %w", key.Name, err)
+	}
+	key.PrivateKey = pk
+	pp, err := d.encValue(key.Passphrase)
+	if err != nil {
+		return fmt.Errorf("encrypt ssh key %q: %w", key.Name, err)
+	}
+	key.Passphrase = pp
 	if err := d.gdb.WithContext(ctx).Create(&key).Error; err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			return fmt.Errorf("ssh key %q: %w", key.Name, ErrSSHKeyExists)
@@ -79,19 +105,27 @@ func (d *DB) AddSSHKey(ctx context.Context, key SSHKeyRecord) error {
 // through the API are left alone, so operators can still manage keys without
 // editing the file. The file is authoritative for the keys it does declare:
 // changing a key's material in YAML overwrites the stored value at startup.
-func syncSSHKeys(tx *gorm.DB, projectID uint64, keys []cfg.SSHKeySpec) error {
+func (d *DB) syncSSHKeys(tx *gorm.DB, projectID uint64, keys []cfg.SSHKeySpec) error {
 	for _, key := range keys {
+		// Encrypt the key material before it touches the database.
+		pk, err := d.encValue(key.PrivateKey)
+		if err != nil {
+			return fmt.Errorf("sync ssh key %q: %w", key.Name, err)
+		}
+		pp, err := d.encValue(key.Passphrase)
+		if err != nil {
+			return fmt.Errorf("sync ssh key %q: %w", key.Name, err)
+		}
 		record := SSHKeyRecord{
 			ProjectID:  projectID,
 			Name:       key.Name,
-			PrivateKey: key.PrivateKey,
-			Passphrase: key.Passphrase,
+			PrivateKey: pk,
+			Passphrase: pp,
 		}
-		err := tx.Clauses(clause.OnConflict{
+		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "project_id"}, {Name: "name"}},
 			DoUpdates: clause.AssignmentColumns([]string{"private_key", "passphrase"}),
-		}).Create(&record).Error
-		if err != nil {
+		}).Create(&record).Error; err != nil {
 			return fmt.Errorf("sync ssh key %q: %w", key.Name, err)
 		}
 	}

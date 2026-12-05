@@ -4,7 +4,7 @@ Start with the task you want to accomplish.
 
 ## User guides
 
-- [001. Server configuration](001-server-configuration.md) — `server.yml`, database, workers, retention, sandboxing, TLS.
+- [001. Server configuration](001-server-configuration.md) — `server.yml`, database, auth, encryption, workers, retention, sandboxing, TLS.
 - [002. Authentication and access](002-authentication.md) — accounts, sessions, tokens, roles, LDAP and OAuth2, project access.
 - [003. Projects and playbooks](003-projects.md) — `project.yml`, `strangle.yml`, schedules, git, options.
 - [004. SSH](004-ssh.md) — transport, keys, certificates, host-key trust.
@@ -13,6 +13,7 @@ Start with the task you want to accomplish.
 - [007. Facts](007-facts.md) — stored per-host facts and limitations.
 - [008. CLI](008-cli.md) — `strangle-cli` commands.
 - [009. Web UI](009-web-ui.md) — screens and development.
+- [010. Encryption at rest](010-encryption-at-rest.md) — symmetric encryption of stored secrets and SSH keys.
 
 ## Internal documentation
 

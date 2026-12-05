@@ -128,10 +128,16 @@ func (d *DB) ListSecrets(ctx context.Context, projectID uint64) ([]SecretRecord,
 		return nil, err
 	}
 	out := make([]SecretRecord, 0, len(secrets))
-	for _, s := range secrets {
-		if !reservedName(s.Name) {
-			out = append(out, s)
+	for i := range secrets {
+		if reservedName(secrets[i].Name) {
+			continue
 		}
+		v, err := d.decValue(secrets[i].Value)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt secret %q: %w", secrets[i].Name, err)
+		}
+		secrets[i].Value = v
+		out = append(out, secrets[i])
 	}
 	return out, nil
 }
@@ -149,6 +155,11 @@ func (d *DB) Secret(ctx context.Context, projectID uint64, name string) (SecretR
 		}
 		return SecretRecord{}, err
 	}
+	v, err := d.decValue(secret.Value)
+	if err != nil {
+		return SecretRecord{}, fmt.Errorf("decrypt secret %q: %w", name, err)
+	}
+	secret.Value = v
 	return secret, nil
 }
 
@@ -192,6 +203,13 @@ func (d *DB) AddSecret(ctx context.Context, secret SecretRecord) error {
 	if reservedName(secret.Name) {
 		return fmt.Errorf("secret %q: %w", secret.Name, ErrReservedSecretName)
 	}
+	// Encrypt the value before it touches the database; an empty value
+	// (vault-type secrets) is left untouched.
+	stored, err := d.encValue(secret.Value)
+	if err != nil {
+		return fmt.Errorf("encrypt secret %q: %w", secret.Name, err)
+	}
+	secret.Value = stored
 	if err := d.gdb.WithContext(ctx).Create(&secret).Error; err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			return fmt.Errorf("secret %q: %w", secret.Name, ErrSecretExists)
@@ -232,18 +250,30 @@ func (d *DB) UpdateSecret(ctx context.Context, projectID uint64, name, value str
 	if secret.Type == SecretTypeVault {
 		return SecretRecord{}, fmt.Errorf("secret %q: %w", name, ErrVaultSecretManagedExternally)
 	}
-	old := secret.Value
+	// The row was loaded raw: decrypt the old value so the history stores
+	// plaintext (to be encrypted again by saveOldValue), and encrypt the new
+	// value before it is written.
+	old, err := d.decValue(secret.Value)
+	if err != nil {
+		return SecretRecord{}, fmt.Errorf("decrypt secret %q: %w", name, err)
+	}
+	stored, err := d.encValue(value)
+	if err != nil {
+		return SecretRecord{}, fmt.Errorf("encrypt secret %q: %w", name, err)
+	}
 	if err := d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if value != old {
 			if err := d.saveOldValue(ctx, tx, projectID, name, old); err != nil {
 				return err
 			}
 		}
-		secret.Value = value
+		secret.Value = stored
 		return tx.Save(&secret).Error
 	}); err != nil {
 		return SecretRecord{}, fmt.Errorf("update secret %q: %w", name, err)
 	}
+	// The returned record carries the plaintext the caller wrote.
+	secret.Value = value
 	return secret, nil
 }
 
@@ -292,15 +322,25 @@ func (d *DB) saveOldValue(ctx context.Context, tx *gorm.DB, projectID uint64, na
 	if err != nil && !notFound {
 		return err
 	}
-	encoded := pushOldValue(rec.Value, oldValue)
+	// The blob is stored encrypted as a whole: decrypt it, append the new
+	// plaintext entry, and encrypt the result again.
+	raw, err := d.decValue(rec.Value)
+	if err != nil {
+		return fmt.Errorf("decrypt old values for %q: %w", name, err)
+	}
+	encoded := pushOldValue(raw, oldValue)
+	stored, err := d.encValue(encoded)
+	if err != nil {
+		return fmt.Errorf("encrypt old values for %q: %w", name, err)
+	}
 	if notFound {
 		return tx.WithContext(ctx).Create(&SecretRecord{
 			ProjectID: projectID,
 			Name:      companion,
-			Value:     encoded,
+			Value:     stored,
 		}).Error
 	}
-	rec.Value = encoded
+	rec.Value = stored
 	return tx.WithContext(ctx).Save(&rec).Error
 }
 

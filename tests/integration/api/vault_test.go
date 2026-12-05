@@ -10,6 +10,7 @@ import (
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
 	"go.uber.org/zap"
 )

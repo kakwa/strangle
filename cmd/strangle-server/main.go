@@ -18,6 +18,7 @@ import (
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/common/cipher"
 	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/common/sandboxing"
 	"github.com/kakwa/strangle/common/vault"
@@ -191,7 +192,16 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 
 	storeOpts := []store.OpenOption{store.WithLogger(lg), store.WithQueryLogger(dbQueryLG)}
-
+	// The encryption block holds the symmetric key secret values and SSH
+	// private keys are stored with. When set, the store encrypts them at
+	// rest; without it they are stored in clear, the legacy behaviour.
+	if conf.Server.Encryption.Enabled() {
+		c, cerr := cipher.NewFromBase64(conf.Server.Encryption.Key)
+		if cerr != nil {
+			return fail("failed to parse encryption key: %w", cerr)
+		}
+		storeOpts = append(storeOpts, store.WithCipher(c))
+	}
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	d, err = store.Open(dctx, conf.Server.Database.DSN, storeOpts...)
 	cancel()
@@ -498,6 +508,15 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// project rows themselves are resolved lazily per dial: the master's
 	// startup sync can still be in flight when this process opens.
 	keyOpts := []store.OpenOption{store.WithLogger(workerBase), store.WithQueryLogger(workerQueryLG)}
+	// The worker reads encrypted secret values and SSH keys from the same
+	// store, so it needs the same cipher as the master.
+	if conf.Server.Encryption.Enabled() {
+		c, cerr := cipher.NewFromBase64(conf.Server.Encryption.Key)
+		if cerr != nil {
+			return fmt.Errorf("failed to parse encryption key: %w", cerr)
+		}
+		keyOpts = append(keyOpts, store.WithCipher(c))
+	}
 	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	keyStore, err := store.Open(sctx, conf.Server.Database.DSN, keyOpts...)
 	cancel()

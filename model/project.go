@@ -36,7 +36,7 @@ func (d *DB) SyncProjects(ctx context.Context, projects []cfg.ProjectConfig) err
 	return d.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		kept := make(map[string]struct{}, len(projects))
 		for _, t := range projects {
-			if err := syncProject(tx, t); err != nil {
+			if err := d.syncProject(tx, t); err != nil {
 				return err
 			}
 			kept[t.Name] = struct{}{}
@@ -47,7 +47,7 @@ func (d *DB) SyncProjects(ctx context.Context, projects []cfg.ProjectConfig) err
 
 // syncProject inserts or overwrites one project from the YAML. The file
 // is authoritative for every configured field, including empty ones.
-func syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
+func (d *DB) syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 	options := make(map[string]cfg.PlaybookOptions, len(t.Playbooks))
 	for _, pb := range t.Playbooks {
 		options[pb.Name] = pb.Options
@@ -86,7 +86,7 @@ func syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 			return fmt.Errorf("update project %q: %w", t.Name, err)
 		}
 	}
-	return syncSSHKeys(tx, coll.ID, t.SSHKeys)
+	return d.syncSSHKeys(tx, coll.ID, t.SSHKeys)
 }
 
 // deleteStaleProjects drops projects removed from the file, with their

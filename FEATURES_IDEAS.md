@@ -39,3 +39,6 @@
 
 ## Facts leveraging
 * Add a way to expose facts about other hosts of the playbook (for example, to have one host declare in a fact "monitoring_url": "http://stuff.local", and another consuming external_fact["host1"]["monitoring_url"] to set up monitoring).
+
+## Encryption at rest
+* [x] Encrypt secrets and SSH keys stored in the database with a symmetric key from server.yml (`encryption.key`, AES-GCM base64 key); values are stored with a `strangle:` prefix and legacy plaintext rows pass through unchanged, see [docs/010-encryption-at-rest.md](docs/010-encryption-at-rest.md)

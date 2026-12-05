@@ -55,7 +55,7 @@ Names beginning with `__setting__`, `__metadata__` or `__old_values__` are reser
 
 ## Storage and masking
 
-Internal values are stored **unencrypted** in the database; protect or encrypt the volume. Vault secrets keep only their path.
+Internal values are stored in the database; with `encryption.key` set they are encrypted at rest (AES-GCM), otherwise they are stored in clear — see [Encryption at rest](010-encryption-at-rest.md). Vault secrets keep only their path.
 
 Secret values are replaced with `******` in task diffs, errors, facts and the 4 KiB failure tail before logging or storage. Structured values are masked leaf by leaf. Previous values in `__old_values__` are masked too. A manual secret keeps the last 10 previous values; a versioned secret keeps what its rotation setting allows.
 

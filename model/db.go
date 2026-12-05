@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kakwa/strangle/common/cipher"
 	"github.com/kakwa/strangle/common/logging"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -23,6 +24,7 @@ import (
 type DB struct {
 	gdb    *gorm.DB
 	logger *zap.SugaredLogger
+	cipher *cipher.Cipher
 }
 
 // OpenOption customizes the database handle.
@@ -31,6 +33,7 @@ type OpenOption func(*openConfig)
 type openConfig struct {
 	logger      *zap.Logger
 	queryLogger *zap.Logger
+	cipher      *cipher.Cipher
 }
 
 // WithLogger makes the store emit component-tagged structured logs through the
@@ -44,6 +47,15 @@ func WithLogger(logger *zap.Logger) OpenOption {
 // component logs. The default is a silent gorm logger.
 func WithQueryLogger(logger *zap.Logger) OpenOption {
 	return func(c *openConfig) { c.queryLogger = logger }
+}
+
+// WithCipher enables symmetric at-rest encryption for secret values and SSH
+// private keys stored by the handle. Values written through the store are
+// encrypted; reads decrypt them. Values written before encryption was
+// enabled (no "strangle:" prefix) are still readable. The default is no
+// encryption.
+func WithCipher(c *cipher.Cipher) OpenOption {
+	return func(cfg *openConfig) { cfg.cipher = c }
 }
 
 // queryLoggerFor returns the gorm logger to install: a zap-backed logger when
@@ -128,8 +140,8 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
-	lg.Infow("database opened", "backend", d.name)
-	return &DB{gdb: gdb, logger: lg}, nil
+	lg.Infow("database opened", "backend", d.name, "encrypted", conf.cipher != nil)
+	return &DB{gdb: gdb, logger: lg, cipher: conf.cipher}, nil
 }
 
 // openOnce makes a single attempt to open the database and ping it. On failure
