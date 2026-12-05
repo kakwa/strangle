@@ -523,12 +523,6 @@ func UserFrom(r *http.Request) (string, bool) {
 	return a.User, a.User != ""
 }
 
-// SessionUserFrom returns the user authenticated by a UI session, if any.
-func SessionUserFrom(r *http.Request) (string, bool) {
-	a := FromRequest(r)
-	return a.SessionUser, a.SessionUser != ""
-}
-
 // apiError is the uniform error body of the versioned API.
 type apiError struct {
 	Error string `json:"error"`

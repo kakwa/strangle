@@ -55,20 +55,6 @@ func checkFrom(ctx context.Context) bool {
 	return check
 }
 
-type limitKey struct{}
-
-// WithLimit attaches an Ansible host pattern to one run. Manual triggers store
-// the pattern on the run record; callers that execute a run directly can use
-// this helper instead.
-func WithLimit(ctx context.Context, limit string) context.Context {
-	return context.WithValue(ctx, limitKey{}, limit)
-}
-
-func limitFrom(ctx context.Context) string {
-	limit, _ := ctx.Value(limitKey{}).(string)
-	return limit
-}
-
 // Ansible applies playbooks for every configured project by dispatching each
 // run to a worker process and records the results in a model.
 type Ansible struct {
@@ -140,17 +126,6 @@ func (a *Ansible) Playbooks(project string) []string {
 		names = append(names, pb.Name)
 	}
 	return names
-}
-
-// PlaybookConfigs returns the configured jobs of one project, in order.
-func (a *Ansible) PlaybookConfigs(project string) []cfg.PlaybookConfig {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	t, ok := a.projects[project]
-	if !ok {
-		return nil
-	}
-	return t.Playbooks
 }
 
 // KnownPlaybook reports whether name is one of the project's job names.
@@ -259,10 +234,7 @@ func (a *Ansible) runPlaybook(ctx context.Context, project cfg.ProjectConfig, pb
 	started := time.Now().UTC()
 	a.markRunning(ctx, id, started)
 	check := checkFrom(ctx)
-	limit := limitFrom(ctx)
-	if limit == "" {
-		limit = a.storedRunLimit(ctx, id)
-	}
+	limit := a.storedRunLimit(ctx, id)
 	result, runErr := a.exec.RunPlaybook(ctx, project.Name, sshScope, pb.WorkingDir, pb.Secrets, pb.ExternalFacts, pb.ArgsWithLimit(check, limit)...)
 	finished := time.Now().UTC()
 

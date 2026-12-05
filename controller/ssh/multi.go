@@ -2,7 +2,6 @@ package ssh
 
 import (
 	"fmt"
-	"sort"
 	"sync"
 )
 
@@ -50,13 +49,6 @@ func (m *Multi) ClearActive() {
 	m.active = ""
 }
 
-// Active returns the currently active SSH scope.
-func (m *Multi) Active() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.active
-}
-
 func (m *Multi) activeManager() (*Manager, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -64,26 +56,6 @@ func (m *Multi) activeManager() (*Manager, error) {
 		return nil, fmt.Errorf("ssh: no active scope (set one before running playbooks)")
 	}
 	return m.managers[m.active], nil
-}
-
-// Projects returns the keys of all playbook scopes with an SSH manager.
-func (m *Multi) Projects() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]string, 0, len(m.managers))
-	for name := range m.managers {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// manager returns the manager of one playbook scope, for API use.
-func (m *Multi) manager(project string) (*Manager, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	mgr, ok := m.managers[project]
-	return mgr, ok
 }
 
 // Exec runs a command over a reused SSH connection of the active project.
@@ -121,17 +93,6 @@ func (m *Multi) Fetch(ep Endpoint, remotePath string) ([]byte, error) {
 		return nil, err
 	}
 	return mgr.Fetch(ep, remotePath)
-}
-
-// Stats returns the pool counters of every playbook scope, keyed by scope.
-func (m *Multi) Stats() map[string]Stats {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make(map[string]Stats, len(m.managers))
-	for name, mgr := range m.managers {
-		out[name] = mgr.Stats()
-	}
-	return out
 }
 
 // Close closes the pooled connections of every playbook scope.

@@ -278,17 +278,3 @@ func Load(serverPath, projectPath string) (Config, error) {
 	}
 	return cfg, nil
 }
-
-// LoadProjects reads only project.yml. It is used by client-side
-// commands that need the project list but do not want to resolve every
-// project's strangle.yml.
-func LoadProjects(projectPath string) ([]ProjectSpec, error) {
-	coll, err := readProject(projectPath)
-	if err != nil {
-		return nil, err
-	}
-	if err := normalizeProjectSpecs(&coll); err != nil {
-		return nil, err
-	}
-	return coll.Projects, nil
-}
