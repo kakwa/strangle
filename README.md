@@ -1,10 +1,10 @@
-<p align="center">
-  <img src="assets/strangle_logo.svg" alt="Strangle logo" width="180" />
-</p>
+  
 
-# strangle
+# Strangle 
+
 
 [![CI](https://github.com/kakwa/strangle/actions/workflows/ci.yml/badge.svg)](https://github.com/kakwa/strangle/actions/workflows/ci.yml)
+<img src="assets/strangle_logo.svg" alt="Strangle logo" width="130" align="right" /> 
 
 Strangle applies Ansible playbooks on a schedule and reports the results through
 an HTTP API and a web UI. Playbooks run inside Go worker processes with an
