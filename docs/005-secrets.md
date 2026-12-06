@@ -1,0 +1,94 @@
+# 005. Secrets
+
+A playbook declares secret names; the worker resolves them at run time and injects one `strangle_secrets` variable.
+
+Values come from:
+
+- **internal** secrets, stored in the database;
+- **vault** secrets, which store only a KV path and read the value from Vault/OpenBao.
+
+## Declaring and using secrets
+
+```yaml
+playbooks:
+  - name: hypervisors
+    playbook: hypervisor.yml
+    secrets: [db_creds, api_token]
+```
+
+```jinja
+{{ strangle_secrets.db_creds }}
+{{ strangle_secrets.api_token }}
+```
+
+Names must match `[A-Za-z0-9._-]`. A value that parses as a JSON object or array is passed structured; otherwise it is a raw string. A missing secret fails the run before any task starts.
+
+## Managing secrets
+
+Per project, through the API or the *Secrets* UI:
+
+```text
+GET    /api/v1/projects/{project}/secrets
+POST   /api/v1/projects/{project}/secrets
+GET    /api/v1/projects/{project}/secrets/{name}
+PUT    /api/v1/projects/{project}/secrets/{name}
+DELETE /api/v1/projects/{project}/secrets/{name}
+POST   /api/v1/projects/{project}/secrets/{name}/rotate
+GET    /api/v1/projects/{project}/secrets/export
+```
+
+- **List** returns name, type, vault path and update time; never values.
+- **Create** takes `name` and an internal `value`; the response includes the value once.
+- **Get one** returns the value and, for versioned secrets, the version UUID. Reads are logged.
+- **Update** replaces an internal value or a vault path.
+- **Delete** removes the secret and its history.
+- **Export** returns all project secrets with values.
+- **Rotate** creates a new version from the generator or an explicit `value`.
+
+```sh
+curl -X POST localhost:8080/api/v1/projects/site/secrets \
+  -H "X-Strangle-Token: $TOKEN" \
+  -d '{"name": "db_creds", "value": "{\"user\":\"app\",\"password\":\"s3cret\"}"}'
+```
+
+Names beginning with `__setting__`, `__metadata__` or `__old_values__` are reserved.
+
+## Storage and masking
+
+Internal values are stored in the database, encrypted at rest (AES-GCM, always on) — see [Encryption at rest](009-encryption-at-rest.md). Vault secrets keep only their path.
+
+Secret values are replaced with `******` in task diffs, errors, facts and the 4 KiB failure tail before logging or storage. Structured values are masked leaf by leaf. Previous values in `__old_values__` are masked too. A manual secret keeps the last 10 previous values; a versioned secret keeps what its rotation setting allows.
+
+Only names cross the master/worker RPC boundary. The worker writes values to a per-run `0600` extra-vars file and deletes it afterwards.
+
+## Rotation
+
+Give an internal secret a `setting` to generate and rotate it:
+
+```json
+{
+  "type": "secret",
+  "generator": {"kind": "random", "length": 32, "charset": "alnum"},
+  "rotation": {
+    "period": "30d",
+    "coexisting": 2,
+    "defer_if_active": true,
+    "max_defer": "7d"
+  }
+}
+```
+
+Without a setting, the secret is manual and never rotates automatically. `rotation.interval` enables the automatic pass; otherwise only the rotate endpoint does. `rotation.silence` raises `secret.silent` for an unused versioned secret.
+
+Versioned secrets return a UUID. Clients can report usage without reading the value:
+
+```http
+POST /api/v1/ticker/{uuid}
+Content-Type: application/json
+
+{"client": "svc-billing", "comment": "optional"}
+```
+
+`204` = current; `200` = a newer version exists; `410` = retired. The ticker is optional. It has no role gate: any authenticated identity may tick, including the [machine role](002-authentication.md#roles) that exists for exactly these service accounts. The handler re-checks project access on the resolved project.
+
+See the [internal rotation design](internal/005-secret-rotation.md) for companion records and lifecycle details.

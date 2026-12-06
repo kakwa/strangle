@@ -1,0 +1,4 @@
+// Global swag type overrides. swag (v2) cannot resolve json.RawMessage,
+// which is an alias for []byte that marshals as raw JSON. Render it as a
+// free-form object, which is what it holds in the API payloads.
+replace json.RawMessage object

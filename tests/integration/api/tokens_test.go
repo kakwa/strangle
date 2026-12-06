@@ -1,0 +1,240 @@
+package api_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/kakwa/strangle/api"
+	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	store "github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangle/tests/testutil"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"go.uber.org/zap"
+)
+
+// newTokenTestServer builds a server with DB-backed user and token stores.
+func newTokenTestServer(t GinkgoTInterface, d *store.DB) *api.Server {
+	t.Helper()
+	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
+	return api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "", zap.NewNop())
+}
+
+var _ = Describe("Token CRUD With Session", func() {
+	It("creates, scopes, and revokes tokens while keeping the raw value out of listings", func() {
+		d := testutil.OpenDB(GinkgoT(), "server")
+		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
+		s := newTokenTestServer(GinkgoT(), d)
+
+		c := loginCookie(GinkgoT(), s, "alice", "s3cret")
+		h := map[string]string{"Cookie": c.String()}
+		base := "/api/v1/projects/home/tokens"
+
+		// Empty at first.
+		rec := getWith(GinkgoT(), s, base, h)
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		list, _ := decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
+		Expect(list).To(BeEmpty())
+
+		// Create returns the raw value exactly once, scoped to the URL.
+		rec = postJSON(GinkgoT(), s, base, `{"name":"ci"}`, h)
+		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
+		var created struct {
+			Raw   string      `json:"raw"`
+			Token *auth.Token `json:"token"`
+		}
+		Expect(json.NewDecoder(rec.Body).Decode(&created)).To(Succeed())
+		Expect(created.Raw).To(HavePrefix(auth.TokenPrefix))
+		Expect(created.Token).ToNot(BeNil())
+		Expect(created.Token.Name).To(Equal("ci"))
+		Expect(created.Token.Project).To(Equal("home"))
+
+		// Duplicate names conflict within the same scope.
+		Expect(postJSON(GinkgoT(), s, base, `{"name":"ci"}`, h).Code).To(Equal(http.StatusConflict))
+
+		// The listing shows the stored record, never the raw value.
+		rec = getWith(GinkgoT(), s, base, h)
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		list, _ = decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
+		Expect(list).To(HaveLen(1))
+		Expect(list[0].Name).To(Equal("ci"))
+		Expect(list[0].Project).To(Equal("home"))
+		Expect(rec.Body.String()).ToNot(ContainSubstring(created.Raw))
+
+		// A token with the same name in another project is a different scope.
+		other := "/api/v1/projects/edge/tokens"
+		rec = postJSON(GinkgoT(), s, other, `{"name":"ci"}`, h)
+		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
+		rec = getWith(GinkgoT(), s, other, h)
+		list, _ = decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
+		Expect(list).To(HaveLen(1))
+		Expect(list[0].Project).To(Equal("edge"))
+
+		// Revoke both scoped tokens.
+		Expect(deleteWith(GinkgoT(), s, base+"/ci", h).Code).To(Equal(http.StatusNoContent))
+		Expect(deleteWith(GinkgoT(), s, base+"/ci", h).Code).To(Equal(http.StatusNotFound))
+		Expect(deleteWith(GinkgoT(), s, other+"/ci", h).Code).To(Equal(http.StatusNoContent))
+		rec = getWith(GinkgoT(), s, base, h)
+		list, _ = decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
+		Expect(list).To(BeEmpty())
+
+		// Bad input and unknown projects are rejected.
+		Expect(postJSON(GinkgoT(), s, base, `{not json`, h).Code).To(Equal(http.StatusBadRequest))
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects/nope/tokens", h).Code).To(Equal(http.StatusNotFound))
+	})
+})
+
+var _ = Describe("Token User Requirement", func() {
+	It("rejects anonymous requests and accepts a session", func() {
+		d := testutil.OpenDB(GinkgoT(), "server")
+		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
+		s := newTokenTestServer(GinkgoT(), d)
+		path := "/api/v1/projects/home/tokens"
+
+		// With users configured, unauthenticated requests are rejected by the
+		// auth middleware before the handler runs.
+		Expect(getWith(GinkgoT(), s, path, nil).Code).To(Equal(http.StatusUnauthorized))
+		c := loginCookie(GinkgoT(), s, "alice", "s3cret")
+		Expect(getWith(GinkgoT(), s, path, map[string]string{"Cookie": c.String()}).Code).
+			To(Equal(http.StatusOK))
+	})
+})
+
+var _ = Describe("Token Bearer Project Scope", func() {
+	var (
+		d   *store.DB
+		s   *api.Server
+		raw string
+		h   map[string]string
+	)
+
+	BeforeEach(func() {
+		d = testutil.OpenDB(GinkgoT(), "server")
+		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
+		seedRunAt(GinkgoT(), d, "home", "site", "web1", time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC))
+		s = newTokenTestServer(GinkgoT(), d)
+
+		var err error
+		var tok *auth.Token
+		raw, tok, err = d.Tokens().Create(context.Background(), "alice", "home", "cli", 0)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tok.Project).To(Equal("home"))
+		h = map[string]string{"Authorization": "Bearer " + raw}
+	})
+
+	It("authenticates with the user token and scopes reads to its project", func() {
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/hosts", h).Code).To(Equal(http.StatusOK))
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/tokens", h).Code).To(Equal(http.StatusOK))
+		rec := getWith(GinkgoT(), s, "/api/v1/projects", h)
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		projects, _ := decodeList[projectInfo](GinkgoT(), rec.Body.Bytes())
+		Expect(projects).To(HaveLen(1))
+		Expect(projects[0].Name).To(Equal("home"))
+	})
+
+	for _, p := range []string{
+		"/api/v1/projects/edge/hosts",
+		"/api/v1/projects/edge/tokens",
+		"/api/v1/projects/edge",
+	} {
+		It("denies access to "+p, func() {
+			Expect(getWith(GinkgoT(), s, p, h).Code).To(Equal(http.StatusForbidden))
+		})
+	}
+
+	It("accepts the webhook-style X-Strangle-Token header", func() {
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/hosts",
+			map[string]string{"X-Strangle-Token": raw}).Code).To(Equal(http.StatusOK))
+	})
+
+	It("keeps /me session-only: a bearer token is not a UI login", func() {
+		Expect(getWith(GinkgoT(), s, "/api/v1/me", h).Code).To(Equal(http.StatusUnauthorized))
+	})
+
+	It("rejects a wrong bearer value", func() {
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects",
+			map[string]string{"Authorization": "Bearer wrong"}).Code).To(Equal(http.StatusUnauthorized))
+	})
+
+	It("rejects a revoked bearer value", func() {
+		Expect(d.Tokens().Remove(context.Background(), "alice", "home", "cli")).To(Succeed())
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/hosts", h).Code).To(Equal(http.StatusUnauthorized))
+	})
+})
+
+var _ = Describe("Static Token Token Management", func() {
+	var s *api.Server
+
+	BeforeEach(func() {
+		d := testutil.OpenDB(GinkgoT(), "server")
+		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
+		apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
+		s = api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "sekrit", zap.NewNop())
+	})
+
+	const path = "/api/v1/projects/home/tokens"
+	for _, tc := range []struct {
+		name string
+		h    map[string]string
+	}{
+		{"X-Strangle-Token header", map[string]string{"X-Strangle-Token": "sekrit"}},
+		{"Authorization header", map[string]string{"Authorization": "Bearer sekrit"}},
+	} {
+		It("rejects the static token via its "+tc.name, func() {
+			Expect(getWith(GinkgoT(), s, path, tc.h).Code).To(Equal(http.StatusUnauthorized))
+			Expect(postJSON(GinkgoT(), s, path, `{"name":"x"}`, tc.h).Code).To(Equal(http.StatusUnauthorized))
+		})
+	}
+})
+
+var _ = Describe("Token Management Without User Identity", func() {
+	It("manages ownerless tokens when no users are configured", func() {
+		// No users (auth off) but a token store exists: token management works
+		// with an ownerless token instead of requiring a user account.
+		d := testutil.OpenDB(GinkgoT(), "server")
+		s := newTokenTestServer(GinkgoT(), d)
+		path := "/api/v1/projects/home/tokens"
+
+		Expect(getWith(GinkgoT(), s, path, nil).Code).To(Equal(http.StatusOK))
+		Expect(postJSON(GinkgoT(), s, path, `{"name":"x"}`, nil).Code).To(Equal(http.StatusCreated))
+		Expect(deleteWith(GinkgoT(), s, path+"/x", nil).Code).To(Equal(http.StatusNoContent))
+	})
+})
+
+var _ = Describe("Token Management With Auth Disabled", func() {
+	It("manages tokens anonymously under auth_disable", func() {
+		// auth_disable keeps the API open even with accounts present, so token
+		// management no longer needs a session or user token.
+		d := testutil.OpenDB(GinkgoT(), "auth-disabled")
+		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
+		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
+		s := api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "", zap.NewNop(),
+			api.WithAuthDisabled())
+
+		Expect(doGet(GinkgoT(), s, "/api/v1/me").Code).To(Equal(http.StatusOK))
+		path := "/api/v1/projects/home/tokens"
+		Expect(postJSON(GinkgoT(), s, path, `{"name":"ci"}`, nil).Code).To(Equal(http.StatusCreated))
+		rec := getWith(GinkgoT(), s, path, nil)
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		list, _ := decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
+		Expect(list).To(HaveLen(1))
+		Expect(list[0].Name).To(Equal("ci"))
+		Expect(deleteWith(GinkgoT(), s, path+"/ci", nil).Code).To(Equal(http.StatusNoContent))
+	})
+})
+
+var _ = Describe("Token Management Without Store", func() {
+	It("reports token storage as unavailable instead of panicking", func() {
+		// No users, no tokens: auth is off, the endpoints report that token
+		// storage is unavailable instead of panicking.
+		s := newTestServer(GinkgoT())
+		path := "/api/v1/projects/home/tokens"
+
+		Expect(getWith(GinkgoT(), s, path, nil).Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(postJSON(GinkgoT(), s, path, `{"name":"x"}`, nil).Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(deleteWith(GinkgoT(), s, path+"/x", nil).Code).To(Equal(http.StatusServiceUnavailable))
+	})
+})

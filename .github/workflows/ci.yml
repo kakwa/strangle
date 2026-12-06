@@ -9,9 +9,51 @@ jobs:
   go:
     name: Go
     runs-on: ubuntu-26.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      vault:
+        # Dev mode (root token "root", in-memory) configured for the same
+        # surface as docker-compose/docker-compose.yml: a KV v2 mount at "secret", the
+        # "strangle" AppRole and the policy that grants it projects/*. The
+        # health check reads the role ID, so it only passes once the
+        # configuration below has finished.
+        image: hashicorp/vault:1.17
+        env:
+          VAULT_ADDR: http://127.0.0.1:8200
+          VAULT_TOKEN: root
+        command: >-
+          sh -c "vault server -dev -dev-root-token-id=root
+          -dev-listen-address=0.0.0.0:8200 &
+          until vault status >/dev/null 2>&1; do sleep 1; done;
+          vault secrets disable secret >/dev/null 2>&1 || true;
+          vault secrets enable -path=secret kv-v2;
+          printf 'path \"secret/data/projects/*\" { capabilities = [\"create\", \"read\", \"update\"] }'
+          > /tmp/strangle.hcl;
+          vault policy write strangle /tmp/strangle.hcl;
+          vault write -f auth/approle/role/strangle
+          token_ttl=1h token_max_ttl=2h token_policies=strangle;
+          wait"
+        ports:
+          - 8200:8200
+        options: >-
+          --health-cmd "vault read -field=role_id auth/approle/role/strangle/role-id"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
+      STRANGLE_TEST_DSN: postgres://postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
 
@@ -24,13 +66,33 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: ui/package-lock.json
 
       - name: Install Python development headers and Ansible
         run: sudo apt-get update && sudo apt-get install -y python3-dev pkg-config ansible
 
+      - name: Export Vault AppRole credentials
+        # The live-Vault integration tests skip unless these are set; the
+        # service container above is a dev Vault with the root token "root".
+        run: |
+          VAULT=http://127.0.0.1:8200
+          ROLE_ID=$(curl -sf "$VAULT/v1/auth/approle/role/strangle/role-id" | jq -r .data.role_id)
+          SECRET_ID=$(curl -sf -X POST -H "X-Vault-Token: root" -d '{}' \
+            "$VAULT/v1/auth/approle/role/strangle/secret-id" | jq -r .data.secret_id)
+          {
+            echo "STRANGLE_TEST_VAULT_ADDR=$VAULT"
+            echo "STRANGLE_TEST_VAULT_ROLE_ID=$ROLE_ID"
+            echo "STRANGLE_TEST_VAULT_SECRET_ID=$SECRET_ID"
+          } >> "$GITHUB_ENV"
+
       - name: Vet
         run: make vet
+
+      - name: Lint
+        run: make lint
+
+      - name: Vulnerability check
+        run: make vulncheck
 
       - name: Test
         run: make test
@@ -38,15 +100,26 @@ jobs:
       - name: Coverage
         run: make coverage
 
+      - name: Upload coverage to Codecov
+        # make coverage produces both reports: coverage.out (Go, unit +
+        # integration) and ui/coverage/lcov.info (UI, Cypress + NYC).
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.out,ui/coverage/lcov.info
+          flags: go,ui
+          fail_ci_if_error: false
+          verbose: true
+
       - name: Build
         run: make build
 
-  web:
+  ui:
     name: Web UI
     runs-on: ubuntu-26.04
     defaults:
       run:
-        working-directory: web
+        working-directory: ui
     steps:
       - uses: actions/checkout@v4
 
@@ -59,3 +132,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # The e2e suite serves the production build (dist/) through a mock
+      # API server (cypress/support/mock-server.mjs), so it must run after
+      # the build and needs no other services.
+      - name: E2E (Cypress)
+        run: npm run test:e2e

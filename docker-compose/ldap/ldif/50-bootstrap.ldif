@@ -1,0 +1,12 @@
+# Applied on first start by the osixia/openldap entrypoint.
+dn: ou=people,dc=example,dc=com
+objectClass: organizationalUnit
+ou: people
+
+dn: uid=strangle,ou=people,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: strangle
+cn: Strangle Service
+sn: Service
+mail: strangle@example.com
+userPassword: strangle

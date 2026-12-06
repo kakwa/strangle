@@ -1,0 +1,10 @@
+# Always-fails playbook for the stack-single demo: the run always ends in a
+# failure, so run history and failure reporting have something to show.
+---
+- name: Stack single (always fails)
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Fail on purpose
+      ansible.builtin.fail:
+        msg: "intentional failure for the stack-single demo"

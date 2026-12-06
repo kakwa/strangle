@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Strangle</title>
+    <script>
+      // Applies the persisted (or system) color scheme before React mounts so
+      // the app does not flash the wrong theme on load. Mirrors the logic of
+      // Mantine's ColorSchemeScript (v7), which is a component and therefore
+      // cannot run before the bundle mounts.
+      (function () {
+        var key = "mantine-color-scheme-value"
+        try {
+          var stored = window.localStorage.getItem(key)
+          var colorScheme = stored === "light" || stored === "dark" || stored === "auto" ? stored : "auto"
+          var computed = colorScheme !== "auto" ? colorScheme : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
+          document.documentElement.setAttribute("data-mantine-color-scheme", computed)
+        } catch (e) {}
+      })()
+    </script>
+    <script type="module" crossorigin src="/assets/index-4LaSJAKC.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DrEgz_DV.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

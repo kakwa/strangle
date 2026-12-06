@@ -1,0 +1,66 @@
+# Server configuration for the docker-compose test stack
+# (docker-compose/README.md), dedicated to the stack projects in this
+# directory. Start the server from the repository root with:
+#
+#   ./bin/strangle-server serve -s tests/server.yml -c tests/project.yml
+#
+# The test dataset (projects, the shared SSH key and the internal secret)
+# is loaded into the database by the loader tool:
+#
+#   go run ./tests/stackload
+#
+# See tests/README.md for the full procedure.
+
+# HTTP listen address. Defaults to :8080. (The docker-compose stack's
+# Keycloak listens on 10443, so 8080 is free for the strangle server.)
+listen_addr: ":8080"
+
+# Log level: debug, info, warn or error. Defaults to info.
+log_level: debug
+
+# River's own logs (client and migrator) have a separate level so they can be
+# kept quiet without hiding strangle's logs. Defaults to warn (warning).
+river_logs:
+  level: warn
+
+# The database store's own SQL statements have a separate level. Defaults to
+# warn (warning).
+database_logs:
+  level: warn
+
+# Fallback for jobs that do not define their own schedule in strangle.yml
+# (robfig/cron v3 format). Every minute, so the test runs are easy to watch.
+schedule: "@every 1m"
+
+# Database. The test stack uses SQLite by default: the file is created by
+# the loader tool (go run ./tests/stackload) and lives in this directory.
+# The path resolves against the directory the server was started from, so
+# start the server from the repository root. For PostgreSQL instead,
+# comment the line below and uncomment the DSN after it:
+database:
+  dsn: tests/strangle-test.db
+  # dsn: postgres://postgres@127.0.0.1:5432/strangle
+
+# How many worker child processes to spawn per project for running
+# playbooks. Defaults to 1.
+workers: 2
+
+# Base directory for strangle's runtime files. Relative paths resolve
+# against this file's directory, so this is tests/workdir, the same
+# directory the default configuration uses.
+workdir: workdir/
+
+# Symmetric key for encrypting secret values and SSH private keys at rest.
+# Required: the server refuses to start without it. This is a fixed test key
+# for the local test stack, not a secret. See docs/009-encryption-at-rest.md.
+encryption:
+  key: RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw=
+
+# Disable UI authentication explicitly (local/dev test setup).
+auth_disable: true
+
+# Landlock sandboxing between projects: each project's checkout is
+# read-only for its workers, Ansible writes go to a private scratch
+# directory and only allow-listed binaries may be executed.
+sandbox:
+  enabled: true

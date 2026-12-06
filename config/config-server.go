@@ -1,0 +1,621 @@
+// Package config loads strangle's runtime configuration from three kinds of
+// YAML files:
+//
+//   - server.yml: process-level settings (listen address, log level, default
+//     run schedule, database, auth placeholder).
+//   - project.yml: the inventory of Ansible projects (projects) that
+//     strangle applies; a project may carry a git upstream that strangle
+//     clones and keeps in sync.
+//   - strangle.yml: one per project, at the root of the project directory.
+//     Each entry of its `playbooks` list is a named job with its own
+//     playbook file, inventory, cron schedule and Ansible/SSH options.
+//
+// Configuration is file-only: there are no environment variables.
+package cfg
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/kakwa/strangle/common/auth"
+	"github.com/robfig/cron/v3"
+	"gopkg.in/yaml.v3"
+)
+
+// ServerConfig is the content of server.yml.
+type ServerConfig struct {
+	// ListenAddr is the address the HTTP server listens on. Defaults to
+	// ":8080".
+	ListenAddr string `yaml:"listen_addr,omitempty"`
+	// LogLevel is the log level: debug, info, warn or error. Defaults to
+	// "info".
+	LogLevel string `yaml:"log_level,omitempty"`
+	// RiverLogs holds the logging settings for the River job queue library.
+	// It is independent of LogLevel so River's internal chatter can be
+	// quietened without hiding strangle's own logs. Defaults to warn.
+	RiverLogs RiverLogsConfig `yaml:"river_logs,omitempty"`
+	// DatabaseLogs holds the logging settings for the GORM SQL statements the
+	// run-history store emits. It is independent of LogLevel so query chatter
+	// can be quietened (or turned on at debug) without affecting strangle's
+	// own logs. Defaults to warn: errors and slow queries, nothing else.
+	DatabaseLogs DatabaseLogsConfig `yaml:"database_logs,omitempty"`
+	// Schedule is the fallback schedule for jobs that do not set one in
+	// strangle.yml, in robfig/cron v3 format. Defaults to @every 15m.
+	Schedule string `yaml:"schedule,omitempty"`
+	// Database configures the run-history database.
+	Database DatabaseConfig `yaml:"database,omitempty"`
+	// Workers is how many worker child processes the master spawns to
+	// execute playbook jobs. Each worker owns one embedded Ansible
+	// interpreter, so more workers allow more concurrent runs. Defaults to 1.
+	Workers int `yaml:"workers,omitempty"`
+	// Workdir is the base directory for strangle's runtime files: the
+	// worker socket tree, sandbox manifests, per-project scratch
+	// directories and each worker's embedded Ansible plugins. An absolute
+	// path is used as-is; a relative path resolves against the server
+	// configuration file's directory. Defaults to "workdir" next to
+	// server.yml.
+	Workdir string `yaml:"workdir,omitempty"`
+	// AuthDisable forces UI authentication off even when accounts exist. It
+	// is opt-in (false by default) for local/dev setups where the UI should
+	// stay open to anonymous visitors.
+	AuthDisable bool `yaml:"auth_disable,omitempty"`
+	// Auth configures API authentication. Token is the static sync token;
+	// CLIToken is a user bearer token used by the CLI subcommands.
+	Auth AuthConfig `yaml:"auth,omitempty"`
+	// Encryption holds the symmetric key used to encrypt secret values and
+	// SSH private keys at rest in the database. Optional: an absent block
+	// stores them in clear, the legacy behaviour.
+	Encryption EncryptionConfig `yaml:"encryption,omitempty"`
+	// Sandbox configures Landlock isolation of playbook runs. Disabled by
+	// default: enabling it pins each worker to one project and denies
+	// Ansible writes outside a per-worker scratch directory.
+	Sandbox SandboxConfig `yaml:"sandbox,omitempty"`
+	// Retention is the default run-history policy for projects that do
+	// not declare their own. Disabled when both limits are zero.
+	Retention RetentionConfig `yaml:"retention,omitempty"`
+	// Rotation is the cadence and silence window of the automatic
+	// secret-rotation pass. Disabled when Interval is zero.
+	Rotation RotationConfig `yaml:"rotation,omitempty"`
+	// HostCleanup is the default policy for removing hosts that are no
+	// longer in a project's inventory and have not been seen for a while.
+	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
+	// Vault configures the Vault (or OpenBao) KV v2 backend that holds the
+	// values of vault-type secrets, which are read from it at run time.
+	// Optional: an absent block (no addr) leaves vault-type secret values
+	// reporting that Vault is not configured.
+	Vault VaultConfig `yaml:"vault,omitempty"`
+	// TLS enables HTTPS for the HTTP server. Both files must be set.
+	TLS TLSConfig `yaml:"tls,omitempty"`
+}
+
+// WorkdirPath resolves Workdir to an absolute path: an absolute value is
+// used as-is, a relative one against the server configuration file's
+// directory. An empty value defaults to the "workdir" subdirectory of that
+// directory, so strangle's runtime files live next to its configuration by
+// default.
+func (s *ServerConfig) WorkdirPath(serverPath string) (string, error) {
+	dir := strings.TrimSpace(s.Workdir)
+	if dir == "" {
+		dir = "workdir"
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(filepath.Dir(serverPath), dir)
+	}
+	return filepath.Clean(dir), nil
+}
+
+// RiverLogsConfig is the `river_logs` block of server.yml. It only applies to
+// logs emitted by the River library (client and migrator); strangle's own
+// scheduler entries still follow server.log_level.
+type RiverLogsConfig struct {
+	// Level is debug, info, warn (also accepted: warning) or error.
+	// Defaults to warn.
+	Level string `yaml:"level,omitempty"`
+}
+
+// DatabaseLogsConfig is the `database_logs` block of server.yml. It only
+// applies to the GORM SQL statements logged by the run-history store; the
+// store's own lifecycle entries still follow server.log_level.
+type DatabaseLogsConfig struct {
+	// Level is debug, info, warn (also accepted: warning) or error. At warn
+	// (the default) only errors and slow queries are logged; debug logs every
+	// statement. Defaults to warn.
+	Level string `yaml:"level,omitempty"`
+}
+
+// TLSConfig points at the certificate and private key used by the HTTP
+// server. Both paths must be set; leaving them empty keeps plain HTTP.
+type TLSConfig struct {
+	CertFile string `yaml:"cert_file,omitempty"`
+	KeyFile  string `yaml:"key_file,omitempty"`
+}
+
+// HostCleanupConfig controls automatic host removal. Delay is the minimum
+// age of the host's last sight before it may be removed; Interval is the
+// maintenance cadence and is only read from server.yml. Disabled when Delay
+// is zero.
+type HostCleanupConfig struct {
+	Interval time.Duration `yaml:"interval,omitempty"`
+	Delay    time.Duration `yaml:"delay,omitempty"`
+}
+
+// Enabled reports whether automatic host cleanup is configured.
+func (h HostCleanupConfig) Enabled() bool { return h.Delay > 0 }
+
+// VaultConfig is the optional `vault` block of server.yml: the Vault (or
+// OpenBao) KV v2 backend that holds the values of vault-type secrets. It is
+// server-level, like the certificate Vault spec of a playbook, but shared by
+// every project: each vault-type secret points at one KV secret path (one
+// key per secret name), and the value is read under the secret's own key.
+// strangle only reads from the store; the values are managed externally.
+// An absent block (no addr) leaves vault-type secret reads reporting that
+// Vault is not configured.
+type VaultConfig struct {
+	// Addr is the base URL of the Vault server, for example
+	// http://vault:8200. Required when the block is present.
+	Addr string `yaml:"addr,omitempty"`
+	// Namespace selects a Vault namespace (Enterprise). Empty for a
+	// single-tenant server.
+	Namespace string `yaml:"namespace,omitempty"`
+	// KV is the name of the KV v2 secrets engine mount that stores the
+	// vault-type secret values. Defaults to "secret".
+	KV string `yaml:"kv,omitempty"`
+	// AuthMount is the AppRole auth mount used to log in. Defaults to
+	// "approle".
+	AuthMount string `yaml:"auth_mount,omitempty"`
+	// RoleID is the AppRole role ID, inline or from RoleIDFile.
+	RoleID string `yaml:"role_id,omitempty"`
+	// RoleIDFile points at a file holding the AppRole role ID.
+	RoleIDFile string `yaml:"role_id_file,omitempty"`
+	// SecretID is the AppRole secret ID, inline or from SecretIDFile.
+	SecretID string `yaml:"secret_id,omitempty"`
+	// SecretIDFile points at a file holding the AppRole secret ID.
+	SecretIDFile string `yaml:"secret_id_file,omitempty"`
+	// CACertFile is a PEM file of CA certificates used to verify the Vault
+	// server. Empty accepts the system roots.
+	CACertFile string `yaml:"ca_cert_file,omitempty"`
+}
+
+// Enabled reports whether a vault block is configured.
+func (v VaultConfig) Enabled() bool { return v.Addr != "" }
+
+// RetentionConfig purges finished run history. MaxAge removes runs older
+// than the duration; MaxCount keeps only the newest N runs. Both limits are
+// optional and can be combined: a run is purged when either rule selects it.
+// Interval is the maintenance cadence and is only read from server.yml.
+type RetentionConfig struct {
+	Interval time.Duration `yaml:"interval,omitempty"`
+	MaxAge   time.Duration `yaml:"max_age,omitempty"`
+	MaxCount int           `yaml:"max_count,omitempty"`
+}
+
+// Enabled reports whether either retention rule is configured.
+func (r RetentionConfig) Enabled() bool {
+	return r.MaxAge > 0 || r.MaxCount > 0
+}
+
+// RotationConfig controls the master's automatic secret-rotation pass.
+// Interval is the cadence at which the pass checks for due rotations and
+// silent secrets, and is only read from server.yml. Silence is the quiet
+// window after which a versioned secret that has had no read or tick raises
+// a secret.silent alert (zero disables the silence alert). Per-secret
+// rotation itself is driven by each secret's __setting__ companion; this
+// block only tunes the housekeeping cadence and the silence alert. The pass
+// is enabled when Interval is positive.
+type RotationConfig struct {
+	// Interval is the maintenance cadence of the rotation pass.
+	Interval time.Duration `yaml:"interval,omitempty"`
+	// Silence is how long a secret may go without a read or tick before the
+	// pass raises a secret.silent alert. Zero disables the alert.
+	Silence time.Duration `yaml:"silence,omitempty"`
+}
+
+// Enabled reports whether the rotation pass is configured.
+func (r RotationConfig) Enabled() bool { return r.Interval > 0 }
+
+// SandboxConfig controls Landlock isolation between projects. It is
+// opt-in because a sandboxed worker can only read its own project, a
+// limited set of system paths (/usr plus a default /etc set) and the paths
+// listed below; execution is denied except for an allow list.
+type SandboxConfig struct {
+	// Enabled turns on per-project workers and Landlock enforcement.
+	Enabled bool `yaml:"enabled,omitempty"`
+	// ReadOnly lists additional absolute paths made readable to every
+	// sandboxed worker (for example a shared, read-only role repository).
+	ReadOnly []string `yaml:"read_only,omitempty"`
+	// Writable lists additional absolute paths a sandboxed worker may write
+	// to. Project directories stay read-only regardless of this list.
+	Writable []string `yaml:"writable,omitempty"`
+	// ExecAllow lists absolute paths a sandboxed worker may execute. By
+	// default only the binaries the local Ansible machinery needs itself
+	// are allowed (the sh wrapper, mkdir/rm/chmod, sudo and the local
+	// python3 interpreters). Add the commands playbooks run on localhost
+	// here; the interpreters of scripts they invoke need entries too
+	// (e.g. /usr/bin/perl for pvesh).
+	ExecAllow []string `yaml:"exec_allow,omitempty"`
+	// EtcAllow lists files and directories under /etc a sandboxed worker
+	// may read, beyond the default set (passwd, group, hosts, resolv.conf,
+	// nsswitch.conf, services, protocols, localtime, sudoers, sudoers.d
+	// and ssl). Entries may be relative to /etc or absolute paths.
+	EtcAllow []string `yaml:"etc_allow,omitempty"`
+}
+
+// AuthConfig configures API authentication from the auth section of
+// server.yml.
+type AuthConfig struct {
+	// Token is the static machine token. It is accepted only by project
+	// hook endpoints and is never treated as a user identity.
+	Token string `yaml:"token,omitempty"`
+	// CLIToken is a user API token (st_...) for out-of-band API clients such
+	// as scripts and dashboards. The server ignores it: it is a client-side
+	// setting only.
+	CLIToken string `yaml:"cli_token,omitempty"`
+	// Roles maps identities (users and directory groups) to permission
+	// roles. Optional: when the block is absent every authenticated
+	// identity is an admin, the behaviour before roles existed.
+	Roles RolesConfig `yaml:"roles,omitempty"`
+	// LDAP configures LDAP-backed login. Optional; an absent block leaves
+	// LDAP login disabled.
+	LDAP LDAPServerConfig `yaml:"ldap,omitempty"`
+	// OAuth2 configures OAuth2/OIDC-backed login (e.g. Keycloak).
+	// Optional; an absent block leaves OAuth2 login disabled.
+	OAuth2 OAuth2ServerConfig `yaml:"oauth2,omitempty"`
+}
+
+// RolesConfig maps identities to permission roles. Resolution takes the
+// highest of the default role, the role configured for the username, and
+// the roles configured for each of the identity's directory groups. Local
+// accounts have no groups, so for them only Default and Users apply.
+type RolesConfig struct {
+	// Default is the role every authenticated identity gets unless a
+	// Users or Groups entry grants a higher one. Defaults to "viewer".
+	Default string `yaml:"default,omitempty"`
+	// Users maps usernames to the role they get on top of Default.
+	Users map[string]string `yaml:"users,omitempty"`
+	// Groups maps directory (LDAP/OAuth2) group names to roles.
+	Groups map[string]string `yaml:"groups,omitempty"`
+}
+
+// Enabled reports whether role settings are configured.
+func (r RolesConfig) Enabled() bool {
+	return r.Default != "" || len(r.Users) > 0 || len(r.Groups) > 0
+}
+
+// LDAPServerConfig is the auth.ldap block of server.yml: an LDAP directory
+// to authenticate users against, with optional group resolution.
+type LDAPServerConfig struct {
+	// URL of the LDAP server, e.g. ldap://127.0.0.1:389 or
+	// ldaps://127.0.0.1:636.
+	URL string `yaml:"url,omitempty"`
+	// BaseDN is the search base for user lookups.
+	BaseDN string `yaml:"base_dn,omitempty"`
+	// UserFilter is the search filter for the user entry; %s is replaced
+	// with the escaped username. Defaults to "(uid=%s)".
+	UserFilter string `yaml:"user_filter,omitempty"`
+	// BindDN and BindPassword are an optional service account used for the
+	// user search; empty performs an anonymous search.
+	BindDN       string `yaml:"bind_dn,omitempty"`
+	BindPassword string `yaml:"bind_password,omitempty"`
+	// GroupBaseDN is the search base for group entries. Empty disables
+	// group (and therefore group-based role) resolution.
+	GroupBaseDN string `yaml:"group_base_dn,omitempty"`
+	// GroupUserAttr is the group attribute that holds member DNs.
+	// Defaults to "member".
+	GroupUserAttr string `yaml:"group_user_attr,omitempty"`
+	// SkipVerify disables TLS certificate verification.
+	SkipVerify bool `yaml:"skip_verify,omitempty"`
+}
+
+// Enabled reports whether an LDAP block is configured.
+func (l LDAPServerConfig) Enabled() bool {
+	return l.URL != "" && l.BaseDN != ""
+}
+
+// OAuth2ServerConfig is the auth.oauth2 block of server.yml: an
+// OAuth2/OIDC provider (e.g. Keycloak) to log in through.
+type OAuth2ServerConfig struct {
+	// ClientID and ClientSecret are the registered OAuth2 client
+	// credentials.
+	ClientID     string `yaml:"client_id,omitempty"`
+	ClientSecret string `yaml:"client_secret,omitempty"`
+	// AuthURL, TokenURL and UserInfoURL are the provider endpoints.
+	AuthURL     string `yaml:"auth_url,omitempty"`
+	TokenURL    string `yaml:"token_url,omitempty"`
+	UserInfoURL string `yaml:"user_info_url,omitempty"`
+	// Scopes requested at authorization. Defaults to
+	// ["openid", "profile", "email"].
+	Scopes []string `yaml:"scopes,omitempty"`
+	// RedirectURL is where the provider sends the user back with the
+	// authorization code; it must point at this server's
+	// /api/v1/login/oauth2/callback.
+	RedirectURL string `yaml:"redirect_url,omitempty"`
+	// UsernameClaim is the userinfo claim that carries the username.
+	// Defaults to "preferred_username".
+	UsernameClaim string `yaml:"username_claim,omitempty"`
+	// GroupsClaim is the userinfo claim that carries group names; it may
+	// hold a list of strings or a single string. Empty disables group
+	// (and therefore group-based role) resolution.
+	GroupsClaim string `yaml:"groups_claim,omitempty"`
+	// SkipVerify disables TLS certificate verification.
+	SkipVerify bool `yaml:"skip_verify,omitempty"`
+}
+
+// Enabled reports whether an OAuth2 block is configured.
+func (o OAuth2ServerConfig) Enabled() bool {
+	return o.ClientID != "" && o.ClientSecret != ""
+}
+
+// EncryptionConfig is the top-level encryption block of server.yml. It
+// holds the symmetric key with which secret values and SSH private keys
+// are encrypted at rest in the database.
+type EncryptionConfig struct {
+	// Key is the base64-encoded AES key of 16, 24 or 32 bytes. It is
+	// required: secret values and SSH private keys are always encrypted
+	// at rest, and the server refuses to start without it.
+	Key string `yaml:"key"`
+}
+
+// DatabaseConfig configures the database that stores run history.
+type DatabaseConfig struct {
+	// DSN is the connection string. It is required: run history, users and
+	// the job queue all live in the same database.
+	//
+	// PostgreSQL is selected by a postgres:// (or postgresql://) URI. Any
+	// other value is treated as SQLite: a file path, a file: URI, or a
+	// sqlite:// URI. Note the scheduler's River job queue is PostgreSQL-only,
+	// so a full server still needs a postgres:// DSN; SQLite is intended for
+	// local development and tests of the store itself.
+	DSN string `yaml:"dsn"`
+}
+
+// readYAML reads and unmarshals the YAML file at path into v.
+func readYAML(path string, v any) error {
+	//nolint:gosec // G304: path is an operator-specified configuration file
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read %q: %w", path, err)
+	}
+	if err := yaml.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("parse %q: %w", path, err)
+	}
+	return nil
+}
+
+// readServer is the read/parse step of the server loaders. It does not
+// validate: LoadServer validates server settings.
+func readServer(path string) (ServerConfig, error) {
+	var cfg ServerConfig
+	if err := readYAML(path, &cfg); err != nil {
+		return ServerConfig{}, err
+	}
+	return cfg, nil
+}
+
+// LoadServer reads only the server.yml file, without a project. It is
+// used by commands that need server-level settings (like the DSN) without
+// resolving the full project inventory.
+func LoadServer(serverPath string) (ServerConfig, error) {
+	cfg, err := readServer(serverPath)
+	if err != nil {
+		return ServerConfig{}, err
+	}
+	if err := cfg.validate(); err != nil {
+		return ServerConfig{}, err
+	}
+	return cfg, nil
+}
+
+// parseSchedule validates a robfig/cron v3 expression, rejecting schedules
+// that never fire.
+func parseSchedule(raw string) error {
+	parsed, err := cron.ParseStandard(raw)
+	if err != nil {
+		return fmt.Errorf("invalid schedule %q: %w", raw, err)
+	}
+	if parsed.Next(time.Now()).IsZero() {
+		return fmt.Errorf("schedule %q has no upcoming occurrence", raw)
+	}
+	return nil
+}
+
+// validate checks the server configuration and applies defaults.
+func (s *ServerConfig) validate() error {
+	if s.ListenAddr == "" {
+		s.ListenAddr = ":8080"
+	}
+	if err := validateLogLevel("server", "log_level", &s.LogLevel, "info"); err != nil {
+		return err
+	}
+	if err := validateLogLevel("server", "river_logs.level", &s.RiverLogs.Level, "warn"); err != nil {
+		return err
+	}
+	if err := validateLogLevel("server", "database_logs.level", &s.DatabaseLogs.Level, "warn"); err != nil {
+		return err
+	}
+	if strings.TrimSpace(s.Schedule) == "" {
+		s.Schedule = "@every 15m"
+	}
+	if err := parseSchedule(s.Schedule); err != nil {
+		return fmt.Errorf("server: schedule: %w", err)
+	}
+	if strings.TrimSpace(s.Database.DSN) == "" {
+		return errors.New("server: database.dsn is required")
+	}
+	if s.Workers <= 0 {
+		s.Workers = 1
+	}
+	if err := validateRetention("server", &s.Retention); err != nil {
+		return err
+	}
+	if err := validateRotation("server", &s.Rotation); err != nil {
+		return err
+	}
+	if err := validateHostCleanup("server", &s.HostCleanup); err != nil {
+		return err
+	}
+	if (s.TLS.CertFile == "") != (s.TLS.KeyFile == "") {
+		return errors.New("server: tls.cert_file and tls.key_file must be set together")
+	}
+	if err := s.validateVault(); err != nil {
+		return err
+	}
+	if err := s.validateAuth(); err != nil {
+		return err
+	}
+	if err := s.validateEncryption(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validateVault checks the optional vault block and applies its defaults. An
+// absent block (no addr) is valid and leaves Vault disabled.
+func (s *ServerConfig) validateVault() error {
+	v := &s.Vault
+	if !v.Enabled() {
+		return nil
+	}
+	u, err := url.Parse(v.Addr)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("server: vault.addr %q must be an http(s) URL", v.Addr)
+	}
+	if (v.RoleID == "" && v.RoleIDFile == "") || (v.SecretID == "" && v.SecretIDFile == "") {
+		return errors.New("server: vault requires role_id/secret_id or role_id_file/secret_id_file")
+	}
+	if v.KV == "" {
+		v.KV = "secret"
+	}
+	if v.AuthMount == "" {
+		v.AuthMount = "approle"
+	}
+	return nil
+}
+
+// validateAuth checks the auth block: the role map and the external login
+// backends. Each part is independent and optional.
+func (s *ServerConfig) validateAuth() error {
+	a := &s.Auth
+	if a.Roles.Enabled() {
+		if _, err := auth.NewRoleSettings(a.Roles.Default, a.Roles.Users, a.Roles.Groups); err != nil {
+			return fmt.Errorf("server: auth.roles: %w", err)
+		}
+	}
+	if a.LDAP.Enabled() {
+		if _, err := auth.NewLDAPClient(auth.LDAPConfig{
+			URL:           a.LDAP.URL,
+			BaseDN:        a.LDAP.BaseDN,
+			UserFilter:    a.LDAP.UserFilter,
+			BindDN:        a.LDAP.BindDN,
+			BindPassword:  a.LDAP.BindPassword,
+			GroupBaseDN:   a.LDAP.GroupBaseDN,
+			GroupUserAttr: a.LDAP.GroupUserAttr,
+			SkipVerify:    a.LDAP.SkipVerify,
+		}); err != nil {
+			return fmt.Errorf("server: auth.ldap: %w", err)
+		}
+	}
+	if a.OAuth2.Enabled() {
+		if _, err := auth.NewOAuth2Client(auth.OAuth2Config{
+			ClientID:      a.OAuth2.ClientID,
+			ClientSecret:  a.OAuth2.ClientSecret,
+			AuthURL:       a.OAuth2.AuthURL,
+			TokenURL:      a.OAuth2.TokenURL,
+			UserInfoURL:   a.OAuth2.UserInfoURL,
+			Scopes:        a.OAuth2.Scopes,
+			RedirectURL:   a.OAuth2.RedirectURL,
+			UsernameClaim: a.OAuth2.UsernameClaim,
+			GroupsClaim:   a.OAuth2.GroupsClaim,
+			SkipVerify:    a.OAuth2.SkipVerify,
+		}); err != nil {
+			return fmt.Errorf("server: auth.oauth2: %w", err)
+		}
+	}
+	return nil
+}
+
+// validateEncryption checks the top-level encryption block. The key is
+// required: secret values and SSH private keys are always encrypted at
+// rest. It must be base64 and decode to 16, 24 or 32 bytes of AES key
+// material.
+func (s *ServerConfig) validateEncryption() error {
+	if strings.TrimSpace(s.Encryption.Key) == "" {
+		return errors.New("server: encryption.key is required (base64-encoded AES key of 16, 24 or 32 bytes; generate one with `openssl rand -base64 32`)")
+	}
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s.Encryption.Key))
+	if err != nil {
+		return fmt.Errorf("server: encryption.key is not valid base64: %w", err)
+	}
+	switch len(key) {
+	case 16, 24, 32:
+	default:
+		return fmt.Errorf("server: encryption.key must decode to 16, 24 or 32 bytes (got %d)", len(key))
+	}
+	return nil
+}
+
+// validateLogLevel applies the default and checks the level against the
+// values accepted by common/logging. "warning" is accepted as an alias for
+// "warn" and normalized to it.
+func validateLogLevel(where, field string, level *string, def string) error {
+	if *level == "" {
+		*level = def
+	}
+	switch *level {
+	case "debug", "info", "warn", "error":
+	case "warning":
+		*level = "warn"
+	default:
+		return fmt.Errorf("%s: %s must be one of debug, info, warn, error (got %q)", where, field, *level)
+	}
+	return nil
+}
+
+// validateRetention rejects negative limits and gives an enabled policy a
+// default maintenance interval.
+func validateRetention(where string, r *RetentionConfig) error {
+	if r.Interval < 0 {
+		return fmt.Errorf("%s: retention.interval must not be negative", where)
+	}
+	if r.MaxAge < 0 {
+		return fmt.Errorf("%s: retention.max_age must not be negative", where)
+	}
+	if r.MaxCount < 0 {
+		return fmt.Errorf("%s: retention.max_count must not be negative", where)
+	}
+	if r.Enabled() && r.Interval == 0 {
+		r.Interval = time.Hour
+	}
+	return nil
+}
+
+// validateRotation rejects negative intervals and windows.
+func validateRotation(where string, r *RotationConfig) error {
+	if r.Interval < 0 {
+		return fmt.Errorf("%s: rotation.interval must not be negative", where)
+	}
+	if r.Silence < 0 {
+		return fmt.Errorf("%s: rotation.silence must not be negative", where)
+	}
+	return nil
+}
+
+// validateHostCleanup rejects negative delays and gives an enabled policy a
+// default maintenance interval.
+func validateHostCleanup(where string, h *HostCleanupConfig) error {
+	if h.Interval < 0 {
+		return fmt.Errorf("%s: host_cleanup.interval must not be negative", where)
+	}
+	if h.Delay < 0 {
+		return fmt.Errorf("%s: host_cleanup.delay must not be negative", where)
+	}
+	if h.Enabled() && h.Interval == 0 {
+		h.Interval = time.Hour
+	}
+	return nil
+}

@@ -1,0 +1,178 @@
+package jobworker
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/kakwa/strangle/controller/jobmanager"
+	store "github.com/kakwa/strangle/model"
+	"go.uber.org/zap"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+// Client is the manager-side RPC client used to exercise this server.
+type Client = jobmanager.Client
+
+type testHandler struct {
+	run func(RunArgs) RunReply
+}
+
+func (h testHandler) RunPlaybook(args RunArgs) RunReply {
+	return h.run(args)
+}
+
+// startServer serves a protocol handler on a private unix socket and returns
+// a client connected to it.
+func startServer(t GinkgoTInterface, h Handler) *Client {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "worker.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := Serve(ctx, path, NewRPCServer(h), zap.NewNop(), time.Second); err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+	}()
+
+	cli, err := jobmanager.Dial(ctx, path)
+	if err != nil {
+		cancel()
+		<-done
+		t.Fatalf("Dial: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cli.Close()
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("server did not stop")
+		}
+	})
+	return cli
+}
+
+var _ = Describe("RPCServer", func() {
+	It("round-trips a playbook run between client and server", func() {
+		var got RunArgs
+		cli := startServer(GinkgoT(), testHandler{run: func(args RunArgs) RunReply {
+			got = args
+			return RunReply{
+				ExitCode: 7,
+				Facts:    map[string]json.RawMessage{"host": json.RawMessage(`{"ok":true}`)},
+				Hosts:    []HostCounters{{Host: "web1", TaskCounters: store.TaskCounters{Changed: 1}}},
+				Tasks:    []TaskOutcome{{Task: "Write marker", Host: "web1", Status: "changed", Diff: "+new"}},
+			}
+		}})
+
+		Expect(cli.Ping(context.Background())).To(Succeed())
+
+		result, err := cli.RunPlaybook(context.Background(), "home", "home/ping", "/work", nil, false, "-m", "debug")
+		Expect(err).ToNot(HaveOccurred())
+		wantArgs := RunArgs{
+			Project:    "home",
+			Scope:      "home/ping",
+			WorkingDir: "/work",
+			Args:       []string{"-m", "debug"},
+		}
+		Expect(got).To(Equal(wantArgs))
+		Expect(result.ExitCode).To(Equal(7))
+		Expect(string(result.Facts["host"])).To(Equal(`{"ok":true}`))
+		Expect(result.Hosts).To(HaveLen(1))
+		Expect(result.Hosts[0].Host).To(Equal("web1"))
+		Expect(result.Hosts[0].Changed).To(Equal(1))
+		Expect(result.Tasks).To(HaveLen(1))
+		Expect(result.Tasks[0].Status).To(Equal("changed"))
+		Expect(result.Tasks[0].Diff).To(Equal("+new"))
+	})
+
+	It("propagates a handler error to the client", func() {
+		cli := startServer(GinkgoT(), testHandler{run: func(RunArgs) RunReply {
+			return RunReply{ExitCode: 3, Error: "setup failed"}
+		}})
+
+		result, err := cli.RunPlaybook(context.Background(), "", "", ".", nil, false)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(Equal("setup failed"))
+		Expect(result.ExitCode).To(Equal(3))
+	})
+
+	It("cancels an in-flight run and keeps the connection usable", func() {
+		started := make(chan struct{})
+		release := make(chan struct{})
+		cli := startServer(GinkgoT(), testHandler{run: func(RunArgs) RunReply {
+			close(started)
+			<-release
+			return RunReply{}
+		}})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := cli.RunPlaybook(ctx, "", "", ".", nil, false)
+			done <- err
+		}()
+
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			Fail("handler did not start")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			Expect(err).To(HaveOccurred())
+		case <-time.After(5 * time.Second):
+			Fail("RunPlaybook did not return after cancellation")
+		}
+
+		close(release)
+		// The late reply is discarded by net/rpc; the connection stays usable.
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			err := cli.Ping(context.Background())
+			if err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				Fail(fmt.Sprintf("Ping after cancellation: %v", err))
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+
+	It("serves concurrent calls", func() {
+		bothStarted := make(chan struct{})
+		var mu sync.Mutex
+		started := 0
+		cli := startServer(GinkgoT(), testHandler{run: func(RunArgs) RunReply {
+			mu.Lock()
+			started++
+			n := started
+			mu.Unlock()
+			if n == 2 {
+				close(bothStarted)
+			}
+			<-bothStarted
+			return RunReply{}
+		}})
+
+		errs := make(chan error, 2)
+		for i := 0; i < 2; i++ {
+			go func() {
+				_, err := cli.RunPlaybook(context.Background(), "", "", ".", nil, false)
+				errs <- err
+			}()
+		}
+		for i := 0; i < 2; i++ {
+			Expect(<-errs).ToNot(HaveOccurred())
+		}
+	})
+})

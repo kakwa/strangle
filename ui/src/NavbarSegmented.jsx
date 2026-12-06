@@ -1,0 +1,91 @@
+import { useMemo } from 'react'
+import {
+  IconApi,
+  IconBook,
+  IconFingerprint,
+  IconGauge,
+  IconKey,
+  IconLock,
+  IconLogout,
+  IconServer2,
+} from '@tabler/icons-react'
+import { NativeSelect, Stack, UnstyledButton } from '@mantine/core'
+import classes from './NavbarSegmented.module.css'
+
+const sections = [
+  { icon: IconGauge, label: 'Dashboard' },
+  { icon: IconBook, label: 'Playbooks' },
+  { icon: IconServer2, label: 'Hosts' },
+  { icon: IconFingerprint, label: 'SSH' },
+  { icon: IconLock, label: 'Secrets' },
+  { icon: IconKey, label: 'Tokens' },
+  { icon: IconApi, label: 'API' },
+]
+
+export function NavbarSegmented({
+  active,
+  onSection,
+  projects,
+  selectedProject,
+  onScopeChange,
+  onLogout,
+  collapsed = false,
+}) {
+  const activeSection = active.toLowerCase()
+  const projectData = useMemo(
+    () => (projects || []).map((p) => ({ label: p.name, value: p.name })),
+    [projects],
+  )
+
+  return (
+    <nav className={classes.navbar} data-collapsed={collapsed || undefined}>
+      <div>
+        {projectData.length > 0 && !collapsed && (
+          <Stack gap="xs">
+            <NativeSelect
+              aria-label="Project"
+              label="Project"
+              size="xs"
+              value={selectedProject || projectData[0]?.value || ''}
+              onChange={(event) => onScopeChange(event.currentTarget.value)}
+              data={projectData}
+            />
+          </Stack>
+        )}
+      </div>
+
+      <div className={classes.navbarMain} style={{ marginTop: 'var(--mantine-spacing-md)' }}>
+        {sections.map((item) => (
+          <UnstyledButton
+            key={item.label}
+            className={classes.link}
+            data-active={item.label.toLowerCase() === activeSection || undefined}
+            aria-label={item.label}
+            title={collapsed ? item.label : undefined}
+            onClick={(event) => {
+              event.preventDefault()
+              onSection(item.label)
+            }}
+          >
+            <item.icon className={classes.linkIcon} stroke={1.5} />
+            {!collapsed && <span>{item.label}</span>}
+          </UnstyledButton>
+        ))}
+      </div>
+
+      <div className={classes.footer}>
+        <a
+          href="#"
+          className={classes.link}
+          onClick={(event) => {
+            event.preventDefault()
+            onLogout()
+          }}
+        >
+          <IconLogout className={classes.linkIcon} stroke={1.5} />
+          {!collapsed && <span>Logout</span>}
+        </a>
+      </div>
+    </nav>
+  )
+}

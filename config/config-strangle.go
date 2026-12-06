@@ -1,0 +1,750 @@
+package cfg
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"text/template"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// ProjectConfig is one Ansible project: the project.yml entry merged with
+// the named playbooks of its directory's strangle.yml.
+type ProjectConfig struct {
+	// Name is the project's identifier from the project. It is globally
+	// unique and exposed as the project name in the versioned API.
+	Name string
+	// Path is the resolved directory of the Ansible project.
+	Path string
+	// Git is the upstream repository placeholder from the project.
+	Git GitConfig
+	// Retention is this project's run-history policy, overriding the
+	// server default when it enables either rule.
+	Retention RetentionConfig
+	// HostCleanup overrides the server's host-cleanup delay when enabled.
+	HostCleanup HostCleanupConfig
+
+	// WorkingDir is the directory the playbooks run from. Ansible resolves
+	// ansible.cfg, relative paths and roles relative to it. Defaults to
+	// Path.
+	WorkingDir string
+
+	// Schedule is the project-level default for jobs that do not set their
+	// own. Empty means jobs inherit server.yml's schedule.
+	Schedule string
+	// Playbooks are the resolved, ordered jobs of this project.
+	Playbooks []PlaybookConfig
+	// SSHKeys are the resolved private keys to load into the database at
+	// startup. PrivateKeyFile has been replaced by the file's contents.
+	SSHKeys []SSHKeySpec
+}
+
+// Playbook returns the named playbook of the project.
+func (t ProjectConfig) Playbook(name string) (PlaybookConfig, bool) {
+	for _, pb := range t.Playbooks {
+		if pb.Name == name {
+			return pb, true
+		}
+	}
+	return PlaybookConfig{}, false
+}
+
+// projectFile is the on-disk shape of a strangle.yml. Strict decoding of this
+// struct rejects the old flat format (a list of file names plus a project-wide
+// inventory) as well as misspelled keys.
+type projectFile struct {
+	WorkingDir string         `yaml:"working_dir,omitempty"`
+	Options    OptionsSpec    `yaml:"options,omitempty"`
+	Schedule   string         `yaml:"schedule,omitempty"`
+	Playbooks  []PlaybookSpec `yaml:"playbooks"`
+}
+
+// PlaybookSpec is one entry of the `playbooks` list in strangle.yml.
+type PlaybookSpec struct {
+	// Name identifies the job in the API, web UI and run history.
+	Name string `yaml:"name"`
+	// Playbook is the playbook file to execute, relative to working_dir
+	// (or absolute).
+	Playbook string `yaml:"playbook"`
+	// Inventory is the inventory file or directory, relative to working_dir
+	// (or absolute).
+	Inventory string `yaml:"inventory"`
+	// Schedule is a robfig/cron v3 expression for this job. It overrides
+	// the project-level schedule.
+	Schedule string `yaml:"schedule,omitempty"`
+	// Secrets lists the named secret documents this job needs. Each name
+	// references a secret stored for the project (managed over the API/UI);
+	// the value is injected into the run under the strangle_secrets variable
+	// at the key of the name.
+	Secrets []string `yaml:"secrets,omitempty"`
+	// ExternalFacts, when true, injects the facts of every host in the
+	// project into the run under the external_fact variable, keyed by host
+	// name. One playbook can then consume another host's facts (for example
+	// a monitoring URL gathered on a different node).
+	ExternalFacts bool `yaml:"external_facts,omitempty"`
+	// Options override the project-level `options` defaults for this job.
+	Options OptionsSpec `yaml:"options,omitempty"`
+}
+
+// OptionsSpec is the `options` block, both as project-level defaults and as a
+// per-playbook override. Pointer scalars distinguish "unset" from false/0 so
+// defaults can be overridden explicitly.
+type OptionsSpec struct {
+	User string `yaml:"user,omitempty"`
+	// Connection is the Ansible connection plugin used for the run. It
+	// defaults to strangle_ssh, the bridge into the process's SSH
+	// multiplexer; other values (e.g. local) are passed through as-is.
+	Connection             string   `yaml:"connection,omitempty"`
+	Become                 *bool    `yaml:"become,omitempty"`
+	BecomeMethod           string   `yaml:"become_method,omitempty"`
+	BecomeUser             string   `yaml:"become_user,omitempty"`
+	BecomePasswordFile     string   `yaml:"become_password_file,omitempty"`
+	ConnectionPasswordFile string   `yaml:"connection_password_file,omitempty"`
+	VaultPasswordFile      string   `yaml:"vault_password_file,omitempty"`
+	SSH                    *SSHSpec `yaml:"ssh,omitempty"`
+}
+
+// SSHSpec is the YAML shape of the SSH transport options.
+type SSHSpec struct {
+	// Enabled is accepted for backward compatibility but has no effect:
+	// every playbook runs through the strangle_ssh connection.
+	Enabled              *bool            `yaml:"enabled,omitempty"`
+	User                 string           `yaml:"user,omitempty"`
+	Port                 *int             `yaml:"port,omitempty"`
+	PrivateKeyFile       string           `yaml:"private_key_file,omitempty"`
+	PrivateKeyPassphrase string           `yaml:"private_key_passphrase,omitempty"`
+	UseAgent             *bool            `yaml:"use_agent,omitempty"`
+	Password             string           `yaml:"password,omitempty"`
+	HostKeyPolicy        HostKeyPolicy    `yaml:"host_key_policy,omitempty"`
+	KnownHostsFile       string           `yaml:"known_hosts_file,omitempty"`
+	CAFiles              []string         `yaml:"ca_files,omitempty"`
+	Certificate          *CertificateSpec `yaml:"certificate,omitempty"`
+}
+
+// CertificateSpec configures short-lived SSH user certificates. It is a
+// pointer in SSHSpec so a playbook override can distinguish "unset" from an
+// explicit backend choice.
+type CertificateSpec struct {
+	Backend     CertificateBackend    `yaml:"backend,omitempty"`
+	TTL         string                `yaml:"ttl,omitempty"`
+	Principals  []string              `yaml:"principals,omitempty"`
+	KeyIDPrefix string                `yaml:"key_id_prefix,omitempty"`
+	Internal    *InternalCASpec       `yaml:"internal,omitempty"`
+	Vault       *VaultCertificateSpec `yaml:"vault,omitempty"`
+}
+
+// InternalCASpec configures signing with a local CA private key.
+type InternalCASpec struct {
+	CAKeyFile string `yaml:"ca_key_file,omitempty"`
+}
+
+// VaultCertificateSpec configures Vault's SSH secrets engine. Credentials can
+// come from YAML or, preferably, from files (e.g. mounted AppRole secrets).
+type VaultCertificateSpec struct {
+	Addr         string `yaml:"addr,omitempty"`
+	Namespace    string `yaml:"namespace,omitempty"`
+	Mount        string `yaml:"mount,omitempty"`
+	Role         string `yaml:"role,omitempty"`
+	AuthMount    string `yaml:"auth_mount,omitempty"`
+	RoleID       string `yaml:"role_id,omitempty"`
+	RoleIDFile   string `yaml:"role_id_file,omitempty"`
+	SecretID     string `yaml:"secret_id,omitempty"`
+	SecretIDFile string `yaml:"secret_id_file,omitempty"`
+	CACertFile   string `yaml:"ca_cert_file,omitempty"`
+}
+
+// PlaybookOptions holds the resolved Ansible and SSH options of one playbook.
+type PlaybookOptions struct {
+	User string
+	// Connection is the Ansible connection plugin for the run. Always set:
+	// it defaults to the strangle_ssh bridge into the process's SSH
+	// multiplexer.
+	Connection             string
+	Become                 bool
+	BecomeMethod           string
+	BecomeUser             string
+	BecomePasswordFile     string
+	ConnectionPasswordFile string
+	VaultPasswordFile      string
+	SSH                    SSHConfig
+}
+
+// PlaybookConfig is a validated, resolved entry of a project's playbooks list.
+type PlaybookConfig struct {
+	// Name is the job identifier used by the API, UI and run history.
+	Name string
+	// ProjectName is the project project this job belongs to.
+	ProjectName string
+	// ProjectPath is the project's project directory, used for default SSH
+	// host-key files.
+	ProjectPath string
+	// Playbook is the configured playbook path (relative to WorkingDir).
+	Playbook string
+	// Inventory is the configured inventory path (relative to WorkingDir).
+	Inventory string
+	// WorkingDir is the absolute directory the job runs from.
+	WorkingDir string
+	// Schedule is the resolved robfig/cron v3 expression for this job.
+	// Empty means it inherits server.yml's schedule.
+	Schedule string
+	// Secrets are the named secret documents this job declares. The worker
+	// resolves their values from the store at run time and injects them under
+	// the strangle_secrets variable.
+	Secrets []string
+	// ExternalFacts, when true, makes the worker inject the facts of every
+	// project host into the run under the external_fact variable, keyed by
+	// host name.
+	ExternalFacts bool
+	// Options are the merged project-level and per-playbook options.
+	Options PlaybookOptions
+}
+
+// SSHKey identifies this playbook's SSH manager. Managers are scoped per job
+// so that different playbooks can use different credentials and host-key
+// policies; the same key is used by the host-key approval API.
+func (p PlaybookConfig) SSHKey() string {
+	return p.ProjectName + "/" + p.Name
+}
+
+// PlaybookPath resolves the playbook file against WorkingDir.
+func (p PlaybookConfig) PlaybookPath() string {
+	if filepath.IsAbs(p.Playbook) {
+		return p.Playbook
+	}
+	return filepath.Join(p.WorkingDir, p.Playbook)
+}
+
+// InventoryPath resolves the inventory against WorkingDir.
+func (p PlaybookConfig) InventoryPath() string {
+	if filepath.IsAbs(p.Inventory) {
+		return p.Inventory
+	}
+	return filepath.Join(p.WorkingDir, p.Inventory)
+}
+
+// Args builds the ansible-playbook argument list for this job. --diff is
+// always included; the become flags are only passed when become is enabled.
+// An optional first argument enables Ansible's check (dry-run) mode for one
+// run without changing the project configuration.
+func (p PlaybookConfig) Args(check ...bool) []string {
+	enabled := len(check) > 0 && check[0]
+	return p.ArgsWithLimit(enabled, "")
+}
+
+// ArgsWithLimit builds the argument list for one run, optionally restricting
+// Ansible to a host pattern with --limit. The pattern is passed as a separate
+// argv element, never through a shell.
+func (p PlaybookConfig) ArgsWithLimit(check bool, limit string) []string {
+	args := []string{"--diff", "-i", p.Inventory}
+	if check {
+		args = append(args, "--check")
+	}
+	if limit != "" {
+		args = append(args, "--limit", limit)
+	}
+	if p.Options.Connection != "" {
+		args = append(args, "--connection", p.Options.Connection)
+	}
+
+	if p.Options.User != "" {
+		args = append(args, "-u", p.Options.User)
+	}
+	if p.Options.Become {
+		args = append(args, "-b")
+		if p.Options.BecomeMethod != "" {
+			args = append(args, "--become-method", p.Options.BecomeMethod)
+		}
+		if p.Options.BecomeUser != "" {
+			args = append(args, "--become-user", p.Options.BecomeUser)
+		}
+		if p.Options.BecomePasswordFile != "" {
+			args = append(args, "--become-password-file", p.Options.BecomePasswordFile)
+		}
+	}
+	if p.Options.ConnectionPasswordFile != "" {
+		args = append(args, "--connection-password-file", p.Options.ConnectionPasswordFile)
+	}
+	if p.Options.VaultPasswordFile != "" {
+		args = append(args, "--vault-password-file", p.Options.VaultPasswordFile)
+	}
+
+	return append(args, p.Playbook)
+}
+
+// HostKeyPolicy controls how unknown SSH host keys are handled.
+type HostKeyPolicy string
+
+const (
+	// PolicyKnownHosts verifies against a classic known_hosts file.
+	PolicyKnownHosts HostKeyPolicy = "known_hosts"
+	// PolicyAPI denies unknown keys until they are approved over the API/UI.
+	PolicyAPI HostKeyPolicy = "api"
+	// PolicyCA trusts host certificates signed by a configured CA.
+	PolicyCA HostKeyPolicy = "ca"
+	// PolicyAuto trusts the first key seen for a host and rejects later changes.
+	PolicyAuto HostKeyPolicy = "auto"
+	// PolicyInsecure accepts any host key. For development only.
+	PolicyInsecure HostKeyPolicy = "insecure"
+)
+
+// Valid reports whether p is a known host key policy.
+func (p HostKeyPolicy) Valid() bool {
+	switch p {
+	case PolicyKnownHosts, PolicyAPI, PolicyCA, PolicyAuto, PolicyInsecure:
+		return true
+	}
+	return false
+}
+
+// CertificateBackend selects how ephemeral SSH user certificates are signed.
+type CertificateBackend string
+
+const (
+	// CertificateInternal signs certificates with a local CA private key.
+	CertificateInternal CertificateBackend = "internal"
+	// CertificateVault signs certificates through Vault's SSH secrets engine.
+	CertificateVault CertificateBackend = "vault"
+)
+
+// Valid reports whether b is a supported certificate backend.
+func (b CertificateBackend) Valid() bool {
+	return b == CertificateInternal || b == CertificateVault
+}
+
+// CertificateConfig is the resolved certificate configuration of one playbook.
+type CertificateConfig struct {
+	Backend     CertificateBackend
+	TTL         time.Duration
+	Principals  []string
+	KeyIDPrefix string
+	Internal    InternalCAConfig
+	Vault       VaultCertificateConfig
+}
+
+// InternalCAConfig is the resolved local-CA certificate configuration.
+type InternalCAConfig struct {
+	CAKeyFile string
+}
+
+// VaultCertificateConfig is the resolved Vault certificate configuration.
+// RoleID and SecretID may have been read from files at config load time.
+type VaultCertificateConfig struct {
+	Addr         string
+	Namespace    string
+	Mount        string
+	Role         string
+	AuthMount    string
+	RoleID       string
+	RoleIDFile   string
+	SecretID     string
+	SecretIDFile string
+	CACertFile   string
+}
+
+// SSHConfig configures the persistent SSH connections owned by the Go process
+// for one playbook.
+type SSHConfig struct {
+	Enabled              bool               `yaml:"enabled,omitempty"`
+	User                 string             `yaml:"user,omitempty"`
+	Port                 int                `yaml:"port,omitempty"`
+	PrivateKeyFile       string             `yaml:"private_key_file,omitempty"`
+	PrivateKeyPassphrase string             `yaml:"private_key_passphrase,omitempty"`
+	UseAgent             bool               `yaml:"use_agent,omitempty"`
+	Password             string             `yaml:"password,omitempty"`
+	HostKeyPolicy        HostKeyPolicy      `yaml:"host_key_policy,omitempty"`
+	KnownHostsFile       string             `yaml:"known_hosts_file,omitempty"`
+	CAFiles              []string           `yaml:"ca_files,omitempty"`
+	Certificate          *CertificateConfig `yaml:"certificate,omitempty"`
+}
+
+// LoadProject reads and validates the strangle.yml in path and returns the
+// resolved project. When vars is non-nil (git-backed projects, reloaded after a
+// sync), its values are substituted as Go templates in the working_dir,
+// playbook and inventory fields, so a branch can select different files, e.g.
+// `inventory: inventories/{{ .Branch }}.ini`. Available variables: Name
+// (the project name) and Branch (the tracked branch or ref).
+func LoadProject(spec ProjectSpec, path string, vars map[string]string) (ProjectConfig, error) {
+	cfgPath := filepath.Join(path, "strangle.yml")
+	//nolint:gosec // G304: path is the configured project directory
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return ProjectConfig{}, fmt.Errorf("project %q: read %q: %w", spec.Name, cfgPath, err)
+	}
+	var file projectFile
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&file); err != nil && !errors.Is(err, io.EOF) {
+		return ProjectConfig{}, fmt.Errorf("project %q: parse strangle.yml: %w", spec.Name, err)
+	}
+	if len(file.Playbooks) == 0 {
+		return ProjectConfig{}, fmt.Errorf("project %q: playbooks is required (non-empty list of named jobs)", spec.Name)
+	}
+
+	td := templateData{Name: spec.Name, Branch: vars["Branch"]}
+	if wd, err := td.render(file.WorkingDir); err != nil {
+		return ProjectConfig{}, fmt.Errorf("project %q: working_dir: %w", spec.Name, err)
+	} else {
+		file.WorkingDir = wd
+	}
+
+	targetSchedule, err := resolveSchedule(file.Schedule, td, fmt.Sprintf("project %q", spec.Name))
+	if err != nil {
+		return ProjectConfig{}, err
+	}
+	t := ProjectConfig{
+		Name:        spec.Name,
+		Path:        path,
+		Git:         spec.Git,
+		Retention:   spec.Retention,
+		HostCleanup: spec.HostCleanup,
+		Schedule:    targetSchedule,
+		SSHKeys:     spec.SSHKeys,
+	}
+	switch {
+	case file.WorkingDir == "":
+		t.WorkingDir = path
+	case filepath.IsAbs(file.WorkingDir):
+		t.WorkingDir = file.WorkingDir
+	default:
+		t.WorkingDir = filepath.Join(path, file.WorkingDir)
+	}
+
+	seen := map[string]struct{}{}
+	for _, ps := range file.Playbooks {
+		if ps.Name == "" {
+			return ProjectConfig{}, fmt.Errorf("project %q: every playbook needs a name", spec.Name)
+		}
+		if !validPlaybookName(ps.Name) {
+			return ProjectConfig{}, fmt.Errorf("project %q: invalid playbook name %q (use letters, digits, '.', '_' or '-')", spec.Name, ps.Name)
+		}
+		if _, dup := seen[ps.Name]; dup {
+			return ProjectConfig{}, fmt.Errorf("project %q: duplicate playbook name %q", spec.Name, ps.Name)
+		}
+		seen[ps.Name] = struct{}{}
+		for _, secret := range ps.Secrets {
+			if !ValidSecretName(secret) {
+				return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: invalid secret name %q (use letters, digits, '.', '_' or '-')", spec.Name, ps.Name, secret)
+			}
+		}
+		if ps.Playbook, err = td.render(ps.Playbook); err != nil {
+			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: playbook: %w", spec.Name, ps.Name, err)
+		}
+		if ps.Inventory, err = td.render(ps.Inventory); err != nil {
+			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: inventory: %w", spec.Name, ps.Name, err)
+		}
+		if ps.Playbook == "" {
+			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q needs a playbook file", spec.Name, ps.Name)
+		}
+		if ps.Inventory == "" {
+			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q needs an inventory", spec.Name, ps.Name)
+		}
+
+		pbSchedule, err := resolveSchedule(ps.Schedule, td,
+			fmt.Sprintf("project %q: playbook %q", spec.Name, ps.Name))
+		if err != nil {
+			return ProjectConfig{}, err
+		}
+		if pbSchedule == "" {
+			pbSchedule = targetSchedule
+		}
+		options, err := resolveOptions(overlay(file.Options, ps.Options), path, ps.Name)
+		if err != nil {
+			return ProjectConfig{}, fmt.Errorf("project %q: playbook %q: %w", spec.Name, ps.Name, err)
+		}
+		t.Playbooks = append(t.Playbooks, PlaybookConfig{
+			Name:          ps.Name,
+			ProjectName:   spec.Name,
+			ProjectPath:   path,
+			Playbook:      ps.Playbook,
+			Inventory:     ps.Inventory,
+			Schedule:      pbSchedule,
+			WorkingDir:    t.WorkingDir,
+			Secrets:       ps.Secrets,
+			ExternalFacts: ps.ExternalFacts,
+			Options:       options,
+		})
+	}
+	return t, nil
+}
+
+// templateData holds the template variables available in strangle.yml fields
+// of git-backed projects.
+type templateData struct {
+	Name   string
+	Branch string
+}
+
+// render substitutes {{ .Name }} and {{ .Branch }} in s. Strings without
+// template actions pass through unchanged.
+func (d templateData) render(s string) (string, error) {
+	if !strings.Contains(s, "{{") {
+		return s, nil
+	}
+	tmpl, err := template.New("strangle").Parse(s)
+	if err != nil {
+		return "", err
+	}
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, d); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+// resolveSchedule validates a project or playbook level robfig/cron v3
+// schedule. It may be templated in git-backed projects, so a branch can select a
+// different cadence.
+func resolveSchedule(scheduleSpec string, td templateData, where string) (string, error) {
+	raw, err := td.render(scheduleSpec)
+	if err != nil {
+		return "", fmt.Errorf("%s: schedule: %w", where, err)
+	}
+	if raw == "" {
+		return "", nil
+	}
+	if err := parseSchedule(raw); err != nil {
+		return "", fmt.Errorf("%s: %w", where, err)
+	}
+	return raw, nil
+}
+
+// validPlaybookName rejects path separators and other characters that would
+// make the name unsafe as a URL segment, an SSH-scope or a host-key file
+// suffix.
+func validPlaybookName(name string) bool {
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case i > 0 && (r == '.' || r == '_' || r == '-'):
+		default:
+			return false
+		}
+	}
+	return name != ""
+}
+
+// ValidSecretName reports whether name is safe as a secret name: it is used as
+// a strangle_secrets key in Ansible, a URL path segment and a database key, so
+// it follows the same rules as a playbook name.
+func ValidSecretName(name string) bool {
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case i > 0 && (r == '.' || r == '_' || r == '-'):
+		default:
+			return false
+		}
+	}
+	return name != ""
+}
+
+// overlay returns base with every field of over that is set copied over. A
+// string is set when non-empty, a slice when non-empty, a pointer when
+// non-nil; everything else (an explicit false or 0 behind a pointer) is set.
+// Struct fields merge recursively, so a nested block in over replaces only
+// the fields it names. This is the single rule behind the options, SSH and
+// certificate merges below.
+func overlay[T any](base, over T) T {
+	bv, ov := reflect.ValueOf(base), reflect.ValueOf(over)
+	out := reflect.New(bv.Type()).Elem()
+	out.Set(bv)
+	for i := 0; i < ov.NumField(); i++ {
+		fv := ov.Field(i)
+		if !fieldSet(fv) {
+			continue
+		}
+		bf := out.Field(i)
+		switch fv.Kind() {
+		case reflect.Pointer:
+			if bf.IsNil() {
+				bf.Set(fv)
+			} else {
+				merged := reflect.New(fv.Type().Elem())
+				merged.Elem().Set(reflect.ValueOf(overlay(bf.Elem().Interface(), fv.Elem().Interface())))
+				bf.Set(merged)
+			}
+		case reflect.Struct:
+			bf.Set(reflect.ValueOf(overlay(bf.Interface(), fv.Interface())))
+		default:
+			bf.Set(fv)
+		}
+	}
+	return out.Interface().(T)
+}
+
+// fieldSet reports whether a spec field is set in the overlay sense.
+func fieldSet(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.String:
+		return v.String() != ""
+	case reflect.Slice:
+		return v.Len() > 0
+	case reflect.Pointer:
+		return !v.IsNil()
+	default:
+		return true
+	}
+}
+
+// DefaultConnection is the connection plugin every playbook runs with. It is
+// the bridge into the process's Go SSH multiplexer, so no playbook ever
+// shells out to the ssh, sftp or rsync binaries.
+const DefaultConnection = "strangle_ssh"
+
+// resolveOptions turns a YAML options block into concrete values and applies
+// the SSH defaults. Every playbook is resolved to a complete SSH
+// configuration, even without an ssh block, because the strangle_ssh
+// connection is always used. Host-key trust decisions live in the database,
+// scoped per project, so only the known_hosts file policy needs a path.
+func resolveOptions(spec OptionsSpec, targetPath, playbookName string) (PlaybookOptions, error) {
+	o := PlaybookOptions{
+		User:                   spec.User,
+		Connection:             spec.Connection,
+		Become:                 or(spec.Become, false),
+		BecomeMethod:           spec.BecomeMethod,
+		BecomeUser:             spec.BecomeUser,
+		BecomePasswordFile:     spec.BecomePasswordFile,
+		ConnectionPasswordFile: spec.ConnectionPasswordFile,
+		VaultPasswordFile:      spec.VaultPasswordFile,
+	}
+	if o.Connection == "" {
+		o.Connection = DefaultConnection
+	}
+
+	s := SSHSpec{}
+	if spec.SSH != nil {
+		s = *spec.SSH
+	}
+	o.SSH = SSHConfig{
+		Enabled:              true,
+		User:                 s.User,
+		Port:                 or(s.Port, 0),
+		PrivateKeyFile:       s.PrivateKeyFile,
+		PrivateKeyPassphrase: s.PrivateKeyPassphrase,
+		UseAgent:             or(s.UseAgent, false),
+		Password:             s.Password,
+		HostKeyPolicy:        s.HostKeyPolicy,
+		KnownHostsFile:       s.KnownHostsFile,
+		CAFiles:              s.CAFiles,
+	}
+	if s.Certificate != nil {
+		cert, err := resolveCertificate(*s.Certificate)
+		if err != nil {
+			return o, fmt.Errorf("ssh.certificate: %w", err)
+		}
+		o.SSH.Certificate = &cert
+	}
+	if o.SSH.Certificate != nil {
+		if o.SSH.PrivateKeyFile == "" {
+			return o, errors.New("ssh.certificate requires ssh.private_key_file")
+		}
+		if o.SSH.UseAgent {
+			return o, errors.New("ssh.certificate does not support ssh.use_agent; use ssh.private_key_file")
+		}
+	}
+	if o.SSH.User == "" {
+		o.SSH.User = o.User
+	}
+	if o.SSH.Port == 0 {
+		o.SSH.Port = 22
+	}
+	if o.SSH.HostKeyPolicy == "" {
+		o.SSH.HostKeyPolicy = PolicyAPI
+	}
+	if !o.SSH.HostKeyPolicy.Valid() {
+		return o, fmt.Errorf("ssh.host_key_policy must be one of %s, %s, %s, %s, %s (got %q)",
+			PolicyAPI, PolicyKnownHosts, PolicyCA, PolicyAuto, PolicyInsecure, o.SSH.HostKeyPolicy)
+	}
+	if o.SSH.HostKeyPolicy == PolicyCA && len(o.SSH.CAFiles) == 0 {
+		return o, errors.New("ssh.host_key_policy ca requires at least one ssh.ca_files entry")
+	}
+	prefix := filepath.Join(targetPath, "strangle."+playbookName)
+	if o.SSH.KnownHostsFile == "" {
+		o.SSH.KnownHostsFile = prefix + ".known_hosts"
+	}
+	return o, nil
+}
+
+// resolveCertificate validates certificate options and fills in defaults.
+func resolveCertificate(spec CertificateSpec) (CertificateConfig, error) {
+	c := CertificateConfig{
+		Backend:     spec.Backend,
+		TTL:         10 * time.Minute,
+		Principals:  append([]string(nil), spec.Principals...),
+		KeyIDPrefix: spec.KeyIDPrefix,
+	}
+	if !c.Backend.Valid() {
+		return c, fmt.Errorf("backend must be %q or %q (got %q)", CertificateInternal, CertificateVault, c.Backend)
+	}
+	if spec.TTL != "" {
+		ttl, err := time.ParseDuration(spec.TTL)
+		if err != nil {
+			return c, fmt.Errorf("ttl %q is not a duration: %w", spec.TTL, err)
+		}
+		if ttl < time.Minute || ttl > 24*time.Hour {
+			return c, fmt.Errorf("ttl %q must be between 1m and 24h", spec.TTL)
+		}
+		c.TTL = ttl
+	}
+	if c.KeyIDPrefix == "" {
+		c.KeyIDPrefix = "strangle"
+	}
+
+	switch c.Backend {
+	case CertificateInternal:
+		if spec.Internal == nil || spec.Internal.CAKeyFile == "" {
+			return c, errors.New("internal requires internal.ca_key_file")
+		}
+		c.Internal = InternalCAConfig{CAKeyFile: spec.Internal.CAKeyFile}
+	case CertificateVault:
+		if spec.Vault == nil {
+			return c, errors.New("vault requires a vault block")
+		}
+		v := spec.Vault
+		u, err := url.Parse(v.Addr)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return c, fmt.Errorf("vault.addr %q must be an http(s) URL", v.Addr)
+		}
+		if v.Role == "" {
+			return c, errors.New("vault.role is required")
+		}
+		if (v.RoleID == "" && v.RoleIDFile == "") || (v.SecretID == "" && v.SecretIDFile == "") {
+			return c, errors.New("vault requires role_id/secret_id or role_id_file/secret_id_file")
+		}
+		c.Vault = VaultCertificateConfig{
+			Addr:         v.Addr,
+			Namespace:    v.Namespace,
+			Mount:        v.Mount,
+			Role:         v.Role,
+			AuthMount:    v.AuthMount,
+			RoleID:       v.RoleID,
+			RoleIDFile:   v.RoleIDFile,
+			SecretID:     v.SecretID,
+			SecretIDFile: v.SecretIDFile,
+			CACertFile:   v.CACertFile,
+		}
+		if c.Vault.Mount == "" {
+			c.Vault.Mount = "ssh"
+		}
+		if c.Vault.AuthMount == "" {
+			c.Vault.AuthMount = "approle"
+		}
+	}
+	return c, nil
+}
+
+// or returns the pointed-to value when p is non-nil, otherwise fallback.
+func or[T any](p *T, fallback T) T {
+	if p == nil {
+		return fallback
+	}
+	return *p
+}

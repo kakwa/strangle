@@ -5,16 +5,124 @@
 listen_addr: ":8080"
 
 # Log level: debug, info, warn or error. Defaults to info.
-log_level: info
+log_level: debug 
 
-# How often a full cycle over every target is run. Defaults to 15m.
-interval: 2m
+# River's own logs (client and migrator) have a separate level so they can be
+# kept quiet without hiding strangle's logs. Defaults to warn (warning).
+river_logs:
+  level: warn
 
-# PostgreSQL DSN for run history. Without a DSN strangle falls back to an
-# in-memory store and history is lost on restart.
+# The database store's own SQL statements have a separate level. At warn (the
+# default) only errors and slow queries (>200ms) are logged; set to debug to
+# log every statement. Defaults to warn (warning).
+database_logs:
+  level: warn
+
+# Fallback for jobs that do not define their own schedule in strangle.yml.
+# Uses robfig/cron v3 format (five-field cron or a descriptor such as
+# "@every 30m"). Defaults to "@every 15m".
+schedule: "@every 1m"
+
+# PostgreSQL DSN, required for run history, accounts and the River job queue.
 database:
   dsn: postgres://postgres@127.0.0.1:5432/strangle
 
-# Authentication. Placeholder: parsed but not enforced yet.
+# Symmetric key for encrypting secret values and SSH private keys at rest
+# in the database. Required: the server refuses to start without it. The
+# value below is a development placeholder — generate your own with
+# `openssl rand -base64 32` and keep it secret. See
+# docs/009-encryption-at-rest.md.
+encryption:
+  key: RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw=
+
+# How many worker child processes to spawn per project for running
+# playbooks. Each worker is pinned to one project and owns one embedded
+# Ansible interpreter; runs on one worker are serialized, so more workers
+# allow more concurrent runs per project. Defaults to 1.
+workers: 2
+
+# Base directory for strangle's runtime files: worker sockets, per-project
+# runtime directories (embedded Ansible plugins, SSH bridge lock) and sandbox
+# scratch. An absolute path is used as-is; a relative path resolves against
+# this file's directory. Defaults to "workdir" next to this file.
+workdir: ../tests/workdir/
+
+# Webhook token for the git-project hook endpoint. When set, the project
+# hook (POST /api/v1/projects/{project}/hook) without a UI
+# session requires the token: `Authorization: Bearer <token>` or the
+# `X-Strangle-Token` header.
+#
+# Disable UI authentication explicitly, even if accounts exist. Defaults to
+# false: authentication is otherwise on as soon as at least one local account
+# exists. Use only for local/dev setups. Without a user identity, tokens are
+# managed under an empty owner.
+auth_disable: true
+
+# Accounts live in the database above:
+#   strangle-server user add <name> --password-stdin
 # auth:
-#   token: change-me
+#   token: change-me       # webhook token, only accepted by project hooks
+#   cli_token: st_...      # user API token for out-of-band API clients
+
+# Optional Vault (or OpenBao) KV v2 store that vault-type secrets read
+# from at run time; strangle only reads, never writes. The block is active
+# when addr is set; without it, vault-type secrets can be created and listed
+# but resolving them fails. The AppRole needs read access to the used KV
+# paths, e.g. `path "secret/data/projects/*" { capabilities = ["read"] }`.
+# See docs/006-secrets-vault.md.
+# vault:
+#   addr: https://vault.example.com   # required
+#   namespace: ""                     # optional
+#   kv: secret                        # KV v2 mount, defaults to "secret"
+#   auth_mount: approle               # AppRole mount, defaults to "approle"
+#   role_id_file: /run/secrets/vault_role_id     # or role_id: <inline>
+#   secret_id_file: /run/secrets/vault_secret_id # or secret_id: <inline>
+#   ca_cert_file: /etc/ssl/vault-ca.pem          # optional
+
+# Landlock sandboxing between projects. When enabled, each project gets
+# its own workers: its checkout is read-only, Ansible writes go to a
+# private scratch directory, reads are limited to the project, /usr and a
+# small /etc set, and only allow-listed binaries may be executed.
+# See docs/001-server-configuration.md.
+sandbox:
+  enabled: true
+  # Extra paths every sandboxed worker may read (and write, below):
+  #read_only:
+  #   - /opt/enterprise/stuff
+  # writable:
+  #   - /var/cache/strangle
+  # Binaries workers may execute on localhost, beyond the defaults (the sh
+  # wrapper, mkdir, rm, chmod, sudo and the local python3 interpreters).
+  # Commands playbooks delegate to localhost need an entry here, and so do
+  # the interpreters of the scripts they run (pvesh is perl):
+  # exec_allow:
+  #   - /usr/bin/pvesh
+  #   - /usr/bin/perl
+  # Extra files or directories under /etc workers may read, beyond the
+  # defaults (passwd, group, hosts, resolv.conf, nsswitch.conf, services,
+  # protocols, localtime, sudoers, sudoers.d and ssl). Relative entries
+  # resolve under /etc:
+  # etc_allow:
+  #   - machine-id
+
+# Run-history retention. Disabled until max_age or max_count is set. Both
+# limits may be combined: a finished run is purged when either selects it.
+# Queued and running runs are never purged. Projects can override the
+# limits in project.yml (see the example there).
+# retention:
+#   interval: 1h
+#   max_age: 720h       # 30 days
+#   max_count: 1000     # keep the newest 1000 runs per project
+
+# Host auto clean-up. Disabled until delay is set. A host is removed once it
+# is no longer in its project's inventory and its last sight is older than
+# the delay. Projects can override the delay in project.yml.
+# host_cleanup:
+#   interval: 1h
+#   delay: 720h         # 30 days
+
+# Serve the API and web UI over HTTPS. Both files are required; without them
+# the server keeps using plain HTTP on listen_addr.
+# tls:
+#   cert_file: /etc/strangle/tls.crt
+#   key_file: /etc/strangle/tls.key

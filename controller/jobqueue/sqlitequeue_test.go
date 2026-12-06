@@ -1,0 +1,102 @@
+package jobqueue
+
+import (
+	"context"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"go.uber.org/zap"
+)
+
+var _ = Describe("Open", func() {
+	It("opens an sqlite queue that works an enqueued run", func() {
+		GinkgoT().Parallel()
+
+		dsn := "sqlite://" + filepath.Join(GinkgoT().TempDir(), "river.db")
+		type worked struct {
+			project, playbook string
+			runID             uint64
+			check             bool
+		}
+		got := make(chan worked, 1)
+		client, err := Open(context.Background(), dsn, 1, func(_ context.Context, project, playbook string, runID uint64, check bool) error {
+			got <- worked{project, playbook, runID, check}
+			return nil
+		}, zap.NewNop())
+		Expect(err).NotTo(HaveOccurred(), "open sqlite queue")
+		defer client.Close()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		Expect(client.Start(ctx)).NotTo(HaveOccurred(), "start")
+		jobID, err := client.EnqueueRun(ctx, "demo", "demo", 42, false)
+		Expect(err).NotTo(HaveOccurred(), "enqueue")
+		Expect(jobID).NotTo(BeEmpty())
+
+		// Receive() drains the channel, so assert on the payload inside the
+		// matcher instead of reading the channel a second time.
+		Eventually(got, "15s", "100ms").Should(
+			Receive(Equal(worked{"demo", "demo", 42, false})),
+			"job should be worked with the expected payload")
+
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stopCancel()
+		Expect(client.Stop(stopCtx)).NotTo(HaveOccurred(), "stop")
+	})
+})
+
+var _ = Describe("Client.CancelStaleRuns", func() {
+	It("cancels stale and retryable runs on the sqlite backend", func() {
+		GinkgoT().Parallel()
+
+		ctx := context.Background()
+		client, err := Open(ctx, "sqlite://"+filepath.Join(GinkgoT().TempDir(), "river.db"), 1, nil, zap.NewNop())
+		Expect(err).NotTo(HaveOccurred(), "open sqlite queue")
+		defer client.Close()
+
+		old := time.Now().Add(-time.Hour).UTC()
+		ids := make([]int64, 0, 2)
+		for i := 0; i < 2; i++ {
+			jobID, err := client.EnqueueRun(ctx, "stale", "demo", 1, false)
+			Expect(err).NotTo(HaveOccurred(), "enqueue")
+			id, err := strconv.ParseInt(jobID, 10, 64)
+			Expect(err).NotTo(HaveOccurred(), "parse job ID")
+			ids = append(ids, id)
+		}
+
+		b := client.backend.(*sqliteBackend)
+		for _, id := range ids {
+			_, err := b.db.ExecContext(ctx,
+				`UPDATE river_job SET created_at = ? WHERE id = ?`, old, id)
+			Expect(err).NotTo(HaveOccurred(), "age job")
+		}
+		// A failure before the server went offline leaves a job retryable; that
+		// retry is stale too and must not be worked on startup.
+		_, err = b.db.ExecContext(ctx,
+			`UPDATE river_job SET state = 'retryable' WHERE id = ?`, ids[1])
+		Expect(err).NotTo(HaveOccurred(), "make job retryable")
+
+		canceled, err := client.CancelStaleRuns(ctx, 10*time.Minute)
+		Expect(err).NotTo(HaveOccurred(), "cancel stale runs")
+		Expect(canceled).To(Equal(int64(2)))
+
+		for _, id := range ids {
+			var state string
+			Expect(b.db.QueryRowContext(ctx, `SELECT state FROM river_job WHERE id = ?`, id).Scan(&state)).To(Succeed(), "read job state")
+			Expect(state).To(Equal("cancelled"), "stale job %d should be cancelled", id)
+		}
+	})
+})
+
+var _ = Describe("sqliteDriverDSN", func() {
+	It("builds a DSN with the expected pragmas", func() {
+		GinkgoT().Parallel()
+
+		got := sqliteDriverDSN("sqlite://river.db")
+		want := "file:river.db?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_txlock=immediate"
+		Expect(got).To(Equal(want))
+	})
+})

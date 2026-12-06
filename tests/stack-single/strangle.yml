@@ -1,0 +1,19 @@
+# Per-project configuration for the `stack-single` project (this directory).
+# Part of the docker-compose test stack (tests/project.yml, see
+# tests/README.md). Targets node-4 of the docker-compose stack
+# (docker-compose/README.md); the shared Ed25519 key is loaded into the
+# database by the loader tool (go run ./tests/stackload) and its public half
+# is mounted into the nodes' authorized_keys.
+
+options:
+  user: abc
+  ssh:
+    # The nodes present a fresh host key on every container start; a
+    # development setup that must not block on host-key approval accepts
+    # anything. Use api or auto once the keys are known.
+    host_key_policy: insecure
+
+playbooks:
+  - name: apply
+    playbook: playbook.yml
+    inventory: inventory.ini

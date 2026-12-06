@@ -1,0 +1,21 @@
+# Local demo server configuration: no PostgreSQL needed.
+# SQLite runs the store and the (experimental) River SQLite queue in one file.
+listen_addr: ":8080"
+log_level: info
+# River's own logs use a separate level; warning by default.
+river_logs:
+  level: warn
+# The store's SQL statements use a separate level; warn logs errors and slow
+# queries, debug logs every statement.
+database_logs:
+  level: warn
+# Short cadence so runs appear quickly in the demo UI.
+schedule: "@every 30s"
+workers: 1
+database:
+  dsn: sqlite:///tmp/strangle-demo.db
+# Symmetric key for encrypting secret values and SSH private keys at rest.
+# Required. The value below is a development placeholder — generate your own
+# with `openssl rand -base64 32`. See docs/009-encryption-at-rest.md.
+encryption:
+  key: RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw=

@@ -5,35 +5,114 @@ GO := go
 # CPython version that provides the development headers.
 export PKG_CONFIG := $(CURDIR)/scripts/pkg-config-cpy
 
-.PHONY: all build run test coverage tidy vet web web-dev
+# swaggo/swag v2, golangci-lint and govulncheck are pinned as Go tools in
+# go.mod; invoke them via `go tool`.
+#
+# CONTAINER is the runtime for the local dependency stack
+# (docker-compose/docker-compose.yml): podman is preferred when its
+# docker-API socket is active, the docker daemon is the fallback, and the
+# variable is empty when neither is usable. Override with `make CONTAINER=...`.
+CONTAINER ?= $(shell command -v podman >/dev/null 2>&1 && test -S "$${XDG_RUNTIME_DIR:-/run/user/$$(id -u)}/podman/podman.sock" && echo podman || { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && echo docker; })
+COMPOSE := $(CONTAINER) compose -f docker-compose/docker-compose.yml
+SWAG := $(GO) tool swag
+# Search dirs are listed explicitly: with Go packages under api/, controller/,
+# model/, config/, common/ and cmd/, swag would see duplicate type names when
+# starting from the repository root and generate mangled schema names.
+SWAG_ARGS := init --v3.1 -g openapi_general.go -d ./api,./controller,./model,./config,./common,./cmd,./tests -o ./api/docs --parseDependency
+LINT := $(GO) tool golangci-lint
+VULN := $(GO) tool govulncheck
+GINKGO := $(GO) tool ginkgo
+
+.PHONY: all build run test coverage ui-coverage tidy vet lint vulncheck ui ui-dev swag swag-check generate start-deps stop-deps
 
 all: build
 
-# Build the web UI into web/dist first: the output is embedded into the Go
-# binary at compile time (see web/web.go), so a stale or missing dist would
-# end up baked into bin/strangle.
-build: web
-	$(GO) build -o bin/strangle ./cmd/strangle
+# Build the UI into ui/dist first: the output is embedded into the server
+# binary at compile time (see ui/ui.go), so a stale or missing dist would
+# end up baked into bin/strangle-server.
+build: swag ui
+	$(GO) build -o bin/strangle-server ./cmd/strangle-server
 
 run: build
-	./bin/strangle
+	./bin/strangle-server serve
 
-test:
-	$(GO) test ./...
+# The integration suites run against a live PostgreSQL and Vault. When the
+# STRANGLE_TEST_* variables are not provided (e.g. locally), scripts/run-with-deps.sh
+# brings up what is missing (podman or docker), exports the variables, and
+# tears the stack down again; with the variables set (CI) it runs as-is.
+test: swag
+	sh scripts/run-with-deps.sh "$(CONTAINER)" $(GINKGO) -r --keep-going
 
-coverage:
-	$(GO) test -coverprofile=coverage.out ./...
+# Like test, but with coverage: -coverpkg=./... makes every test binary
+# instrument the whole module (without it the integration suites, which have
+# no statements of their own, would contribute nothing to the coverage of
+# api, store, ...), and -r walks the whole module so the tests/integration
+# suites join the run (and the merged profile) alongside the unit suites.
+# The UI e2e coverage report follows.
+coverage: swag
+	sh scripts/run-with-deps.sh "$(CONTAINER)" $(GINKGO) -r --keep-going --cover --coverpkg=./... --coverprofile=coverage.out --output-dir=.
 	$(GO) tool cover -func=coverage.out | tail -1
+	$(GO) tool cover -html=coverage.out -o coverage.html
+	$(MAKE) ui-coverage
 
-vet:
+# UI coverage: build an instrumented bundle (separately from dist/, so a
+# normal UI build is left untouched), exercise it with the Cypress e2e suite,
+# then write the NYC report to ui/coverage (text summary + HTML + LCOV).
+ui-coverage:
+	rm -rf ui/.nyc_output ui/coverage ui/dist-coverage
+	cd ui && npm install
+	cd ui && VITE_COVERAGE=true npm run build -- --outDir dist-coverage
+	cd ui && VITE_COVERAGE=true MOCK_DIST=dist-coverage npm run test:e2e
+
+vet: swag
 	$(GO) vet ./...
+
+# Lint the whole module with golangci-lint (pinned in go.mod).
+lint: swag
+	$(LINT) run ./...
+
+# Scan direct and indirect dependencies for known vulnerabilities
+# (golang.org/x/vuln, pinned in go.mod). Needs network access to the
+# vulnerability database.
+vulncheck:
+	$(VULN) ./...
 
 tidy:
 	$(GO) mod tidy
 
-# Build the web UI into web/dist (served by the strangle server).
-web:
-	cd web && npm install && npm run build
+# Regenerate the checked-in OpenAPI 3.1 document from swag annotations.
+swag:
+	$(SWAG) $(SWAG_ARGS)
 
-web-dev:
-	cd web && npm run dev
+generate: swag
+
+swag-check:
+	$(MAKE) swag
+	git diff --exit-code -- api/docs/docs.go api/docs/swagger.json api/docs/swagger.yaml
+
+# Bring up the local integration stack (Vault, PostgreSQL, LDAP, Keycloak,
+# four SSH nodes) with the detected container runtime (podman preferred,
+# see CONTAINER) and print the Vault AppRole credentials. The Vault health
+# check only passes after the init script has finished, so the credentials
+# are ready when this returns. See docker-compose/README.md.
+start-deps:
+	@test -n "$(CONTAINER)" || { echo "no container runtime (podman or docker) found" >&2; exit 1; }
+	$(COMPOSE) up -d --wait
+	@echo "Vault AppRole (project strangle):"
+	@$(CONTAINER) exec -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN=root \
+		strangle-vault vault read -field=role_id auth/approle/role/strangle/role-id \
+		| sed 's/^/  role_id: /'
+	@$(CONTAINER) exec -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN=root \
+		strangle-vault vault write -field=secret_id -f auth/approle/role/strangle/secret-id \
+		| sed 's/^/  secret_id: /'
+
+stop-deps:
+	@test -n "$(CONTAINER)" || { echo "no container runtime (podman or docker) found" >&2; exit 1; }
+	$(COMPOSE) down
+
+# Build the UI into ui/dist (served by the strangle server).
+ui:
+	cd ui && npm install && npm run build
+
+ui-dev:
+	cd ui && npm run dev

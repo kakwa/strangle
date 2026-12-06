@@ -1,0 +1,277 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/kakwa/strangle/common/auth"
+	"github.com/labstack/echo/v5"
+)
+
+type statusResponse struct {
+	Status string `json:"status"`
+}
+
+type loginRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+type meResponse struct {
+	Authenticated bool   `json:"authenticated"`
+	Username      string `json:"username,omitempty"`
+	Role          string `json:"role,omitempty"`
+}
+
+// SessionCookie is the cookie carrying a UI session token. It lives here so
+// handlers and the server's auth middleware share one definition.
+const SessionCookie = "strangle_session"
+
+// setSessionCookie writes the session cookie for token. Secure is not set:
+// the API also serves plain HTTP for local use, and browsers would drop a
+// Secure cookie set over HTTP.
+func setSessionCookie(c *echo.Context, token string) {
+	c.SetCookie(&http.Cookie{ //nolint:gosec // G124: Secure omitted for plain-HTTP local use
+		Name:     SessionCookie,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(auth.SessionTTL.Seconds()),
+	})
+}
+
+// resolveRole maps an authenticated identity to its role. A nil role
+// settings (roles not configured) resolves everything to admin.
+func (a *API) resolveRole(name string, groups []string) auth.Role {
+	if a.Roles == nil {
+		return auth.RoleAdmin
+	}
+	return a.Roles.Resolve(name, groups)
+}
+
+// Health godoc
+//
+// @ID      get_health
+// @Summary Liveness probe
+// @Tags    system
+// @Produce json
+// @Success 200 {object} statusResponse "Server is up"
+// @Router  /api/v1/health [get]
+func (a *API) Health(c *echo.Context) error {
+	return c.JSON(http.StatusOK, statusResponse{Status: "ok"})
+}
+
+// Login godoc
+//
+// @ID      post_login
+// @Summary Log in and start a session
+// @Tags    auth
+// @Produce json
+// @Param   request body loginRequest true "credentials"
+// @Success 200 {object} meResponse "Authenticated; sets the strangle_session cookie"
+// @Failure 400 {object} apiError "invalid JSON"
+// @Failure 401 {object} apiError "invalid credentials"
+// @Router  /api/v1/login [post]
+func (a *API) Login(c *echo.Context) error {
+	var req loginRequest
+	if err := c.Bind(&req); err != nil {
+		return apiStatus(http.StatusBadRequest, err)
+	}
+	if a.AuthDisabled {
+		return apiStatus(http.StatusUnauthorized,
+			errors.New("authentication is disabled by auth_disable"))
+	}
+	if !a.AuthOn || a.Users == nil {
+		return apiStatus(http.StatusUnauthorized,
+			errors.New("authentication is not enabled: no users are configured (strangle-server user add <name> --password <pw>)"))
+	}
+	user, err := a.Users.GetUser(c.Request().Context(), req.Username)
+	if err != nil || !auth.VerifyPassword(user.Hash, req.Password) {
+		if a.AuthLogger != nil {
+			a.AuthLogger.Warnw("user login rejected", "username", req.Username)
+		}
+		// Same error for unknown user and wrong password: no account enumeration.
+		return apiStatus(http.StatusUnauthorized, errors.New("invalid username or password"))
+	}
+	// The role is fixed for the lifetime of the session; a role reassignment
+	// takes effect at the next login.
+	role := a.resolveRole(user.Name, nil)
+	token := a.Sessions.Create(user.Name, role)
+	setSessionCookie(c, token)
+	if a.AuthLogger != nil {
+		a.AuthLogger.Infow("user logged in", "username", user.Name, "role", role)
+	}
+	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: user.Name, Role: string(role)})
+}
+
+// LoginLDAP godoc
+//
+// @ID      post_login_ldap
+// @Summary Log in against the configured LDAP directory and start a session
+// @Tags    auth
+// @Produce json
+// @Param   request body loginRequest true "LDAP credentials"
+// @Success 200 {object} meResponse "Authenticated; sets the strangle_session cookie"
+// @Failure 400 {object} apiError "invalid JSON"
+// @Failure 401 {object} apiError "invalid credentials or LDAP not configured"
+// @Router  /api/v1/login/ldap [post]
+func (a *API) LoginLDAP(c *echo.Context) error {
+	var req loginRequest
+	if err := c.Bind(&req); err != nil {
+		return apiStatus(http.StatusBadRequest, err)
+	}
+	if a.AuthDisabled {
+		return apiStatus(http.StatusUnauthorized,
+			errors.New("authentication is disabled by auth_disable"))
+	}
+	if a.LDAP == nil {
+		return apiStatus(http.StatusUnauthorized, errors.New("LDAP login is not configured"))
+	}
+	id, err := a.LDAP.Authenticate(c.Request().Context(), req.Username, req.Password)
+	if err != nil {
+		if a.AuthLogger != nil {
+			a.AuthLogger.Warnw("ldap login rejected", "username", req.Username, "error", err)
+		}
+		// Same error for unknown user and wrong password: no account enumeration.
+		return apiStatus(http.StatusUnauthorized, errors.New("invalid username or password"))
+	}
+	role := a.resolveRole(id.Name, id.Groups)
+	token := a.Sessions.Create(id.Name, role)
+	setSessionCookie(c, token)
+	if a.AuthLogger != nil {
+		a.AuthLogger.Infow("user logged in via ldap", "username", id.Name, "role", role)
+	}
+	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: id.Name, Role: string(role)})
+}
+
+// LoginOAuth2 godoc
+//
+// @ID      get_login_oauth2
+// @Summary Start the OAuth2/OIDC login flow; redirects to the provider
+// @Tags    auth
+// @Produce html
+// @Param   next query string false "UI path to return to after login"
+// @Success 302 {string} string "Redirect to the provider's authorization URL"
+// @Failure 401 {object} apiError "OAuth2 not configured"
+// @Router  /api/v1/login/oauth2 [get]
+func (a *API) LoginOAuth2(c *echo.Context) error {
+	if a.AuthDisabled {
+		return apiStatus(http.StatusUnauthorized,
+			errors.New("authentication is disabled by auth_disable"))
+	}
+	if a.OAuth2 == nil {
+		return apiStatus(http.StatusUnauthorized, errors.New("OAuth2 login is not configured"))
+	}
+	// Begin embeds a random state in the provider URL; the callback matches
+	// the echoed state against the in-memory state store.
+	_, providerURL := a.OAuth2.Begin()
+	return c.Redirect(http.StatusFound, providerURL)
+}
+
+// LoginOAuth2Callback godoc
+//
+// @ID      get_login_oauth2_callback
+// @Summary Complete the OAuth2/OIDC login flow; starts a session and redirects to the UI
+// @Tags    auth
+// @Produce html
+// @Param   code query string true "Authorization code from the provider"
+// @Param   state query string true "Opaque state from the provider"
+// @Success 302 {string} string "Redirect to the UI with the session cookie set"
+// @Failure 302 {string} string "Redirect to the UI with ?login_error on failure"
+// @Router  /api/v1/login/oauth2/callback [get]
+func (a *API) LoginOAuth2Callback(c *echo.Context) error {
+	if a.AuthDisabled || a.OAuth2 == nil {
+		return apiStatus(http.StatusUnauthorized, errors.New("OAuth2 login is not configured"))
+	}
+	q := c.Request().URL.Query()
+	state, code := q.Get("state"), q.Get("code")
+	if code == "" {
+		_ = c.Redirect(http.StatusFound, "/?login_error=1")
+		return nil
+	}
+	id, err := a.OAuth2.Complete(c.Request().Context(), state, code)
+	if err != nil {
+		if a.AuthLogger != nil {
+			a.AuthLogger.Warnw("oauth2 login rejected", "error", err)
+		}
+		_ = c.Redirect(http.StatusFound, "/?login_error=1")
+		return nil
+	}
+	role := a.resolveRole(id.Name, id.Groups)
+	token := a.Sessions.Create(id.Name, role)
+	setSessionCookie(c, token)
+	if a.AuthLogger != nil {
+		a.AuthLogger.Infow("user logged in via oauth2", "username", id.Name, "role", role)
+	}
+	_ = c.Redirect(http.StatusFound, "/")
+	return nil
+}
+
+// Logout godoc
+//
+// @ID      post_logout
+// @Summary Clear the session cookie
+// @Tags    auth
+// @Produce json
+// @Success 200 {object} statusResponse "Logged out"
+// @Router  /api/v1/logout [post]
+func (a *API) Logout(c *echo.Context) error {
+	if c, err := c.Request().Cookie(SessionCookie); err == nil && a.Sessions != nil {
+		a.Sessions.Destroy(c.Value)
+	}
+	// The delete cookie must repeat the original attributes for the browser
+	// to match it.
+	c.SetCookie(&http.Cookie{ //nolint:gosec // G124: Secure omitted for plain-HTTP local use
+		Name:     SessionCookie,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+	return c.JSON(http.StatusOK, statusResponse{Status: "logged out"})
+}
+
+// Me godoc
+//
+// @ID      get_me
+// @Summary Current session identity
+// @Tags    auth
+// @Produce json
+// @Success 200 {object} meResponse "Identity (or unauthenticated)"
+// @Failure 401 {object} apiError "not authenticated"
+// @Router  /api/v1/me [get]
+func (a *API) Me(c *echo.Context) error {
+	if !a.AuthOn {
+		return c.JSON(http.StatusOK, meResponse{})
+	}
+	id := FromRequest(c.Request())
+	if id.SessionUser == "" {
+		return apiStatus(http.StatusUnauthorized, errors.New("not authenticated"))
+	}
+	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: id.SessionUser, Role: string(id.Role)})
+}
+
+// OpenAPISpec godoc
+//
+// @ID      get_openapi_json
+// @Summary OpenAPI 3 description of the versioned API
+// @Tags    system
+// @Produce json
+// @Success 200 {object} map[string]any "OpenAPI document"
+// @Router  /api/v1/openapi.json [get]
+//
+// The document itself is served by the server package; this anchor keeps the
+// annotation beside the handler group that owns the versioned API.
+func (a *API) OpenAPISpec() {}
+
+// SwaggerUI godoc
+//
+// @ID      get_api_docs
+// @Summary Swagger UI for the versioned API
+// @Tags    system
+// @Produce html
+// @Success 200 {string} string "Swagger UI"
+// @Router  /api/docs [get]
+func (a *API) SwaggerUI() {}

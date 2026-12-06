@@ -19,6 +19,14 @@ coverage.xml
 *.coverprofile
 profile.cov
 
+config/workdir/
+tests/workdir/
+logs
+
+# Python stuff
+*.pyc
+__pycache__
+
 # Dependency directories (remove the comment below to include it)
 # vendor/
 
@@ -29,11 +37,21 @@ go.work.sum
 # Built binaries
 /bin/
 
-# Web (vite): build output is embedded into the binary; the placeholder
-# dist/index.html is committed so a plain `go build` works before `make web`.
+# UI (vite): build output is embedded into the binary; the placeholder
+# dist/index.html is committed so a plain `go build` works before `make ui`.
 node_modules/
-web/dist/*
-!web/dist/index.html
+ui/dist/*
+!ui/dist/index.html
+
+# Cypress run artifacts
+ui/cypress/videos/
+ui/cypress/screenshots/
+ui/cypress/downloads/
+
+# UI coverage (instrumented build, NYC output and report)
+ui/.nyc_output/
+ui/coverage/
+ui/dist-coverage/
 
 # Generated SSH host-key state (per-playbook scope files)
 strangle.*.known_hosts
@@ -50,3 +68,16 @@ hostkeys.pending.json
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# swagger stuff
+api/docs/docs.go
+api/docs/swagger*
+
+# Local test databases (tests/stackload, tests/seed)
+*.db
+*.db-shm
+*.db-wal
+
+# Generated database schema diagram (scripts/gen-dbschema)
+strangle-dbschema.dot
+strangle-dbschema.svg

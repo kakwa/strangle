@@ -1,0 +1,99 @@
+#!/bin/sh
+# Runs a test command with the integration environment in place.
+#
+# Usage: scripts/run-with-deps.sh [runtime] <command> [args...]
+#
+#   runtime  container runtime for the local dependency stack (podman or
+#            docker); may be empty.
+#
+# Behaviour:
+#   * If STRANGLE_TEST_DSN and STRANGLE_TEST_VAULT_ADDR are already set (for
+#     example by CI services), the command is run as-is and nothing is
+#     started or stopped.
+#   * Otherwise the environment is derived locally:
+#       - PostgreSQL: a server reachable with trust auth as user "postgres"
+#         on 127.0.0.1:5432 (for example the system postgres, or the compose
+#         postgres if it is already up) is reused; otherwise the compose
+#         stack's postgres is started.
+#       - Vault: always the dev Vault of the compose stack
+#         (docker-compose/docker-compose.yml), started if not already up.
+#     Services started by this script are stopped again when the command
+#     finishes; pre-existing services are left running.
+#   * If the environment is not set and no container runtime is available,
+#     the command is run as-is: the integration suites skip themselves.
+#
+# The command's exit status is returned unchanged.
+
+set -eu
+
+runtime=${1:-}
+if [ $# -gt 0 ]; then
+    shift
+fi
+if [ $# -eq 0 ]; then
+    echo "usage: $0 [runtime] <command> [args...]" >&2
+    exit 2
+fi
+
+if [ -n "${STRANGLE_TEST_DSN:-}" ] && [ -n "${STRANGLE_TEST_VAULT_ADDR:-}" ]; then
+    # Environment provided externally (e.g. CI services); leave everything alone.
+    exec "$@"
+fi
+
+if [ -z "$runtime" ]; then
+    echo "run-with-deps: no container runtime available; integration suites will skip" >&2
+    exec "$@"
+fi
+
+compose() {
+    "$runtime" compose -f docker-compose/docker-compose.yml "$@"
+}
+
+vault_exec() {
+    "$runtime" exec -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN=root \
+        strangle-vault vault "$@"
+}
+
+started_vault=0
+started_postgres=0
+cleanup() {
+    [ "$started_vault" -eq 1 ] && compose down vault >/dev/null 2>&1
+    [ "$started_postgres" -eq 1 ] && compose down postgres >/dev/null 2>&1
+    return 0
+}
+trap cleanup EXIT
+
+# --- PostgreSQL ---------------------------------------------------------
+# Reuse a locally reachable server (trust auth as "postgres", the same
+# assumption the compose stack and CI make); start the compose postgres
+# only when nothing answers on 127.0.0.1:5432.
+use_stack_postgres=0
+if ! command -v psql >/dev/null 2>&1 \
+    || ! psql "host=127.0.0.1 port=5432 user=postgres dbname=postgres" -tAc 'select 1' >/dev/null 2>&1; then
+    use_stack_postgres=1
+fi
+
+if [ "$use_stack_postgres" -eq 1 ]; then
+    case "$(compose ps -q postgres 2>/dev/null | tr -d '[:space:]')" in
+    '')
+        started_postgres=1
+        compose up -d --wait postgres
+        ;;
+    esac
+fi
+
+# --- Vault ---------------------------------------------------------------
+# The dev Vault is stateless (in-memory) and always comes from the stack.
+case "$(compose ps -q vault 2>/dev/null | tr -d '[:space:]')" in
+'')
+    started_vault=1
+    compose up -d --wait vault
+    ;;
+esac
+
+export STRANGLE_TEST_DSN='postgres://postgres@127.0.0.1:5432/postgres'
+export STRANGLE_TEST_VAULT_ADDR='http://127.0.0.1:8200'
+export STRANGLE_TEST_VAULT_ROLE_ID="$(vault_exec read -field=role_id auth/approle/role/strangle/role-id)"
+export STRANGLE_TEST_VAULT_SECRET_ID="$(vault_exec write -field=secret-id -f auth/approle/role/strangle/secret-id)"
+
+"$@"

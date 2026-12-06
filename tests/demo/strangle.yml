@@ -1,0 +1,9 @@
+# Per-project configuration for the `demo` project (this directory). Add a
+# `demo` entry to config/project.yml pointing at this directory to run it.
+# Every project directory carries its own live strangle.yml — see
+# tests/config/strangle.yml for a documented reference.
+
+playbooks:
+  - name: demo
+    playbook: playbook.yml
+    inventory: inventory.ini

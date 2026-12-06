@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Generate strangle-dbschema.svg from the live PostgreSQL database.
+# Requires postgresql_autodoc and graphviz (dot); expects a local strangle DB.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+# postgresql_autodoc names its output after -f (strangle.dot here), so rename
+# it to the name used for the rendered diagram.
+postgresql_autodoc -h 127.0.0.1 -U postgres -d strangle -t dot -f strangle
+mv -f strangle.dot strangle-dbschema.dot
+
+# Add layout constraints to the generated DOT:
+# - keep River's internal tables in a "river" cluster
+# - arrange tables with no foreign keys in a compact grid instead of one tall
+#   column
+#
+# Table nodes are emitted before the foreign-key edges. Read the DOT twice:
+# the first pass collects node/edge names, the second inserts the cluster
+# before the first edge and the layout constraints before the final brace.
+awk '
+  NR == FNR {
+    if ($0 ~ /^"[^"]+" \[/) {
+      name = $1
+      sub(/^"/, "", name)
+      sub(/"$/, "", name)
+      nodes[++node_count] = name
+      if (name ~ /^river_/) river_nodes[++river_count] = name
+    }
+    if (index($0, " -> ")) {
+      line = $0
+      while (match(line, /"[^"]+"/)) {
+        name = substr(line, RSTART + 1, RLENGTH - 2)
+        connected[name] = 1
+        line = substr(line, RSTART + RLENGTH)
+      }
+    }
+    next
+  }
+
+  river_count && !inserted && / -> / {
+    print "subgraph cluster_river {"
+    print "  label = \"river\";"
+    print "  style = rounded;"
+    print "  color = \"grey70\";"
+    for (i = 1; i <= river_count; i++) printf "  \"%s\";\n", river_nodes[i]
+    print "}"
+    print ""
+    inserted = 1
+  }
+
+  /^}/ && !grid_inserted {
+    emit_grid()
+    grid_inserted = 1
+  }
+
+  { print }
+
+  function emit_grid(    i, c, r, idx, n, cols, other_count, river_standalone_count) {
+    # Non-River standalone tables: rank=same gives each column a shared x
+    # coordinate (ranks run left-to-right with rankdir=LR).
+    other_count = 0
+    for (i = 1; i <= node_count; i++)
+      if (!(nodes[i] in connected) && nodes[i] !~ /^river_/) other[++other_count] = nodes[i]
+
+    cols = other_count < 3 ? other_count : 3
+    for (c = 1; c <= cols; c++) {
+      printf "  { rank=same;"
+      for (i = c; i <= other_count; i += cols) printf " \"%s\";", other[i]
+      print " }"
+    }
+    for (r = 1; (r - 1) * cols + 1 <= other_count; r++)
+      for (c = 1; c < cols; c++) {
+        idx = (r - 1) * cols + c
+        if (idx + 1 <= other_count)
+          printf "  \"%s\" -> \"%s\" [style=invis, %s];\n", \
+            other[idx], other[idx + 1], \
+            r == 1 ? "weight=100" : "constraint=false, weight=10"
+      }
+
+    # River tables: invisible edges keep the cluster while forming a grid
+    # (rank=same would pull cluster members out of the cluster).
+    river_standalone_count = 0
+    for (i = 1; i <= river_count; i++)
+      if (!(river_nodes[i] in connected)) river_standalone[++river_standalone_count] = river_nodes[i]
+
+    cols = river_standalone_count < 3 ? river_standalone_count : 3
+    for (r = 1; (r - 1) * cols + 1 <= river_standalone_count; r++)
+      for (c = 1; c < cols; c++) {
+        idx = (r - 1) * cols + c
+        if (idx + 1 <= river_standalone_count)
+          printf "  \"%s\" -> \"%s\" [style=invis, weight=100];\n", \
+            river_standalone[idx], river_standalone[idx + 1]
+      }
+    for (r = 1; r * cols + 1 <= river_standalone_count; r++)
+      for (c = 1; c <= cols; c++) {
+        idx = (r - 1) * cols + c
+        if (idx + cols <= river_standalone_count)
+          printf "  \"%s\" -> \"%s\" [style=invis, constraint=false, weight=10];\n", \
+            river_standalone[idx], river_standalone[idx + cols]
+      }
+  }
+' strangle-dbschema.dot strangle-dbschema.dot > strangle-dbschema.dot.tmp
+mv -f strangle-dbschema.dot.tmp strangle-dbschema.dot
+
+dot -Tsvg strangle-dbschema.dot -o strangle-dbschema.svg
