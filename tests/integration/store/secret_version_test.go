@@ -5,13 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strings"
-	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 // versionSetting builds the standard test setting: a random 16-character
@@ -29,660 +29,558 @@ func versionSetting(coexisting int, maxDefer time.Duration) store.Setting {
 }
 
 // addVersionedSecret stores a secret and gives it a rotation setting.
-func addVersionedSecret(t *testing.T, d *store.DB, projectID uint64, name, value string, s store.Setting) {
+func addVersionedSecret(t GinkgoTInterface, d *store.DB, projectID uint64, name, value string, s store.Setting) {
 	t.Helper()
 	ctx := context.Background()
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: projectID, Name: name, Value: value}); err != nil {
-		t.Fatalf("AddSecret(%s): %v", name, err)
-	}
-	if err := d.SetSecretSetting(ctx, projectID, name, s); err != nil {
-		t.Fatalf("SetSecretSetting(%s): %v", name, err)
-	}
+	Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: projectID, Name: name, Value: value})).To(Succeed())
+	Expect(d.SetSecretSetting(ctx, projectID, name, s)).To(Succeed())
 }
 
 // secretValue returns the stored value of a secret.
-func secretValue(t *testing.T, d *store.DB, projectID uint64, name string) string {
+func secretValue(t GinkgoTInterface, d *store.DB, projectID uint64, name string) string {
 	t.Helper()
 	rec, err := d.Secret(context.Background(), projectID, name)
-	if err != nil {
-		t.Fatalf("Secret(%s): %v", name, err)
-	}
+	Expect(err).ToNot(HaveOccurred())
 	return rec.Value
 }
 
 // oldValuesOf returns the parsed __old_values__ companion of a secret, or an
 // empty list when the companion does not exist.
-func oldValuesOf(t *testing.T, d *store.DB, projectID uint64, name string) []store.OldValue {
+func oldValuesOf(t GinkgoTInterface, d *store.DB, projectID uint64, name string) []store.OldValue {
 	t.Helper()
 	rec, err := d.Secret(context.Background(), projectID, store.OldValuesName(name))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return []store.OldValue{}
 		}
-		t.Fatalf("Secret(%s): %v", store.OldValuesName(name), err)
+		Expect(err).ToNot(HaveOccurred())
 	}
 	var values []store.OldValue
-	if err := json.Unmarshal([]byte(rec.Value), &values); err != nil {
-		t.Fatalf("%s companion %q is not the versioned format: %v", store.OldValuesName(name), rec.Value, err)
-	}
+	Expect(json.Unmarshal([]byte(rec.Value), &values)).To(Succeed())
 	return values
 }
 
 // metadataOf returns the parsed __metadata__ companion, requiring its presence.
-func metadataOf(t *testing.T, d *store.DB, projectID uint64, name string) *store.SecretMetadata {
+func metadataOf(t GinkgoTInterface, d *store.DB, projectID uint64, name string) *store.SecretMetadata {
 	t.Helper()
 	md, found, err := d.SecretMetadata(context.Background(), projectID, name)
-	if err != nil || !found {
-		t.Fatalf("SecretMetadata(%s): found=%v err=%v", name, found, err)
-	}
+	Expect(err).ToNot(HaveOccurred())
+	Expect(found).To(BeTrue())
 	return md
 }
 
 // rewriteMetadata mutates a secret's __metadata__ companion in place. Tests
 // use it to backdate schedule and deferral timestamps beyond what the store
 // would reach on its own.
-func rewriteMetadata(t *testing.T, d *store.DB, conn *sql.DB, projectID uint64, name string, mutate func(*store.SecretMetadata)) {
+func rewriteMetadata(t GinkgoTInterface, d *store.DB, conn *sql.DB, projectID uint64, name string, mutate func(*store.SecretMetadata)) {
 	t.Helper()
 	ctx := context.Background()
 	md, found, err := d.SecretMetadata(ctx, projectID, name)
-	if err != nil || !found {
-		t.Fatalf("SecretMetadata(%s): found=%v err=%v", name, found, err)
-	}
+	Expect(err).ToNot(HaveOccurred())
+	Expect(found).To(BeTrue())
 	mutate(md)
 	encoded, err := json.Marshal(md)
-	if err != nil {
-		t.Fatalf("marshal metadata: %v", err)
-	}
-	if _, err := conn.ExecContext(ctx,
+	Expect(err).ToNot(HaveOccurred())
+	Expect(conn.ExecContext(ctx,
 		"UPDATE secrets SET value = $1 WHERE project_id = $2 AND name = $3",
-		string(encoded), projectID, store.MetadataName(name)); err != nil {
-		t.Fatalf("rewrite metadata: %v", err)
-	}
+		string(encoded), projectID, store.MetadataName(name))).To(Succeed())
 }
 
-// TestSecretVersionLifecycle walks the rotation lifecycle: seeding, rotation
-// shifting the old version to previous, coexisting eviction, and the ticker
-// statuses as a version ages from current to previous to retired.
-func TestSecretVersionLifecycle(t *testing.T) {
-	ctx := context.Background()
-	d, dsn := openTestDB(t)
-	defer d.Close()
-	conn := testutil.SQLDB(t, dsn)
-	home := seedProject(t, d, "home")
+var _ = Describe("Secret versioning", func() {
+	// TestSecretVersionLifecycle walks the rotation lifecycle: seeding, rotation
+	// shifting the old version to previous, coexisting eviction, and the ticker
+	// statuses as a version ages from current to previous to retired.
+	It("walks the rotation lifecycle from current to previous to retired", func() {
+		ctx := context.Background()
+		d, dsn := openTestDB(GinkgoT())
+		defer d.Close()
+		conn := testutil.SQLDB(GinkgoT(), dsn)
+		home := seedProject(GinkgoT(), d, "home")
 
-	addVersionedSecret(t, d, home, "db_password", "v0", versionSetting(3, 7*24*time.Hour))
+		addVersionedSecret(GinkgoT(), d, home, "db_password", "v0", versionSetting(3, 7*24*time.Hour))
 
-	// Seeding: one current version, a scheduled next rotation.
-	md := metadataOf(t, d, home, "db_password")
-	if len(md.Versions) != 1 || md.Current != md.Versions[0].UUID || md.Versions[0].Status != store.VersionCurrent {
-		t.Fatalf("seeded metadata = %+v, want one current version", md)
-	}
-	if md.Created.IsZero() || md.Updated.IsZero() {
-		t.Errorf("seeded metadata timestamps are zero: %+v", md)
-	}
-	if md.NextRotation == nil || time.Until(*md.NextRotation) < 29*24*time.Hour {
-		t.Errorf("NextRotation = %v, want ~30d from now", md.NextRotation)
-	}
+		// Seeding: one current version, a scheduled next rotation.
+		md := metadataOf(GinkgoT(), d, home, "db_password")
+		Expect(md.Versions).To(HaveLen(1))
+		Expect(md.Current).To(Equal(md.Versions[0].UUID))
+		Expect(md.Versions[0].Status).To(Equal(store.VersionCurrent))
+		Expect(md.Created).ToNot(BeZero())
+		Expect(md.Updated).ToNot(BeZero())
+		Expect(md.NextRotation).ToNot(BeNil())
+		Expect(time.Until(*md.NextRotation)).To(BeNumerically(">", 29*24*time.Hour))
 
-	// ReadSecret returns the value with the current version UUID.
-	value, readUUID, err := d.ReadSecret(ctx, home, "db_password")
-	if err != nil {
-		t.Fatalf("ReadSecret(): %v", err)
-	}
-	if value != "v0" || readUUID != md.Current {
-		t.Errorf("ReadSecret() = %q, %q; want v0 and %q", value, readUUID, md.Current)
-	}
+		// ReadSecret returns the value with the current version UUID.
+		value, readUUID, err := d.ReadSecret(ctx, home, "db_password")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(value).To(Equal("v0"))
+		Expect(readUUID).To(Equal(md.Current))
 
-	// First rotation: new value and UUID, old version becomes previous, no
-	// eviction yet (coexisting 3).
-	uuid0 := md.Current
-	res, err := d.RotateSecret(ctx, home, "db_password", store.RotateOptions{})
-	if err != nil {
-		t.Fatalf("RotateSecret(): %v", err)
-	}
-	if res.Status != store.RotateApplied || res.Forced || res.Evicted != "" ||
-		res.Value == "v0" || res.UUID == uuid0 {
-		t.Fatalf("first rotation = %+v, want a new non-forced value", res)
-	}
-	if got := secretValue(t, d, home, "db_password"); got != res.Value {
-		t.Errorf("stored value = %q, want the rotated value %q", got, res.Value)
-	}
-	md = metadataOf(t, d, home, "db_password")
-	if len(md.Versions) != 2 || md.Current != res.UUID ||
-		md.Versions[0].Status != store.VersionCurrent ||
-		md.Versions[1].UUID != uuid0 || md.Versions[1].Status != store.VersionPrevious {
-		t.Fatalf("post-rotation metadata = %+v, want [current, previous]", md)
-	}
-	if got := oldValuesOf(t, d, home, "db_password"); len(got) != 1 || got[0].UUID != uuid0 || got[0].Value != "v0" {
-		t.Errorf("old values = %+v, want [{%s v0}]", got, uuid0)
-	}
+		// First rotation: new value and UUID, old version becomes previous, no
+		// eviction yet (coexisting 3).
+		uuid0 := md.Current
+		res, err := d.RotateSecret(ctx, home, "db_password", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res.Status).To(Equal(store.RotateApplied))
+		Expect(res.Forced).To(BeFalse())
+		Expect(res.Evicted).To(BeEmpty())
+		Expect(res.Value).ToNot(Equal("v0"))
+		Expect(res.UUID).ToNot(Equal(uuid0))
+		Expect(secretValue(GinkgoT(), d, home, "db_password")).To(Equal(res.Value))
+		md = metadataOf(GinkgoT(), d, home, "db_password")
+		Expect(md.Versions).To(HaveLen(2))
+		Expect(md.Current).To(Equal(res.UUID))
+		Expect(md.Versions[0].Status).To(Equal(store.VersionCurrent))
+		Expect(md.Versions[1].UUID).To(Equal(uuid0))
+		Expect(md.Versions[1].Status).To(Equal(store.VersionPrevious))
+		got := oldValuesOf(GinkgoT(), d, home, "db_password")
+		Expect(got).To(HaveLen(1))
+		Expect(got[0].UUID).To(Equal(uuid0))
+		Expect(got[0].Value).To(Equal("v0"))
 
-	// Ticker: current version ticks current; the previous one ticks previous
-	// and is reported stale.
-	if tr, err := d.Tick(ctx, res.UUID, "worker-1"); err != nil || tr.Status != store.TickCurrent || tr.Current != res.UUID {
-		t.Errorf("Tick(current) = %+v, %v; want current", tr, err)
-	}
-	if tr, err := d.Tick(ctx, uuid0, "worker-1"); err != nil || tr.Status != store.TickPrevious || !tr.Stale || tr.Current != res.UUID {
-		t.Errorf("Tick(previous) = %+v, %v; want previous and stale", tr, err)
-	}
+		// Ticker: current version ticks current; the previous one ticks previous
+		// and is reported stale.
+		tr, err := d.Tick(ctx, res.UUID, "worker-1")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tr.Status).To(Equal(store.TickCurrent))
+		Expect(tr.Current).To(Equal(res.UUID))
+		tr, err = d.Tick(ctx, uuid0, "worker-1")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tr.Status).To(Equal(store.TickPrevious))
+		Expect(tr.Stale).To(BeTrue())
+		Expect(tr.Current).To(Equal(res.UUID))
 
-	// Second rotation keeps both previous versions.
-	res2, err := d.RotateSecret(ctx, home, "db_password", store.RotateOptions{})
-	if err != nil {
-		t.Fatalf("RotateSecret() #2: %v", err)
-	}
-	if res2.Evicted != "" {
-		t.Errorf("second rotation evicted %q, want none yet", res2.Evicted)
-	}
-	md = metadataOf(t, d, home, "db_password")
-	if len(md.Versions) != 3 || md.Current != res2.UUID {
-		t.Fatalf("post-2-rotations metadata = %+v, want 3 versions", md)
-	}
-	if got := oldValuesOf(t, d, home, "db_password"); len(got) != 2 ||
-		got[0].UUID != res.UUID || got[0].Value != res.Value ||
-		got[1].UUID != uuid0 || got[1].Value != "v0" {
-		t.Errorf("old values = %+v, want the two previous values newest first", got)
-	}
+		// Second rotation keeps both previous versions.
+		res2, err := d.RotateSecret(ctx, home, "db_password", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res2.Evicted).To(BeEmpty())
+		md = metadataOf(GinkgoT(), d, home, "db_password")
+		Expect(md.Versions).To(HaveLen(3))
+		Expect(md.Current).To(Equal(res2.UUID))
+		got = oldValuesOf(GinkgoT(), d, home, "db_password")
+		Expect(got).To(HaveLen(2))
+		Expect(got[0].UUID).To(Equal(res.UUID))
+		Expect(got[0].Value).To(Equal(res.Value))
+		Expect(got[1].UUID).To(Equal(uuid0))
+		Expect(got[1].Value).To(Equal("v0"))
 
-	// Third rotation evicts the oldest version (v0). Age v0 out of the
-	// "last hour" window first, so the rotation evicts it instead of
-	// deferring on a recently used version.
-	rewriteMetadata(t, d, conn, home, "db_password", func(md *store.SecretMetadata) {
-		old := time.Now().UTC().Add(-2 * time.Hour)
-		if md.Versions[2].Clients == nil {
-			md.Versions[2].Clients = map[string]time.Time{}
+		// Third rotation evicts the oldest version (v0). Age v0 out of the
+		// "last hour" window first, so the rotation evicts it instead of
+		// deferring on a recently used version.
+		rewriteMetadata(GinkgoT(), d, conn, home, "db_password", func(md *store.SecretMetadata) {
+			old := time.Now().UTC().Add(-2 * time.Hour)
+			if md.Versions[2].Clients == nil {
+				md.Versions[2].Clients = map[string]time.Time{}
+			}
+			md.Versions[2].LastUsed = old
+			md.Versions[2].Clients["worker-1"] = old
+		})
+		res3, err := d.RotateSecret(ctx, home, "db_password", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res3.Evicted).To(Equal(uuid0))
+		md = metadataOf(GinkgoT(), d, home, "db_password")
+		Expect(md.Versions).To(HaveLen(3))
+		Expect(md.Current).To(Equal(res3.UUID))
+		got = oldValuesOf(GinkgoT(), d, home, "db_password")
+		Expect(got).To(HaveLen(2))
+		Expect(got[0].UUID).To(Equal(res2.UUID))
+		Expect(got[0].Value).To(Equal(res2.Value))
+		Expect(got[1].UUID).To(Equal(res.UUID))
+		Expect(got[1].Value).To(Equal(res.Value))
+
+		// The evicted version stays resolvable by the index and ticks retired.
+		pid, name, err := d.VersionOf(ctx, uuid0)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pid).To(Equal(home))
+		Expect(name).To(Equal("db_password"))
+		tr, err = d.Tick(ctx, uuid0, "worker-1")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tr.Status).To(Equal(store.TickRetired))
+		Expect(tr.Current).To(Equal(res3.UUID))
+
+		// Companion records are store internals: never listed.
+		list, err := d.ListSecrets(ctx, home)
+		Expect(err).ToNot(HaveOccurred())
+		for _, s := range list {
+			Expect(s.Name).ToNot(HavePrefix("__"))
 		}
-		md.Versions[2].LastUsed = old
-		md.Versions[2].Clients["worker-1"] = old
-	})
-	res3, err := d.RotateSecret(ctx, home, "db_password", store.RotateOptions{})
-	if err != nil {
-		t.Fatalf("RotateSecret() #3: %v", err)
-	}
-	if res3.Evicted != uuid0 {
-		t.Errorf("third rotation evicted %q, want %q", res3.Evicted, uuid0)
-	}
-	md = metadataOf(t, d, home, "db_password")
-	if len(md.Versions) != 3 || md.Current != res3.UUID {
-		t.Fatalf("post-3-rotations metadata = %+v", md)
-	}
-	if got := oldValuesOf(t, d, home, "db_password"); len(got) != 2 ||
-		got[0].UUID != res2.UUID || got[0].Value != res2.Value ||
-		got[1].UUID != res.UUID || got[1].Value != res.Value {
-		t.Errorf("old values = %+v, want the two newest previous values", got)
-	}
-
-	// The evicted version stays resolvable by the index and ticks retired.
-	pid, name, err := d.VersionOf(ctx, uuid0)
-	if err != nil || pid != home || name != "db_password" {
-		t.Errorf("VersionOf(evicted) = %d, %q, %v; want the secret", pid, name, err)
-	}
-	if tr, err := d.Tick(ctx, uuid0, "worker-1"); err != nil || tr.Status != store.TickRetired || tr.Current != res3.UUID {
-		t.Errorf("Tick(evicted) = %+v, %v; want retired pointing at %s", tr, err, res3.UUID)
-	}
-
-	// Companion records are store internals: never listed.
-	list, err := d.ListSecrets(ctx, home)
-	if err != nil {
-		t.Fatalf("ListSecrets(): %v", err)
-	}
-	for _, s := range list {
-		if strings.HasPrefix(s.Name, "__") {
-			t.Errorf("ListSecrets() exposes companion %q", s.Name)
-		}
-	}
-}
-
-// TestSecretRotationDeferAndForce checks the defer gate: a rotation that would
-// evict a version ticked within the last hour defers (recording deferred_since),
-// and a deferral older than max_defer forces the rotation.
-func TestSecretRotationDeferAndForce(t *testing.T) {
-	ctx := context.Background()
-	d, dsn := openTestDB(t)
-	defer d.Close()
-	conn := testutil.SQLDB(t, dsn)
-	home := seedProject(t, d, "home")
-
-	addVersionedSecret(t, d, home, "api_key", "v0", versionSetting(2, 7*24*time.Hour))
-
-	res, err := d.RotateSecret(ctx, home, "api_key", store.RotateOptions{})
-	if err != nil {
-		t.Fatalf("RotateSecret(): %v", err)
-	}
-	uuid0 := metadataOf(t, d, home, "api_key").Versions[1].UUID
-
-	// Tick the previous version so it counts as in use.
-	if tr, err := d.Tick(ctx, uuid0, "worker"); err != nil || tr.Status != store.TickPrevious {
-		t.Fatalf("Tick(previous) = %+v, %v; want previous", tr, err)
-	}
-
-	// The next rotation would evict it: it defers and records when the
-	// deferral began.
-	res2, err := d.RotateSecret(ctx, home, "api_key", store.RotateOptions{})
-	if err != nil {
-		t.Fatalf("RotateSecret() deferred: %v", err)
-	}
-	if res2.Status != store.RotateDeferred || res2.Forced {
-		t.Fatalf("rotation = %+v, want deferred", res2)
-	}
-	if got := secretValue(t, d, home, "api_key"); got != res.Value {
-		t.Errorf("value changed during a deferral: %q", got)
-	}
-	md := metadataOf(t, d, home, "api_key")
-	if md.DeferredSince == nil {
-		t.Fatal("DeferredSince not set after deferral")
-	}
-	since1 := *md.DeferredSince
-
-	// A further deferral keeps the original marker, so the deferred duration
-	// grows from the first deferral.
-	if res3, err := d.RotateSecret(ctx, home, "api_key", store.RotateOptions{}); err != nil || res3.Status != store.RotateDeferred {
-		t.Fatalf("second rotation = %+v, %v; want deferred", res3, err)
-	}
-	md = metadataOf(t, d, home, "api_key")
-	if md.DeferredSince == nil || !md.DeferredSince.Equal(since1) {
-		t.Errorf("DeferredSince moved from %v to %v; want the original marker", since1, md.DeferredSince)
-	}
-
-	// Backdating the marker past max_defer forces the rotation.
-	rewriteMetadata(t, d, conn, home, "api_key", func(md *store.SecretMetadata) {
-		past := time.Now().UTC().Add(-8 * 24 * time.Hour)
-		md.DeferredSince = &past
-	})
-	res4, err := d.RotateSecret(ctx, home, "api_key", store.RotateOptions{})
-	if err != nil {
-		t.Fatalf("RotateSecret() forced: %v", err)
-	}
-	if res4.Status != store.RotateApplied || !res4.Forced || res4.Value == res.Value {
-		t.Fatalf("forced rotation = %+v, want a new forced value", res4)
-	}
-	if res4.Evicted != uuid0 {
-		t.Errorf("forced rotation evicted %q, want %q", res4.Evicted, uuid0)
-	}
-	md = metadataOf(t, d, home, "api_key")
-	if md.DeferredSince != nil {
-		t.Errorf("DeferredSince = %v after rotation, want cleared", *md.DeferredSince)
-	}
-	if tr, err := d.Tick(ctx, uuid0, "worker"); err != nil || tr.Status != store.TickRetired {
-		t.Errorf("Tick(evicted) = %+v, %v; want retired", tr, err)
-	}
-}
-
-// TestSecretRotationDeferDisabled checks that defer_if_active: false rotates
-// straight through a recently used version.
-func TestSecretRotationDeferDisabled(t *testing.T) {
-	ctx := context.Background()
-	d, _ := openTestDB(t)
-	defer d.Close()
-	home := seedProject(t, d, "home")
-
-	s := versionSetting(2, 7*24*time.Hour)
-	off := false
-	s.Rotation.DeferIfActive = &off
-	addVersionedSecret(t, d, home, "tok", "v0", s)
-
-	if _, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{}); err != nil {
-		t.Fatalf("RotateSecret(): %v", err)
-	}
-	uuid0 := metadataOf(t, d, home, "tok").Versions[1].UUID
-	if _, err := d.Tick(ctx, uuid0, "worker"); err != nil {
-		t.Fatalf("Tick(previous): %v", err)
-	}
-	res2, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
-	if err != nil {
-		t.Fatalf("RotateSecret() #2: %v", err)
-	}
-	if res2.Status != store.RotateApplied || res2.Forced || res2.Evicted != uuid0 {
-		t.Errorf("rotation with defer disabled = %+v, want applied, not forced, evicting %s", res2, uuid0)
-	}
-}
-
-// TestSecretRotationMaxDeferZero checks that max_defer 0 never forces: the
-// rotation defers indefinitely while the evicted version is in use.
-func TestSecretRotationMaxDeferZero(t *testing.T) {
-	ctx := context.Background()
-	d, dsn := openTestDB(t)
-	defer d.Close()
-	conn := testutil.SQLDB(t, dsn)
-	home := seedProject(t, d, "home")
-
-	addVersionedSecret(t, d, home, "tok", "v0", versionSetting(2, 0))
-	if _, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{}); err != nil {
-		t.Fatalf("RotateSecret(): %v", err)
-	}
-	uuid0 := metadataOf(t, d, home, "tok").Versions[1].UUID
-	if _, err := d.Tick(ctx, uuid0, "worker"); err != nil {
-		t.Fatalf("Tick(previous): %v", err)
-	}
-	if res2, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{}); err != nil || res2.Status != store.RotateDeferred {
-		t.Fatalf("rotation = %+v, %v; want deferred", res2, err)
-	}
-	rewriteMetadata(t, d, conn, home, "tok", func(md *store.SecretMetadata) {
-		past := time.Now().UTC().Add(-100 * 24 * time.Hour)
-		md.DeferredSince = &past
-	})
-	res3, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
-	if err != nil {
-		t.Fatalf("RotateSecret() past max_defer 0: %v", err)
-	}
-	if res3.Status != store.RotateDeferred || res3.Forced {
-		t.Errorf("rotation with max_defer 0 = %+v, want still deferred", res3)
-	}
-}
-
-// TestSecretRotationSkipDefer checks that admin actions (SkipDefer) bypass the
-// defer gate without being reported as forced.
-func TestSecretRotationSkipDefer(t *testing.T) {
-	ctx := context.Background()
-	d, _ := openTestDB(t)
-	defer d.Close()
-	home := seedProject(t, d, "home")
-
-	addVersionedSecret(t, d, home, "tok", "v0", versionSetting(2, 7*24*time.Hour))
-	if _, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{}); err != nil {
-		t.Fatalf("RotateSecret(): %v", err)
-	}
-	uuid0 := metadataOf(t, d, home, "tok").Versions[1].UUID
-	if _, err := d.Tick(ctx, uuid0, "worker"); err != nil {
-		t.Fatalf("Tick(previous): %v", err)
-	}
-	res2, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{SkipDefer: true})
-	if err != nil {
-		t.Fatalf("RotateSecret() skip-defer: %v", err)
-	}
-	if res2.Status != store.RotateApplied || res2.Forced || res2.Evicted != uuid0 {
-		t.Errorf("skip-defer rotation = %+v, want applied, not forced, evicting %s", res2, uuid0)
-	}
-}
-
-// TestSecretTicker checks ticker statuses, the per-client debounce, and client
-// pruning.
-func TestSecretTicker(t *testing.T) {
-	ctx := context.Background()
-	d, dsn := openTestDB(t)
-	defer d.Close()
-	conn := testutil.SQLDB(t, dsn)
-	home := seedProject(t, d, "home")
-
-	addVersionedSecret(t, d, home, "tok", "v0", versionSetting(2, 7*24*time.Hour))
-	cur := metadataOf(t, d, home, "tok").Current
-
-	// Ticking the current version records the client.
-	if tr, err := d.Tick(ctx, cur, "c1"); err != nil || tr.Status != store.TickCurrent || tr.Current != cur {
-		t.Fatalf("Tick(current) = %+v, %v; want current", tr, err)
-	}
-	// An immediate repeat from the same client is debounced: still current,
-	// and the client map is not rewritten.
-	md := metadataOf(t, d, home, "tok")
-	firstTick := md.Versions[0].Clients["c1"]
-	if tr, err := d.Tick(ctx, cur, "c1"); err != nil || tr.Status != store.TickCurrent {
-		t.Fatalf("Tick(current) again = %+v, %v; want current", tr, err)
-	}
-	md = metadataOf(t, d, home, "tok")
-	if got := md.Versions[0].Clients["c1"]; !got.Equal(firstTick) {
-		t.Errorf("debounced tick moved the client timestamp %v -> %v", firstTick, got)
-	}
-	// A different client is recorded alongside.
-	if _, err := d.Tick(ctx, cur, "c2"); err != nil {
-		t.Fatalf("Tick(c2): %v", err)
-	}
-	md = metadataOf(t, d, home, "tok")
-	if _, ok := md.Versions[0].Clients["c1"]; !ok {
-		t.Errorf("c1 missing from clients after c2 ticked: %+v", md.Versions[0].Clients)
-	}
-
-	// After a rotation the same UUID is previous (and stale).
-	res, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
-	if err != nil {
-		t.Fatalf("RotateSecret(): %v", err)
-	}
-	if tr, err := d.Tick(ctx, cur, "c1"); err != nil || tr.Status != store.TickPrevious || !tr.Stale || tr.Current != res.UUID {
-		t.Errorf("Tick(previous) = %+v, %v; want previous and stale", tr, err)
-	}
-
-	// Age the previous version out of the "last hour" window so the next
-	// rotation evicts it instead of deferring on a recently used version.
-	rewriteMetadata(t, d, conn, home, "tok", func(md *store.SecretMetadata) {
-		old := time.Now().UTC().Add(-2 * time.Hour)
-		if md.Versions[1].Clients == nil {
-			md.Versions[1].Clients = map[string]time.Time{}
-		}
-		md.Versions[1].LastUsed = old
-		md.Versions[1].Clients["c1"] = old
 	})
 
-	// After another rotation (coexisting 2) the UUID is retired.
-	res2, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
-	if err != nil {
-		t.Fatalf("RotateSecret() #2: %v", err)
-	}
-	if res2.Evicted != cur {
-		t.Errorf("second rotation evicted %q, want %q", res2.Evicted, cur)
-	}
-	if tr, err := d.Tick(ctx, cur, "c1"); err != nil || tr.Status != store.TickRetired || tr.Current != res2.UUID {
-		t.Errorf("Tick(retired) = %+v, %v; want retired", tr, err)
-	}
+	// TestSecretRotationDeferAndForce checks the defer gate: a rotation that would
+	// evict a version ticked within the last hour defers (recording deferred_since),
+	// and a deferral older than max_defer forces the rotation.
+	It("defers a rotation that would evict a recently used version and forces it past max defer", func() {
+		ctx := context.Background()
+		d, dsn := openTestDB(GinkgoT())
+		defer d.Close()
+		conn := testutil.SQLDB(GinkgoT(), dsn)
+		home := seedProject(GinkgoT(), d, "home")
 
-	// Unknown UUIDs and missing clients are errors.
-	if _, err := d.Tick(ctx, uuid.NewString(), "c1"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("Tick(unknown) error = %v, want store.ErrNotFound", err)
-	}
-	if _, err := d.Tick(ctx, cur, ""); err == nil {
-		t.Error("Tick() without a client must fail")
-	}
+		addVersionedSecret(GinkgoT(), d, home, "api_key", "v0", versionSetting(2, 7*24*time.Hour))
 
-	// A client idle beyond 30 days is pruned by the next tick.
-	rewriteMetadata(t, d, conn, home, "tok", func(md *store.SecretMetadata) {
-		idle := time.Now().UTC().Add(-31 * 24 * time.Hour)
-		if md.Versions[0].Clients == nil {
-			md.Versions[0].Clients = map[string]time.Time{}
-		}
-		md.Versions[0].Clients["ancient"] = idle
+		res, err := d.RotateSecret(ctx, home, "api_key", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		uuid0 := metadataOf(GinkgoT(), d, home, "api_key").Versions[1].UUID
+
+		// Tick the previous version so it counts as in use.
+		tr, err := d.Tick(ctx, uuid0, "worker")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tr.Status).To(Equal(store.TickPrevious))
+
+		// The next rotation would evict it: it defers and records when the
+		// deferral began.
+		res2, err := d.RotateSecret(ctx, home, "api_key", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res2.Status).To(Equal(store.RotateDeferred))
+		Expect(res2.Forced).To(BeFalse())
+		Expect(secretValue(GinkgoT(), d, home, "api_key")).To(Equal(res.Value))
+		md := metadataOf(GinkgoT(), d, home, "api_key")
+		Expect(md.DeferredSince).ToNot(BeNil())
+		since1 := *md.DeferredSince
+
+		// A further deferral keeps the original marker, so the deferred duration
+		// grows from the first deferral.
+		res3, err := d.RotateSecret(ctx, home, "api_key", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res3.Status).To(Equal(store.RotateDeferred))
+		md = metadataOf(GinkgoT(), d, home, "api_key")
+		Expect(md.DeferredSince).ToNot(BeNil())
+		Expect(md.DeferredSince.Equal(since1)).To(BeTrue())
+
+		// Backdating the marker past max_defer forces the rotation.
+		rewriteMetadata(GinkgoT(), d, conn, home, "api_key", func(md *store.SecretMetadata) {
+			past := time.Now().UTC().Add(-8 * 24 * time.Hour)
+			md.DeferredSince = &past
+		})
+		res4, err := d.RotateSecret(ctx, home, "api_key", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res4.Status).To(Equal(store.RotateApplied))
+		Expect(res4.Forced).To(BeTrue())
+		Expect(res4.Value).ToNot(Equal(res.Value))
+		Expect(res4.Evicted).To(Equal(uuid0))
+		md = metadataOf(GinkgoT(), d, home, "api_key")
+		Expect(md.DeferredSince).To(BeNil())
+		tr, err = d.Tick(ctx, uuid0, "worker")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tr.Status).To(Equal(store.TickRetired))
 	})
-	if _, err := d.Tick(ctx, res2.UUID, "fresh"); err != nil {
-		t.Fatalf("Tick(fresh): %v", err)
-	}
-	md = metadataOf(t, d, home, "tok")
-	if _, ok := md.Versions[0].Clients["ancient"]; ok {
-		t.Errorf("idle client not pruned: %+v", md.Versions[0].Clients)
-	}
-}
 
-// TestSecretRotationSchedulingAndSilence checks which secrets the housekeeping
-// pass sees: only secrets past their next rotation are due, silence is
-// reported but only for secrets with a usage baseline.
-func TestSecretRotationSchedulingAndSilence(t *testing.T) {
-	ctx := context.Background()
-	d, dsn := openTestDB(t)
-	defer d.Close()
-	conn := testutil.SQLDB(t, dsn)
-	home := seedProject(t, d, "home")
+	// TestSecretRotationDeferDisabled checks that defer_if_active: false rotates
+	// straight through a recently used version.
+	It("rotates straight through a recently used version when defer is disabled", func() {
+		ctx := context.Background()
+		d, _ := openTestDB(GinkgoT())
+		defer d.Close()
+		home := seedProject(GinkgoT(), d, "home")
 
-	addVersionedSecret(t, d, home, "db_password", "v0", versionSetting(2, 7*24*time.Hour))
-	// A zero-period secret is never due.
-	manual := versionSetting(2, 7*24*time.Hour)
-	manual.Rotation.Period = 0
-	addVersionedSecret(t, d, home, "manual", "v0", manual)
+		s := versionSetting(2, 7*24*time.Hour)
+		off := false
+		s.Rotation.DeferIfActive = &off
+		addVersionedSecret(GinkgoT(), d, home, "tok", "v0", s)
 
-	now := time.Now().UTC()
-	if due, err := d.ListDueRotations(ctx, now); err != nil || len(due) != 0 {
-		t.Fatalf("ListDueRotations() = %+v, %v; want none (30d out)", due, err)
-	}
-
-	// Backdating next_rotation makes the secret due.
-	rewriteMetadata(t, d, conn, home, "db_password", func(md *store.SecretMetadata) {
-		past := now.Add(-time.Hour)
-		md.NextRotation = &past
+		_, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		uuid0 := metadataOf(GinkgoT(), d, home, "tok").Versions[1].UUID
+		_, err = d.Tick(ctx, uuid0, "worker")
+		Expect(err).ToNot(HaveOccurred())
+		res2, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res2.Status).To(Equal(store.RotateApplied))
+		Expect(res2.Forced).To(BeFalse())
+		Expect(res2.Evicted).To(Equal(uuid0))
 	})
-	due, err := d.ListDueRotations(ctx, now)
-	if err != nil {
-		t.Fatalf("ListDueRotations(): %v", err)
-	}
-	if len(due) != 1 || due[0].ProjectID != home || due[0].Name != "db_password" {
-		t.Errorf("ListDueRotations() = %+v, want [db_password]", due)
-	}
 
-	// Rotating reschedules it out of the due set.
-	if _, err := d.RotateSecret(ctx, home, "db_password", store.RotateOptions{}); err != nil {
-		t.Fatalf("RotateSecret(): %v", err)
-	}
-	if due, err := d.ListDueRotations(ctx, now); err != nil || len(due) != 0 {
-		t.Errorf("ListDueRotations() after rotation = %+v, %v; want none", due, err)
-	}
+	// TestSecretRotationMaxDeferZero checks that max_defer 0 never forces: the
+	// rotation defers indefinitely while the evicted version is in use.
+	It("defers indefinitely when max defer is zero", func() {
+		ctx := context.Background()
+		d, dsn := openTestDB(GinkgoT())
+		defer d.Close()
+		conn := testutil.SQLDB(GinkgoT(), dsn)
+		home := seedProject(GinkgoT(), d, "home")
 
-	// Silence: never-used secrets have no baseline and are not reported; a
-	// secret that was read and then goes quiet is.
-	if sil, err := d.CheckSilence(ctx, 24*time.Hour, time.Now().UTC()); err != nil || len(sil) != 0 {
-		t.Errorf("CheckSilence() before any use = %+v, %v; want none", sil, err)
-	}
-	if _, _, err := d.ReadSecret(ctx, home, "db_password"); err != nil {
-		t.Fatalf("ReadSecret(): %v", err)
-	}
-	if sil, err := d.CheckSilence(ctx, 24*time.Hour, time.Now().UTC()); err != nil || len(sil) != 0 {
-		t.Errorf("CheckSilence() right after a read = %+v, %v; want none", sil, err)
-	}
-	sil, err := d.CheckSilence(ctx, 24*time.Hour, time.Now().UTC().Add(25*time.Hour))
-	if err != nil {
-		t.Fatalf("CheckSilence(): %v", err)
-	}
-	if len(sil) != 1 || sil[0].ProjectID != home || sil[0].Name != "db_password" {
-		t.Errorf("CheckSilence() after 25h quiet = %+v, want [db_password]", sil)
-	}
-}
+		addVersionedSecret(GinkgoT(), d, home, "tok", "v0", versionSetting(2, 0))
+		_, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		uuid0 := metadataOf(GinkgoT(), d, home, "tok").Versions[1].UUID
+		_, err = d.Tick(ctx, uuid0, "worker")
+		Expect(err).ToNot(HaveOccurred())
+		res2, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res2.Status).To(Equal(store.RotateDeferred))
+		rewriteMetadata(GinkgoT(), d, conn, home, "tok", func(md *store.SecretMetadata) {
+			past := time.Now().UTC().Add(-100 * 24 * time.Hour)
+			md.DeferredSince = &past
+		})
+		res3, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res3.Status).To(Equal(store.RotateDeferred))
+		Expect(res3.Forced).To(BeFalse())
+	})
 
-// TestSecretDeletionRemovesCompanions checks the deletion invariant: removing
-// a secret removes every companion and its version-index rows, so no version
-// or previous value outlives the secret.
-func TestSecretDeletionRemovesCompanions(t *testing.T) {
-	ctx := context.Background()
-	d, _ := openTestDB(t)
-	defer d.Close()
-	home := seedProject(t, d, "home")
+	// TestSecretRotationSkipDefer checks that admin actions (SkipDefer) bypass the
+	// defer gate without being reported as forced.
+	It("lets an admin action bypass the defer gate without reporting forced", func() {
+		ctx := context.Background()
+		d, _ := openTestDB(GinkgoT())
+		defer d.Close()
+		home := seedProject(GinkgoT(), d, "home")
 
-	addVersionedSecret(t, d, home, "tok", "v0", versionSetting(2, 7*24*time.Hour))
-	if _, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{}); err != nil {
-		t.Fatalf("RotateSecret(): %v", err)
-	}
-	md := metadataOf(t, d, home, "tok")
-	seen := map[string]bool{}
-	for _, v := range md.Versions {
-		seen[v.UUID] = true
-	}
+		addVersionedSecret(GinkgoT(), d, home, "tok", "v0", versionSetting(2, 7*24*time.Hour))
+		_, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		uuid0 := metadataOf(GinkgoT(), d, home, "tok").Versions[1].UUID
+		_, err = d.Tick(ctx, uuid0, "worker")
+		Expect(err).ToNot(HaveOccurred())
+		res2, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{SkipDefer: true})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res2.Status).To(Equal(store.RotateApplied))
+		Expect(res2.Forced).To(BeFalse())
+		Expect(res2.Evicted).To(Equal(uuid0))
+	})
 
-	if err := d.DeleteSecret(ctx, home, "tok"); err != nil {
-		t.Fatalf("DeleteSecret(): %v", err)
-	}
-	if _, err := d.Secret(ctx, home, "tok"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("Secret() after delete = %v, want store.ErrNotFound", err)
-	}
-	for _, companion := range []string{store.SettingName("tok"), store.MetadataName("tok"), store.OldValuesName("tok")} {
-		if _, err := d.Secret(ctx, home, companion); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("companion %s after delete: %v, want store.ErrNotFound", companion, err)
+	// TestSecretTicker checks ticker statuses, the per-client debounce, and client
+	// pruning.
+	It("reports ticker statuses, debounces repeats and prunes idle clients", func() {
+		ctx := context.Background()
+		d, dsn := openTestDB(GinkgoT())
+		defer d.Close()
+		conn := testutil.SQLDB(GinkgoT(), dsn)
+		home := seedProject(GinkgoT(), d, "home")
+
+		addVersionedSecret(GinkgoT(), d, home, "tok", "v0", versionSetting(2, 7*24*time.Hour))
+		cur := metadataOf(GinkgoT(), d, home, "tok").Current
+
+		// Ticking the current version records the client.
+		tr, err := d.Tick(ctx, cur, "c1")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tr.Status).To(Equal(store.TickCurrent))
+		Expect(tr.Current).To(Equal(cur))
+		// An immediate repeat from the same client is debounced: still current,
+		// and the client map is not rewritten.
+		md := metadataOf(GinkgoT(), d, home, "tok")
+		firstTick := md.Versions[0].Clients["c1"]
+		tr, err = d.Tick(ctx, cur, "c1")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tr.Status).To(Equal(store.TickCurrent))
+		md = metadataOf(GinkgoT(), d, home, "tok")
+		Expect(md.Versions[0].Clients["c1"].Equal(firstTick)).To(BeTrue())
+		// A different client is recorded alongside.
+		_, err = d.Tick(ctx, cur, "c2")
+		Expect(err).ToNot(HaveOccurred())
+		md = metadataOf(GinkgoT(), d, home, "tok")
+		Expect(md.Versions[0].Clients).To(HaveKey("c1"))
+
+		// After a rotation the same UUID is previous (and stale).
+		res, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		tr, err = d.Tick(ctx, cur, "c1")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tr.Status).To(Equal(store.TickPrevious))
+		Expect(tr.Stale).To(BeTrue())
+		Expect(tr.Current).To(Equal(res.UUID))
+
+		// Age the previous version out of the "last hour" window so the next
+		// rotation evicts it instead of deferring on a recently used version.
+		rewriteMetadata(GinkgoT(), d, conn, home, "tok", func(md *store.SecretMetadata) {
+			old := time.Now().UTC().Add(-2 * time.Hour)
+			if md.Versions[1].Clients == nil {
+				md.Versions[1].Clients = map[string]time.Time{}
+			}
+			md.Versions[1].LastUsed = old
+			md.Versions[1].Clients["c1"] = old
+		})
+
+		// After another rotation (coexisting 2) the UUID is retired.
+		res2, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(res2.Evicted).To(Equal(cur))
+		tr, err = d.Tick(ctx, cur, "c1")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tr.Status).To(Equal(store.TickRetired))
+		Expect(tr.Current).To(Equal(res2.UUID))
+
+		// Unknown UUIDs and missing clients are errors.
+		_, err = d.Tick(ctx, uuid.NewString(), "c1")
+		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		_, err = d.Tick(ctx, cur, "")
+		Expect(err).To(HaveOccurred())
+
+		// A client idle beyond 30 days is pruned by the next tick.
+		rewriteMetadata(GinkgoT(), d, conn, home, "tok", func(md *store.SecretMetadata) {
+			idle := time.Now().UTC().Add(-31 * 24 * time.Hour)
+			if md.Versions[0].Clients == nil {
+				md.Versions[0].Clients = map[string]time.Time{}
+			}
+			md.Versions[0].Clients["ancient"] = idle
+		})
+		_, err = d.Tick(ctx, res2.UUID, "fresh")
+		Expect(err).ToNot(HaveOccurred())
+		md = metadataOf(GinkgoT(), d, home, "tok")
+		Expect(md.Versions[0].Clients).ToNot(HaveKey("ancient"))
+	})
+
+	// TestSecretRotationSchedulingAndSilence checks which secrets the housekeeping
+	// pass sees: only secrets past their next rotation are due, silence is
+	// reported but only for secrets with a usage baseline.
+	It("reports only due secrets and flags silence only with a usage baseline", func() {
+		ctx := context.Background()
+		d, dsn := openTestDB(GinkgoT())
+		defer d.Close()
+		conn := testutil.SQLDB(GinkgoT(), dsn)
+		home := seedProject(GinkgoT(), d, "home")
+
+		addVersionedSecret(GinkgoT(), d, home, "db_password", "v0", versionSetting(2, 7*24*time.Hour))
+		// A zero-period secret is never due.
+		manual := versionSetting(2, 7*24*time.Hour)
+		manual.Rotation.Period = 0
+		addVersionedSecret(GinkgoT(), d, home, "manual", "v0", manual)
+
+		now := time.Now().UTC()
+		due, err := d.ListDueRotations(ctx, now)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(due).To(BeEmpty())
+
+		// Backdating next_rotation makes the secret due.
+		rewriteMetadata(GinkgoT(), d, conn, home, "db_password", func(md *store.SecretMetadata) {
+			past := now.Add(-time.Hour)
+			md.NextRotation = &past
+		})
+		due, err = d.ListDueRotations(ctx, now)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(due).To(HaveLen(1))
+		Expect(due[0].ProjectID).To(Equal(home))
+		Expect(due[0].Name).To(Equal("db_password"))
+
+		// Rotating reschedules it out of the due set.
+		_, err = d.RotateSecret(ctx, home, "db_password", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		due, err = d.ListDueRotations(ctx, now)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(due).To(BeEmpty())
+
+		// Silence: never-used secrets have no baseline and are not reported; a
+		// secret that was read and then goes quiet is.
+		sil, err := d.CheckSilence(ctx, 24*time.Hour, time.Now().UTC())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(sil).To(BeEmpty())
+		_, _, err = d.ReadSecret(ctx, home, "db_password")
+		Expect(err).ToNot(HaveOccurred())
+		sil, err = d.CheckSilence(ctx, 24*time.Hour, time.Now().UTC())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(sil).To(BeEmpty())
+		sil, err = d.CheckSilence(ctx, 24*time.Hour, time.Now().UTC().Add(25*time.Hour))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(sil).To(HaveLen(1))
+		Expect(sil[0].ProjectID).To(Equal(home))
+		Expect(sil[0].Name).To(Equal("db_password"))
+	})
+
+	// TestSecretDeletionRemovesCompanions checks the deletion invariant: removing
+	// a secret removes every companion and its version-index rows, so no version
+	// or previous value outlives the secret.
+	It("removes all companions and version rows with the secret", func() {
+		ctx := context.Background()
+		d, _ := openTestDB(GinkgoT())
+		defer d.Close()
+		home := seedProject(GinkgoT(), d, "home")
+
+		addVersionedSecret(GinkgoT(), d, home, "tok", "v0", versionSetting(2, 7*24*time.Hour))
+		_, err := d.RotateSecret(ctx, home, "tok", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		md := metadataOf(GinkgoT(), d, home, "tok")
+		seen := map[string]bool{}
+		for _, v := range md.Versions {
+			seen[v.UUID] = true
 		}
-	}
-	for u := range seen {
-		if _, _, err := d.VersionOf(ctx, u); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("VersionOf(%s) after delete = %v, want store.ErrNotFound", u, err)
+
+		Expect(d.DeleteSecret(ctx, home, "tok")).To(Succeed())
+		_, err = d.Secret(ctx, home, "tok")
+		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		for _, companion := range []string{store.SettingName("tok"), store.MetadataName("tok"), store.OldValuesName("tok")} {
+			_, err = d.Secret(ctx, home, companion)
+			Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
 		}
-	}
-	if _, err := d.Tick(ctx, md.Current, "worker"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("Tick() after delete = %v, want store.ErrNotFound", err)
-	}
-}
+		for u := range seen {
+			_, _, err = d.VersionOf(ctx, u)
+			Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		}
+		_, err = d.Tick(ctx, md.Current, "worker")
+		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+	})
 
-// TestSecretLegacyHistoryReadAsEmpty checks that a legacy string-array
-// __old_values__ companion (written before the secret was versioned) is read
-// as an empty history rather than corrupting a rotation.
-func TestSecretLegacyHistoryReadAsEmpty(t *testing.T) {
-	ctx := context.Background()
-	d, _ := openTestDB(t)
-	defer d.Close()
-	home := seedProject(t, d, "home")
+	// TestSecretLegacyHistoryReadAsEmpty checks that a legacy string-array
+	// __old_values__ companion (written before the secret was versioned) is read
+	// as an empty history rather than corrupting a rotation.
+	It("reads a legacy string-array history as empty", func() {
+		ctx := context.Background()
+		d, _ := openTestDB(GinkgoT())
+		defer d.Close()
+		home := seedProject(GinkgoT(), d, "home")
 
-	// Two legacy rotations leave a plain-string history.
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_password", Value: "old1"}); err != nil {
-		t.Fatalf("AddSecret(): %v", err)
-	}
-	if _, err := d.UpdateSecret(ctx, home, "db_password", "old2"); err != nil {
-		t.Fatalf("UpdateSecret(): %v", err)
-	}
-	hist, err := d.Secret(ctx, home, store.OldValuesName("db_password"))
-	if err != nil {
-		t.Fatalf("history companion: %v", err)
-	}
-	var legacy []string
-	if err := json.Unmarshal([]byte(hist.Value), &legacy); err != nil || len(legacy) != 1 || legacy[0] != "old1" {
-		t.Fatalf("legacy history = %q, %v; want [\"old1\"]", hist.Value, err)
-	}
+		// Two legacy rotations leave a plain-string history.
+		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_password", Value: "old1"})).To(Succeed())
+		_, err := d.UpdateSecret(ctx, home, "db_password", "old2")
+		Expect(err).ToNot(HaveOccurred())
+		hist, err := d.Secret(ctx, home, store.OldValuesName("db_password"))
+		Expect(err).ToNot(HaveOccurred())
+		var legacy []string
+		Expect(json.Unmarshal([]byte(hist.Value), &legacy)).To(Succeed())
+		Expect(legacy).To(Equal([]string{"old1"}))
 
-	// Versioning the secret and rotating replaces the legacy history with the
-	// versioned one; the pre-versioning value is not carried over.
-	if err := d.SetSecretSetting(ctx, home, "db_password", versionSetting(2, 7*24*time.Hour)); err != nil {
-		t.Fatalf("SetSecretSetting(): %v", err)
-	}
-	md := metadataOf(t, d, home, "db_password")
-	prevUUID := md.Current
-	if _, err := d.RotateSecret(ctx, home, "db_password", store.RotateOptions{}); err != nil {
-		t.Fatalf("RotateSecret(): %v", err)
-	}
-	if got := oldValuesOf(t, d, home, "db_password"); len(got) != 1 || got[0].UUID != prevUUID || got[0].Value != "old2" {
-		t.Errorf("old values after first versioned rotation = %+v, want [{%s old2}]", got, prevUUID)
-	}
-}
+		// Versioning the secret and rotating replaces the legacy history with the
+		// versioned one; the pre-versioning value is not carried over.
+		Expect(d.SetSecretSetting(ctx, home, "db_password", versionSetting(2, 7*24*time.Hour))).To(Succeed())
+		md := metadataOf(GinkgoT(), d, home, "db_password")
+		prevUUID := md.Current
+		_, err = d.RotateSecret(ctx, home, "db_password", store.RotateOptions{})
+		Expect(err).ToNot(HaveOccurred())
+		got := oldValuesOf(GinkgoT(), d, home, "db_password")
+		Expect(got).To(HaveLen(1))
+		Expect(got[0].UUID).To(Equal(prevUUID))
+		Expect(got[0].Value).To(Equal("old2"))
+	})
 
-// TestSecretSettingManagement checks SetSecretSetting validation, seeding, and
-// rescheduling, and ReadSecret on a never-versioned secret.
-func TestSecretSettingManagement(t *testing.T) {
-	ctx := context.Background()
-	d, _ := openTestDB(t)
-	defer d.Close()
-	home := seedProject(t, d, "home")
+	// TestSecretSettingManagement checks SetSecretSetting validation, seeding, and
+	// rescheduling, and ReadSecret on a never-versioned secret.
+	It("validates settings, schedules the first rotation and unschedules with a zero period", func() {
+		ctx := context.Background()
+		d, _ := openTestDB(GinkgoT())
+		defer d.Close()
+		home := seedProject(GinkgoT(), d, "home")
 
-	// A setting is a companion of a secret: it needs the secret to exist.
-	bad := store.Setting{Type: "secret", Generator: store.Generator{Kind: "random"}}
-	if err := d.SetSecretSetting(ctx, home, "ghost", bad); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("SetSecretSetting(unknown secret) = %v, want store.ErrNotFound", err)
-	}
-	if err := d.SetSecretSetting(ctx, home, store.SettingName("x"), bad); !errors.Is(err, store.ErrReservedSecretName) {
-		t.Errorf("SetSecretSetting(reserved name) = %v, want store.ErrReservedSecretName", err)
-	}
-	// Invalid settings are rejected before they are stored.
-	if err := d.SetSecretSetting(ctx, home, "x", store.Setting{Type: "wat"}); err == nil {
-		t.Error("SetSecretSetting(unknown type) must fail")
-	}
-	if err := d.SetSecretSetting(ctx, home, "x", store.Setting{Type: "secret", Generator: store.Generator{Kind: "nope"}}); err == nil {
-		t.Error("SetSecretSetting(unknown generator) must fail")
-	}
+		// A setting is a companion of a secret: it needs the secret to exist.
+		bad := store.Setting{Type: "secret", Generator: store.Generator{Kind: "random"}}
+		Expect(d.SetSecretSetting(ctx, home, "ghost", bad)).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(d.SetSecretSetting(ctx, home, store.SettingName("x"), bad)).To(MatchError(errors.Is, store.ErrReservedSecretName))
+		// Invalid settings are rejected before they are stored.
+		Expect(d.SetSecretSetting(ctx, home, "x", store.Setting{Type: "wat"})).To(HaveOccurred())
+		Expect(d.SetSecretSetting(ctx, home, "x", store.Setting{Type: "secret", Generator: store.Generator{Kind: "nope"}})).
+			To(HaveOccurred())
 
-	// A never-versioned secret reads without a UUID.
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "plain", Value: "v"}); err != nil {
-		t.Fatalf("AddSecret(): %v", err)
-	}
-	if value, u, err := d.ReadSecret(ctx, home, "plain"); err != nil || value != "v" || u != "" {
-		t.Errorf("ReadSecret(unversioned) = %q, %q, %v; want v with no UUID", value, u, err)
-	}
+		// A never-versioned secret reads without a UUID.
+		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "plain", Value: "v"})).To(Succeed())
+		value, u, err := d.ReadSecret(ctx, home, "plain")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(value).To(Equal("v"))
+		Expect(u).To(BeEmpty())
 
-	// Setting a period schedules the first rotation; replacing it with a
-	// zero period unschedules it.
-	addVersionedSecret(t, d, home, "tok", "v0", versionSetting(1, 7*24*time.Hour))
-	md := metadataOf(t, d, home, "tok")
-	if md.NextRotation == nil {
-		t.Fatal("NextRotation not scheduled")
-	}
-	pid, name, err := d.VersionOf(ctx, md.Current)
-	if err != nil || pid != home || name != "tok" {
-		t.Errorf("VersionOf(seeded) = %d, %q, %v; want the secret", pid, name, err)
-	}
-	noPeriod := versionSetting(1, 7*24*time.Hour)
-	noPeriod.Rotation.Period = 0
-	if err := d.SetSecretSetting(ctx, home, "tok", noPeriod); err != nil {
-		t.Fatalf("SetSecretSetting(replace): %v", err)
-	}
-	md = metadataOf(t, d, home, "tok")
-	if md.NextRotation != nil {
-		t.Errorf("NextRotation = %v after zero period, want nil", *md.NextRotation)
-	}
-	if setting, found, err := d.SecretSetting(ctx, home, "tok"); err != nil || !found || setting.Rotation.Period.AsDuration() != 0 {
-		t.Errorf("SecretSetting() = %+v, %v, %v; want the replaced setting", setting, found, err)
-	}
-}
+		// Setting a period schedules the first rotation; replacing it with a
+		// zero period unschedules it.
+		addVersionedSecret(GinkgoT(), d, home, "tok", "v0", versionSetting(1, 7*24*time.Hour))
+		md := metadataOf(GinkgoT(), d, home, "tok")
+		Expect(md.NextRotation).ToNot(BeNil())
+		pid, name, err := d.VersionOf(ctx, md.Current)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(pid).To(Equal(home))
+		Expect(name).To(Equal("tok"))
+		noPeriod := versionSetting(1, 7*24*time.Hour)
+		noPeriod.Rotation.Period = 0
+		Expect(d.SetSecretSetting(ctx, home, "tok", noPeriod)).To(Succeed())
+		md = metadataOf(GinkgoT(), d, home, "tok")
+		Expect(md.NextRotation).To(BeNil())
+		setting, found, err := d.SecretSetting(ctx, home, "tok")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(found).To(BeTrue())
+		Expect(setting.Rotation.Period.AsDuration()).To(BeZero())
+	})
+})

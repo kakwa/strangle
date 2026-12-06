@@ -4,14 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strings"
-	"testing"
 	"time"
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/common/auth"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/tests/testutil"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 )
 
@@ -19,7 +19,7 @@ import (
 // over the standard test projects. The users table carries alice (admin),
 // bob (user), carol (viewer default), dave (secret-manager) and bot
 // (machine); the role settings decide what each of them may do.
-func newRolesTestServer(t *testing.T, rs *auth.RoleSettings) *api.Server {
+func newRolesTestServer(t GinkgoTInterface, rs *auth.RoleSettings) *api.Server {
 	t.Helper()
 	st := testutil.OpenDB(t, "roles")
 	if err := st.SyncProjects(context.Background(), testProjects); err != nil {
@@ -37,7 +37,7 @@ func newRolesTestServer(t *testing.T, rs *auth.RoleSettings) *api.Server {
 }
 
 // meRole fetches /api/v1/me with the cookie and returns the reported role.
-func meRole(t *testing.T, s *api.Server, c *http.Cookie) string {
+func meRole(t GinkgoTInterface, s *api.Server, c *http.Cookie) string {
 	t.Helper()
 	rec := getWith(t, s, "/api/v1/me", map[string]string{"Cookie": c.String()})
 	if rec.Code != http.StatusOK {
@@ -53,53 +53,45 @@ func meRole(t *testing.T, s *api.Server, c *http.Cookie) string {
 	return me.Role
 }
 
-// TestRoleSettingsGateRoutes walks the route table with one identity per
+// Role Settings Route Gating walks the route table with one identity per
 // role and checks that each role reaches exactly its own tier: viewer reads
 // everything but writes nothing, machine reaches the ticker and the sync
 // hook but nothing user-gated, user triggers runs and edits hosts,
 // secret-manager manages secrets and SSH keys, and admin additionally
 // manages tokens.
-func TestRoleSettingsGateRoutes(t *testing.T) {
-	rs, err := auth.NewRoleSettings("viewer",
-		map[string]string{"alice": "admin", "bob": "user",
-			"dave": "secret-manager", "bot": "machine"}, nil)
-	if err != nil {
-		t.Fatalf("NewRoleSettings() error: %v", err)
-	}
-	s := newRolesTestServer(t, rs)
+var _ = Describe("Role Settings Route Gating", func() {
+	var s *api.Server
+	var cookies map[string]*http.Cookie
 
-	cookies := map[string]*http.Cookie{}
-	for _, user := range []string{"alice", "bob", "carol", "dave", "bot"} {
-		cookies[user] = loginCookie(t, s, user, "s3cret")
-	}
-	if got := meRole(t, s, cookies["alice"]); got != "admin" {
-		t.Errorf("alice role = %q, want admin", got)
-	}
-	if got := meRole(t, s, cookies["bob"]); got != "user" {
-		t.Errorf("bob role = %q, want user", got)
-	}
-	if got := meRole(t, s, cookies["carol"]); got != "viewer" {
-		t.Errorf("carol role = %q, want viewer (the default)", got)
-	}
-	if got := meRole(t, s, cookies["dave"]); got != "secret-manager" {
-		t.Errorf("dave role = %q, want secret-manager", got)
-	}
-	if got := meRole(t, s, cookies["bot"]); got != "machine" {
-		t.Errorf("bot role = %q, want machine", got)
-	}
-
-	// Read routes stay open to every authenticated role.
-	for user, c := range cookies {
-		if rec := getWith(t, s, "/api/v1/projects", map[string]string{"Cookie": c.String()}); rec.Code != http.StatusOK {
-			t.Errorf("%s: GET projects = %d, want %d", user, rec.Code, http.StatusOK)
+	BeforeEach(func() {
+		rs, err := auth.NewRoleSettings("viewer",
+			map[string]string{"alice": "admin", "bob": "user",
+				"dave": "secret-manager", "bot": "machine"}, nil)
+		Expect(err).ToNot(HaveOccurred())
+		s = newRolesTestServer(GinkgoT(), rs)
+		cookies = map[string]*http.Cookie{}
+		for _, user := range []string{"alice", "bob", "carol", "dave", "bot"} {
+			cookies[user] = loginCookie(GinkgoT(), s, user, "s3cret")
 		}
-	}
+	})
 
-	// Viewer: the user-gated and admin-gated writes are refused with 403.
-	carol := map[string]string{"Cookie": cookies["carol"].String()}
+	It("reports each user's resolved role", func() {
+		Expect(meRole(GinkgoT(), s, cookies["alice"])).To(Equal("admin"))
+		Expect(meRole(GinkgoT(), s, cookies["bob"])).To(Equal("user"))
+		Expect(meRole(GinkgoT(), s, cookies["carol"])).To(Equal("viewer"))
+		Expect(meRole(GinkgoT(), s, cookies["dave"])).To(Equal("secret-manager"))
+		Expect(meRole(GinkgoT(), s, cookies["bot"])).To(Equal("machine"))
+	})
+
+	It("keeps read routes open to every authenticated role", func() {
+		for user, c := range cookies {
+			rec := getWith(GinkgoT(), s, "/api/v1/projects", map[string]string{"Cookie": c.String()})
+			Expect(rec.Code, "%s: GET projects", user).To(Equal(http.StatusOK))
+		}
+	})
+
 	for _, tc := range []struct {
-		method, path string
-		body         string
+		method, path, body string
 	}{
 		{"POST", "/api/v1/projects/home/playbooks/site/runs", `{}`},
 		{"PATCH", "/api/v1/projects/home/hosts/web1", `{"comment":"hi"}`},
@@ -112,210 +104,157 @@ func TestRoleSettingsGateRoutes(t *testing.T) {
 		{"POST", "/api/v1/projects/home/ssh-keys", `{"name":"k","private_key":"x"}`},
 		{"DELETE", "/api/v1/projects/home/ssh-keys/k", ""},
 	} {
-		rec := request(t, s, tc.method, tc.path, tc.body, carol)
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("carol %s %s: status = %d, want %d (body %s)",
-				tc.method, tc.path, rec.Code, http.StatusForbidden, rec.Body.String())
-		}
-		if !strings.Contains(rec.Body.String(), "insufficient role") {
-			t.Errorf("carol %s %s: body %q should name the insufficient-role gate",
-				tc.method, tc.path, rec.Body.String())
-		}
+		It("refuses carol's "+tc.method+" "+tc.path+" with 403 insufficient role", func() {
+			carol := map[string]string{"Cookie": cookies["carol"].String()}
+			rec := request(GinkgoT(), s, tc.method, tc.path, tc.body, carol)
+			Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusForbidden))
+			Expect(rec.Body.String(), tc.method+" "+tc.path).To(ContainSubstring("insufficient role"))
+		})
 	}
 
-	// The hook gate's 403 names both admitted roles.
-	rec := postJSON(t, s, "/api/v1/projects/home/hook", `{}`, carol)
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "user or machine") {
-		t.Errorf("carol POST hook: status = %d, body %q, want 403 naming 'user or machine'",
-			rec.Code, rec.Body.String())
-	}
+	It("names both admitted roles in the hook gate's 403", func() {
+		carol := map[string]string{"Cookie": cookies["carol"].String()}
+		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/hook", `{}`, carol)
+		Expect(rec.Code).To(Equal(http.StatusForbidden))
+		Expect(rec.Body.String()).To(ContainSubstring("user or machine"))
+	})
 
-	// Machine: reads like a viewer, reaches the ticker and the sync hook,
-	// but nothing user-gated.
-	bot := map[string]string{"Cookie": cookies["bot"].String()}
-	if rec := getWith(t, s, "/api/v1/projects", bot); rec.Code != http.StatusOK {
-		t.Errorf("bot GET projects: status = %d, want %d", rec.Code, http.StatusOK)
-	}
-	// The hook passes the role gate: with no syncer wired the handler then
-	// answers 404, not 403.
-	if rec := postJSON(t, s, "/api/v1/projects/home/hook", `{}`, bot); rec.Code != http.StatusNotFound {
-		t.Errorf("bot POST hook: status = %d, want %d past the role gate (body %s)",
-			rec.Code, http.StatusNotFound, rec.Body.String())
-	}
-	// The ticker passes the gates: an unknown UUID is a 404 from the
-	// handler, not a 403 from a gate.
-	if rec := postJSON(t, s, "/api/v1/ticker/00000000-0000-0000-0000-000000000000", `{"client":"bot"}`, bot); rec.Code != http.StatusNotFound {
-		t.Errorf("bot POST ticker: status = %d, want %d past the gates (body %s)",
-			rec.Code, http.StatusNotFound, rec.Body.String())
-	}
+	It("lets machine read, and reach the ticker and sync hook", func() {
+		bot := map[string]string{"Cookie": cookies["bot"].String()}
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects", bot).Code).To(Equal(http.StatusOK))
+		// The hook passes the role gate: with no syncer wired the handler then
+		// answers 404, not 403.
+		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/hook", `{}`, bot)
+		Expect(rec.Code, "past the role gate: %s", rec.Body.String()).To(Equal(http.StatusNotFound))
+		// The ticker passes the gates: an unknown UUID is a 404 from the
+		// handler, not a 403 from a gate.
+		rec = postJSON(GinkgoT(), s, "/api/v1/ticker/00000000-0000-0000-0000-000000000000", `{"client":"bot"}`, bot)
+		Expect(rec.Code, "past the gates: %s", rec.Body.String()).To(Equal(http.StatusNotFound))
+	})
+
 	for _, tc := range []struct {
-		method, path string
-		body         string
+		method, path, body string
 	}{
 		{"POST", "/api/v1/projects/home/playbooks/site/runs", `{}`},
 		{"PATCH", "/api/v1/projects/home/hosts/web1", `{"comment":"hi"}`},
 		{"POST", "/api/v1/projects/home/secrets", `{"name":"x","value":"y"}`},
 	} {
-		rec := request(t, s, tc.method, tc.path, tc.body, bot)
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("bot %s %s: status = %d, want %d (body %s)",
-				tc.method, tc.path, rec.Code, http.StatusForbidden, rec.Body.String())
-		}
+		It("refuses bot's "+tc.method+" "+tc.path+" with 403", func() {
+			bot := map[string]string{"Cookie": cookies["bot"].String()}
+			rec := request(GinkgoT(), s, tc.method, tc.path, tc.body, bot)
+			Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusForbidden))
+		})
 	}
 
-	// User: run triggers pass the gate (the server then reports that run
-	// triggering is unavailable because no enqueuer is wired), but secret,
-	// token and SSH key management still needs secret-manager or admin.
-	bob := map[string]string{"Cookie": cookies["bob"].String()}
-	rec = postJSON(t, s, "/api/v1/projects/home/playbooks/site/runs", `{}`, bob)
-	if rec.Code == http.StatusForbidden {
-		t.Errorf("bob POST runs: status = %d, want past the role gate (body %s)",
-			rec.Code, rec.Body.String())
-	}
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("bob POST runs: status = %d, want %d (no enqueuer in tests, body %s)",
-			rec.Code, http.StatusServiceUnavailable, rec.Body.String())
-	}
-	rec = patchJSON(t, s, "/api/v1/projects/home/hosts/web1", `{"comment":"hi"}`, bob)
-	if rec.Code == http.StatusForbidden {
-		t.Errorf("bob PATCH host: status = %d, want past the role gate (body %s)",
-			rec.Code, rec.Body.String())
-	}
+	It("lets user trigger runs and edit hosts, but not manage secrets, tokens, or SSH keys", func() {
+		bob := map[string]string{"Cookie": cookies["bob"].String()}
+		// The run trigger passes the gate (the server then reports that run
+		// triggering is unavailable because no enqueuer is wired).
+		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/playbooks/site/runs", `{}`, bob)
+		Expect(rec.Code).ToNot(Equal(http.StatusForbidden))
+		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusServiceUnavailable))
+		rec = patchJSON(GinkgoT(), s, "/api/v1/projects/home/hosts/web1", `{"comment":"hi"}`, bob)
+		Expect(rec.Code).ToNot(Equal(http.StatusForbidden))
+	})
+
 	for _, tc := range []struct {
-		method, path string
-		body         string
+		method, path, body string
 	}{
 		{"POST", "/api/v1/projects/home/secrets", `{"name":"db_password","value":"x"}`},
 		{"POST", "/api/v1/projects/home/tokens", `{"name":"ci"}`},
 		{"POST", "/api/v1/projects/home/ssh-keys", `{"name":"k","private_key":"x"}`},
 	} {
-		rec := request(t, s, tc.method, tc.path, tc.body, bob)
-		if rec.Code != http.StatusForbidden {
-			t.Errorf("bob %s %s: status = %d, want %d (body %s)",
-				tc.method, tc.path, rec.Code, http.StatusForbidden, rec.Body.String())
-		}
+		It("refuses bob's "+tc.method+" "+tc.path+" with 403", func() {
+			bob := map[string]string{"Cookie": cookies["bob"].String()}
+			rec := request(GinkgoT(), s, tc.method, tc.path, tc.body, bob)
+			Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusForbidden))
+		})
 	}
 
-	// Secret-manager: secrets and SSH keys pass the gate; tokens do not.
-	dave := map[string]string{"Cookie": cookies["dave"].String()}
-	rec = postJSON(t, s, "/api/v1/projects/home/secrets",
-		`{"name":"db_password","value":"hunter2"}`, dave)
-	if rec.Code != http.StatusCreated {
-		t.Errorf("dave POST secrets: status = %d, want %d (body %s)",
-			rec.Code, http.StatusCreated, rec.Body.String())
-	}
-	// Unparseable key material is rejected by the handler (400) — the
-	// request already passed the role gate.
-	rec = postJSON(t, s, "/api/v1/projects/home/ssh-keys",
-		`{"name":"k","private_key":"not-a-key"}`, dave)
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("dave POST ssh-keys: status = %d, want %d past the role gate (body %s)",
-			rec.Code, http.StatusBadRequest, rec.Body.String())
-	}
-	rec = postJSON(t, s, "/api/v1/projects/home/tokens", `{"name":"ci"}`, dave)
-	if rec.Code != http.StatusForbidden {
-		t.Errorf("dave POST tokens: status = %d, want %d (body %s)",
-			rec.Code, http.StatusForbidden, rec.Body.String())
-	}
+	It("lets secret-manager manage secrets and SSH keys, but not tokens", func() {
+		dave := map[string]string{"Cookie": cookies["dave"].String()}
+		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
+			`{"name":"db_password","value":"hunter2"}`, dave)
+		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusCreated))
+		// Unparseable key material is rejected by the handler (400) — the
+		// request already passed the role gate.
+		rec = postJSON(GinkgoT(), s, "/api/v1/projects/home/ssh-keys",
+			`{"name":"k","private_key":"not-a-key"}`, dave)
+		Expect(rec.Code, "past the role gate: %s", rec.Body.String()).To(Equal(http.StatusBadRequest))
+		rec = postJSON(GinkgoT(), s, "/api/v1/projects/home/tokens", `{"name":"ci"}`, dave)
+		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusForbidden))
+	})
 
-	// Admin: the gated writes succeed.
-	alice := map[string]string{"Cookie": cookies["alice"].String()}
-	rec = postJSON(t, s, "/api/v1/projects/home/secrets",
-		`{"name":"other_secret","value":"hunter2"}`, alice)
-	if rec.Code != http.StatusCreated {
-		t.Errorf("alice POST secrets: status = %d, want %d (body %s)",
-			rec.Code, http.StatusCreated, rec.Body.String())
-	}
-	rec = postJSON(t, s, "/api/v1/projects/home/tokens", `{"name":"ci"}`, alice)
-	if rec.Code != http.StatusCreated {
-		t.Errorf("alice POST tokens: status = %d, want %d (body %s)",
-			rec.Code, http.StatusCreated, rec.Body.String())
-	}
-}
+	It("lets admin write secrets and tokens", func() {
+		alice := map[string]string{"Cookie": cookies["alice"].String()}
+		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
+			`{"name":"other_secret","value":"hunter2"}`, alice)
+		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusCreated))
+		rec = postJSON(GinkgoT(), s, "/api/v1/projects/home/tokens", `{"name":"ci"}`, alice)
+		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusCreated))
+	})
+})
 
-// TestRolesNotConfiguredStaysUnrestricted documents the pre-role behavior:
-// authentication is on, but without role settings every identity is admin.
-func TestRolesNotConfiguredStaysUnrestricted(t *testing.T) {
-	st := testutil.OpenDB(t, "roles")
-	if err := st.SyncProjects(context.Background(), testProjects); err != nil {
-		t.Fatalf("SyncProjects: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	seedUser(t, st.Users(), "carol", "s3cret")
-	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	s := api.New("test", apr, st, nil, nil, nil, st.Users(), st.Tokens(), "", zap.NewNop())
+var _ = Describe("Roles Not Configured", func() {
+	It("treats every identity as admin when roles are unset", func() {
+		// Authentication is on, but without role settings every identity is
+		// admin (the pre-role behavior).
+		st := testutil.OpenDB(GinkgoT(), "roles")
+		Expect(st.SyncProjects(context.Background(), testProjects)).To(Succeed())
+		GinkgoT().Cleanup(func() { _ = st.Close() })
+		seedUser(GinkgoT(), st.Users(), "carol", "s3cret")
+		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+		s := api.New("test", apr, st, nil, nil, nil, st.Users(), st.Tokens(), "", zap.NewNop())
 
-	c := loginCookie(t, s, "carol", "s3cret")
-	if got := meRole(t, s, c); got != "admin" {
-		t.Errorf("carol role = %q, want admin (roles not configured)", got)
-	}
-	rec := postJSON(t, s, "/api/v1/projects/home/secrets",
-		`{"name":"db_password","value":"hunter2"}`, map[string]string{"Cookie": c.String()})
-	if rec.Code != http.StatusCreated {
-		t.Errorf("carol POST secrets without role settings: status = %d, want %d (body %s)",
-			rec.Code, http.StatusCreated, rec.Body.String())
-	}
-}
+		c := loginCookie(GinkgoT(), s, "carol", "s3cret")
+		Expect(meRole(GinkgoT(), s, c)).To(Equal("admin"))
+		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
+			`{"name":"db_password","value":"hunter2"}`, map[string]string{"Cookie": c.String()})
+		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusCreated))
+	})
+})
 
-// TestOpenModeStaysAdmin checks the auth-off fallback: with no users the
-// server runs open and every request is admin, so the role gates never
-// restrict an open deployment.
-func TestOpenModeStaysAdmin(t *testing.T) {
-	st := testutil.OpenDB(t, "roles")
-	if err := st.SyncProjects(context.Background(), testProjects); err != nil {
-		t.Fatalf("SyncProjects: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	rs, err := auth.NewRoleSettings("viewer", nil, nil)
-	if err != nil {
-		t.Fatalf("NewRoleSettings() error: %v", err)
-	}
-	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	s := api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop(), api.WithRoles(rs))
+var _ = Describe("Open Mode", func() {
+	It("runs admin when auth is off and roles are configured", func() {
+		// With no users the server runs open and every request is admin, so
+		// the role gates never restrict an open deployment.
+		st := testutil.OpenDB(GinkgoT(), "roles")
+		Expect(st.SyncProjects(context.Background(), testProjects)).To(Succeed())
+		GinkgoT().Cleanup(func() { _ = st.Close() })
+		rs, err := auth.NewRoleSettings("viewer", nil, nil)
+		Expect(err).ToNot(HaveOccurred())
+		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+		s := api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop(), api.WithRoles(rs))
 
-	rec := postJSON(t, s, "/api/v1/projects/home/secrets",
-		`{"name":"db_password","value":"hunter2"}`, nil)
-	if rec.Code != http.StatusCreated {
-		t.Errorf("open-mode POST secrets: status = %d, want %d (body %s)",
-			rec.Code, http.StatusCreated, rec.Body.String())
-	}
-}
+		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
+			`{"name":"db_password","value":"hunter2"}`, nil)
+		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusCreated))
+	})
+})
 
-// TestBearerTokenRoleResolvesOwner checks that a user token carries the
-// owner's role on every request, as resolved by the settings: bob's token
-// passes the user gate but is refused at the admin gate.
-func TestBearerTokenRoleResolvesOwner(t *testing.T) {
-	rs, err := auth.NewRoleSettings("viewer", map[string]string{"bob": "user"}, nil)
-	if err != nil {
-		t.Fatalf("NewRoleSettings() error: %v", err)
-	}
-	st := testutil.OpenDB(t, "roles")
-	if err := st.SyncProjects(context.Background(), testProjects); err != nil {
-		t.Fatalf("SyncProjects: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	// Seed bob as a user so the server turns authentication on (with an empty
-	// user store it runs open and forces every identity to admin).
-	seedUser(t, st.Users(), "bob", "s3cret")
-	// Seed bob's token directly: creating one through the API needs the
-	// admin role, which is exactly the gate under test.
-	raw, _, err := st.Tokens().Create(context.Background(), "bob", "home", "bob-ci", time.Hour)
-	if err != nil {
-		t.Fatalf("Tokens().Create() error: %v", err)
-	}
-	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	s := api.New("test", apr, st, nil, nil, nil, st.Users(), st.Tokens(), "", zap.NewNop(),
-		api.WithRoles(rs))
+var _ = Describe("Bearer Token Role Resolution", func() {
+	It("resolves the owner's role on every request", func() {
+		// bob's token passes the user gate but is refused at the admin gate.
+		rs, err := auth.NewRoleSettings("viewer", map[string]string{"bob": "user"}, nil)
+		Expect(err).ToNot(HaveOccurred())
+		st := testutil.OpenDB(GinkgoT(), "roles")
+		Expect(st.SyncProjects(context.Background(), testProjects)).To(Succeed())
+		GinkgoT().Cleanup(func() { _ = st.Close() })
+		// Seed bob as a user so the server turns authentication on (with an
+		// empty user store it runs open and forces every identity to admin).
+		seedUser(GinkgoT(), st.Users(), "bob", "s3cret")
+		// Seed bob's token directly: creating one through the API needs the
+		// admin role, which is exactly the gate under test.
+		raw, _, err := st.Tokens().Create(context.Background(), "bob", "home", "bob-ci", time.Hour)
+		Expect(err).ToNot(HaveOccurred())
+		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+		s := api.New("test", apr, st, nil, nil, nil, st.Users(), st.Tokens(), "", zap.NewNop(),
+			api.WithRoles(rs))
 
-	authz := map[string]string{"Authorization": "Bearer " + raw}
-	rec := postJSON(t, s, "/api/v1/projects/home/playbooks/site/runs", `{}`, authz)
-	if rec.Code == http.StatusForbidden {
-		t.Errorf("bob token POST runs: status = %d, want past the role gate (body %s)",
-			rec.Code, rec.Body.String())
-	}
-	rec = postJSON(t, s, "/api/v1/projects/home/secrets", `{"name":"x","value":"y"}`, authz)
-	if rec.Code != http.StatusForbidden {
-		t.Errorf("bob token POST secrets: status = %d, want %d (body %s)",
-			rec.Code, http.StatusForbidden, rec.Body.String())
-	}
-}
+		authz := map[string]string{"Authorization": "Bearer " + raw}
+		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/playbooks/site/runs", `{}`, authz)
+		Expect(rec.Code).ToNot(Equal(http.StatusForbidden))
+		rec = postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets", `{"name":"x","value":"y"}`, authz)
+		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusForbidden))
+	})
+})

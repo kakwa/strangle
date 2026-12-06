@@ -8,7 +8,15 @@ import (
 	"testing"
 
 	store "github.com/kakwa/strangle/model"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
+
+func TestJobWorker(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "JobWorker Suite")
+}
 
 // fakeFactsProvider is an ExternalFactsProvider with a fixed host list, so
 // injectExternalFacts can be exercised without a database.
@@ -21,135 +29,91 @@ func (f fakeFactsProvider) ListHosts(ctx context.Context) ([]store.HostRecord, e
 	return f.hosts, f.err
 }
 
-// TestInjectExternalFactsNoStore checks that a run requesting external facts
-// on a worker with no store fails with a clear error rather than silently
-// running without the variable.
-func TestInjectExternalFactsNoStore(t *testing.T) {
-	s := &Server{scratch: t.TempDir()}
-	_, cleanup, err := s.injectExternalFacts(RunArgs{Project: "home", ExternalFacts: true}, []string{})
-	defer cleanup()
-	if err == nil {
-		t.Fatal("expected an error when the worker has no facts store")
-	}
-}
+var _ = Describe("injectExternalFacts", func() {
+	It("fails when the worker has no facts store", func() {
+		s := &Server{scratch: GinkgoT().TempDir()}
+		_, cleanup, err := s.injectExternalFacts(RunArgs{Project: "home", ExternalFacts: true}, []string{})
+		defer cleanup()
+		Expect(err).To(HaveOccurred())
+	})
 
-// TestInjectExternalFactsEmptyProject checks that a project with no stored
-// facts adds nothing: the args come back unchanged and no file is created.
-func TestInjectExternalFactsEmptyProject(t *testing.T) {
-	s := &Server{
-		scratch: t.TempDir(),
-		facts: fakeFactsProvider{hosts: []store.HostRecord{
-			{Project: "home", Name: "web1"},                            // no facts at all
-			{Project: "home", Name: "db1", Facts: json.RawMessage("null")}, // explicit null
-		}},
-	}
-	base := []string{"-i", "inventory", "site.yml"}
-	got, cleanup, err := s.injectExternalFacts(RunArgs{Project: "home", ExternalFacts: true}, base)
-	defer cleanup()
-	if err != nil {
-		t.Fatalf("injectExternalFacts: %v", err)
-	}
-	if len(got) != len(base) || got[len(got)-1] != "site.yml" {
-		t.Fatalf("args = %v, want the input args unchanged", got)
-	}
-	if n := len(dirEntries(t, s.scratch)); n != 0 {
-		t.Fatalf("scratch has %d files, want none", n)
-	}
-}
+	It("adds nothing when the project has no stored facts", func() {
+		s := &Server{
+			scratch: GinkgoT().TempDir(),
+			facts: fakeFactsProvider{hosts: []store.HostRecord{
+				{Project: "home", Name: "web1"},                                // no facts at all
+				{Project: "home", Name: "db1", Facts: json.RawMessage("null")}, // explicit null
+			}},
+		}
+		base := []string{"-i", "inventory", "site.yml"}
+		got, cleanup, err := s.injectExternalFacts(RunArgs{Project: "home", ExternalFacts: true}, base)
+		defer cleanup()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(got).To(HaveLen(len(base)))
+		Expect(got[len(got)-1]).To(Equal("site.yml"))
+		Expect(dirEntries(GinkgoT(), s.scratch)).To(BeEmpty())
+	})
 
-// TestInjectExternalFactsCollects checks the happy path: facts from every host
-// of the run's project are collected under the external_fact variable, other
-// projects and null-fact hosts are skipped, and cleanup removes the file.
-func TestInjectExternalFactsCollects(t *testing.T) {
-	scratch := t.TempDir()
-	s := &Server{
-		scratch: scratch,
-		facts: fakeFactsProvider{hosts: []store.HostRecord{
-			{Project: "home", Name: "web1", Facts: json.RawMessage(`{"monitoring_url":"http://web1:9100"}`)},
-			{Project: "home", Name: "db1", Facts: json.RawMessage(`{"db":"postgres"}`)},
-			{Project: "edge", Name: "edge1", Facts: json.RawMessage(`{"should_be":"skipped"}`)}, // other project
-			{Project: "home", Name: "null1", Facts: json.RawMessage("null")},                  // null facts
-		}},
-	}
-	base := []string{"-i", "inventory", "site.yml"}
-	got, cleanup, err := s.injectExternalFacts(RunArgs{Project: "home", ExternalFacts: true}, base)
-	if err != nil {
-		t.Fatalf("injectExternalFacts: %v", err)
-	}
+	It("collects every host's facts under the external_fact variable", func() {
+		scratch := GinkgoT().TempDir()
+		s := &Server{
+			scratch: scratch,
+			facts: fakeFactsProvider{hosts: []store.HostRecord{
+				{Project: "home", Name: "web1", Facts: json.RawMessage(`{"monitoring_url":"http://web1:9100"}`)},
+				{Project: "home", Name: "db1", Facts: json.RawMessage(`{"db":"postgres"}`)},
+				{Project: "edge", Name: "edge1", Facts: json.RawMessage(`{"should_be":"skipped"}`)}, // other project
+				{Project: "home", Name: "null1", Facts: json.RawMessage("null")},                    // null facts
+			}},
+		}
+		base := []string{"-i", "inventory", "site.yml"}
+		got, cleanup, err := s.injectExternalFacts(RunArgs{Project: "home", ExternalFacts: true}, base)
+		Expect(err).ToNot(HaveOccurred())
 
-	// The args are the base plus a trailing --extra-vars @<file>.
-	wantPrefix := len(base)
-	if len(got) != wantPrefix+2 {
-		t.Fatalf("args = %v, want %d entries (base + extra-vars pair)", got, wantPrefix+2)
-	}
-	if got[wantPrefix] != "--extra-vars" {
-		t.Errorf("args[%d] = %q, want --extra-vars", wantPrefix, got[wantPrefix])
-	}
-	filePath := strings.TrimPrefix(got[wantPrefix+1], "@")
-	if !strings.HasPrefix(filePath, scratch) {
-		t.Errorf("extra-vars file %q is not in the scratch dir", filePath)
-	}
+		// The args are the base plus a trailing --extra-vars @<file>.
+		wantPrefix := len(base)
+		Expect(got).To(HaveLen(wantPrefix + 2))
+		Expect(got[wantPrefix]).To(Equal("--extra-vars"))
+		filePath := strings.TrimPrefix(got[wantPrefix+1], "@")
+		Expect(filePath).To(HavePrefix(scratch))
 
-	// The file is private (0600).
-	fi, err := os.Stat(filePath)
-	if err != nil {
-		t.Fatalf("stat facts file: %v", err)
-	}
-	if perm := fi.Mode().Perm(); perm != 0o600 {
-		t.Errorf("facts file mode = %o, want 0600", perm)
-	}
+		// The file is private (0600).
+		fi, err := os.Stat(filePath)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(fi.Mode().Perm()).To(Equal(os.FileMode(0o600)))
 
-	// The payload is keyed by host name under the external_fact variable.
-	raw, err := os.ReadFile(filePath)
-	if err != nil {
-		t.Fatalf("read facts file: %v", err)
-	}
-	var decoded struct {
-		ExternalFact map[string]map[string]string `json:"external_fact"`
-	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		t.Fatalf("facts file is not valid JSON: %v", err)
-	}
-	facts := decoded.ExternalFact
-	if len(facts) != 2 {
-		t.Fatalf("external_fact has %d hosts, want 2 (web1 and db1): %v", len(facts), facts)
-	}
-	if got := facts["web1"]["monitoring_url"]; got != "http://web1:9100" {
-		t.Errorf("web1.monitoring_url = %q, want the stored value", got)
-	}
-	if got := facts["db1"]["db"]; got != "postgres" {
-		t.Errorf("db1.db = %q, want the stored value", got)
-	}
-	if _, ok := facts["edge1"]; ok {
-		t.Error("edge1 (other project) leaked into the external facts")
-	}
-	if _, ok := facts["null1"]; ok {
-		t.Error("null1 (null facts) leaked into the external facts")
-	}
+		// The payload is keyed by host name under the external_fact variable.
+		raw, err := os.ReadFile(filePath)
+		Expect(err).ToNot(HaveOccurred())
+		var decoded struct {
+			ExternalFact map[string]map[string]string `json:"external_fact"`
+		}
+		Expect(json.Unmarshal(raw, &decoded)).To(Succeed())
+		facts := decoded.ExternalFact
+		Expect(facts).To(HaveLen(2))
+		Expect(facts["web1"]["monitoring_url"]).To(Equal("http://web1:9100"))
+		Expect(facts["db1"]["db"]).To(Equal("postgres"))
+		Expect(facts).ToNot(HaveKey("edge1")) // other project
+		Expect(facts).ToNot(HaveKey("null1")) // null facts
 
-	// Cleanup removes the file.
-	cleanup()
-	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
-		t.Errorf("facts file still exists after cleanup")
-	}
-}
+		// Cleanup removes the file.
+		cleanup()
+		_, err = os.Stat(filePath)
+		Expect(os.IsNotExist(err)).To(BeTrue())
+	})
 
-// TestInjectExternalFactsProviderError checks that a provider failure surfaces
-// as an injection error.
-func TestInjectExternalFactsProviderError(t *testing.T) {
-	s := &Server{
-		scratch: t.TempDir(),
-		facts:   fakeFactsProvider{err: os.ErrNotExist},
-	}
-	_, cleanup, err := s.injectExternalFacts(RunArgs{Project: "home", ExternalFacts: true}, []string{})
-	defer cleanup()
-	if err == nil {
-		t.Fatal("expected an error when the provider fails")
-	}
-}
+	It("surfaces a provider failure as an injection error", func() {
+		s := &Server{
+			scratch: GinkgoT().TempDir(),
+			facts:   fakeFactsProvider{err: os.ErrNotExist},
+		}
+		_, cleanup, err := s.injectExternalFacts(RunArgs{Project: "home", ExternalFacts: true}, []string{})
+		defer cleanup()
+		Expect(err).To(HaveOccurred())
+	})
+})
 
 // dirEntries returns the file names in dir (for asserting on the scratch dir).
-func dirEntries(t *testing.T, dir string) []string {
+func dirEntries(t GinkgoTInterface, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {

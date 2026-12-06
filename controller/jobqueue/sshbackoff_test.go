@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"testing"
 	"time"
 
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"github.com/riverqueue/river"
 	"go.uber.org/zap"
 )
@@ -39,27 +40,21 @@ func (b *stubBackend) Start(context.Context) error { return nil }
 func (b *stubBackend) Stop(context.Context) error  { return nil }
 func (b *stubBackend) Close()                      {}
 
-func TestScheduledRunAllowedUsesSSHBackoff(t *testing.T) {
-	c := newClient(&stubBackend{}, zap.NewNop().Sugar())
+var _ = Describe("Client.ScheduledRunAllowed", func() {
+	It("pauses a pair after an SSH failure and resumes after recovery", func() {
+		c := newClient(&stubBackend{}, zap.NewNop().Sugar())
 
-	if !c.ScheduledRunAllowed("demo", "bootstrap") {
-		t.Fatal("fresh run should be allowed")
-	}
-	c.recordSSHFailure("demo", "bootstrap")
-	if c.ScheduledRunAllowed("demo", "bootstrap") {
-		t.Fatal("scheduled run should be paused after an SSH failure")
-	}
-	if !c.ScheduledRunAllowed("other", "bootstrap") {
-		t.Fatal("backoff must be scoped to one project/playbook pair")
-	}
+		Expect(c.ScheduledRunAllowed("demo", "bootstrap")).To(BeTrue(), "fresh run should be allowed")
+		c.recordSSHFailure("demo", "bootstrap")
+		Expect(c.ScheduledRunAllowed("demo", "bootstrap")).To(BeFalse(), "scheduled run should be paused after an SSH failure")
+		Expect(c.ScheduledRunAllowed("other", "bootstrap")).To(BeTrue(), "backoff must be scoped to one project/playbook pair")
 
-	c.clearSSHBackoff("demo", "bootstrap")
-	if !c.ScheduledRunAllowed("demo", "bootstrap") {
-		t.Fatal("scheduled run should resume after SSH recovery")
-	}
-}
+		c.clearSSHBackoff("demo", "bootstrap")
+		Expect(c.ScheduledRunAllowed("demo", "bootstrap")).To(BeTrue(), "scheduled run should resume after SSH recovery")
+	})
+})
 
-func TestSSHBackoffDuration(t *testing.T) {
+var _ = Describe("sshBackoffDuration", func() {
 	tests := []struct {
 		failures int
 		want     time.Duration
@@ -71,39 +66,36 @@ func TestSSHBackoffDuration(t *testing.T) {
 		{20, sshBackoffMax},
 	}
 	for _, tt := range tests {
-		if got := sshBackoffDuration(tt.failures); got != tt.want {
-			t.Errorf("sshBackoffDuration(%d) = %v, want %v", tt.failures, got, tt.want)
-		}
+		It(fmt.Sprintf("%d consecutive failures", tt.failures), func() {
+			Expect(sshBackoffDuration(tt.failures)).To(Equal(tt.want))
+		})
 	}
-}
+})
 
-func TestSSHConnectionErrorHandlerCancelsOnlySSHFailures(t *testing.T) {
-	h := sshConnectionErrorHandler{}
-	ctx := context.Background()
+var _ = Describe("sshConnectionErrorHandler", func() {
+	It("cancels SSH failures and leaves ordinary errors and panics to River's retry policy", func() {
+		h := sshConnectionErrorHandler{}
+		ctx := context.Background()
 
-	res := h.HandleError(ctx, nil, fmt.Errorf("run failed: %w", ansible_playbook_wrapper.ErrSSHConnection))
-	if res == nil || !res.SetCancelled {
-		t.Fatalf("SSH failure must be canceled, got %+v", res)
-	}
-	if res := h.HandleError(ctx, nil, errors.New("ordinary playbook failure")); res != nil {
-		t.Fatalf("ordinary failure should use River's retry policy, got %+v", res)
-	}
-	if res := h.HandlePanic(ctx, nil, "boom", ""); res != nil {
-		t.Fatalf("panic should use River's retry policy, got %+v", res)
-	}
-}
+		res := h.HandleError(ctx, nil, fmt.Errorf("run failed: %w", ansible_playbook_wrapper.ErrSSHConnection))
+		Expect(res).NotTo(BeNil(), "SSH failure must be canceled")
+		Expect(res.SetCancelled).To(BeTrue())
+		Expect(h.HandleError(ctx, nil, errors.New("ordinary playbook failure"))).To(BeNil(), "ordinary failure should use River's retry policy")
+		Expect(h.HandlePanic(ctx, nil, "boom", "")).To(BeNil(), "panic should use River's retry policy")
+	})
+})
 
-func TestCancelStaleRunsDelegatesToBackend(t *testing.T) {
-	b := &stubBackend{}
-	c := newClient(b, zap.NewNop().Sugar())
+var _ = Describe("Client.CancelStaleRuns", func() {
+	It("delegates to the backend with the given max age", func() {
+		b := &stubBackend{}
+		c := newClient(b, zap.NewNop().Sugar())
 
-	if _, err := c.CancelStaleRuns(context.Background(), 3*time.Minute); err != nil {
-		t.Fatalf("CancelStaleRuns: %v", err)
-	}
-	if b.staleCall != 1 || b.staleMax != 3*time.Minute {
-		t.Fatalf("backend got %d calls, max age %v", b.staleCall, b.staleMax)
-	}
-}
+		_, err := c.CancelStaleRuns(context.Background(), 3*time.Minute)
+		Expect(err).NotTo(HaveOccurred(), "CancelStaleRuns")
+		Expect(b.staleCall).To(Equal(1), "backend should get exactly one call")
+		Expect(b.staleMax).To(Equal(3*time.Minute), "backend should see the given max age")
+	})
+})
 
 // Keep the handler interface assertion here so signature changes are caught.
 var _ river.ErrorHandler = sshConnectionErrorHandler{}

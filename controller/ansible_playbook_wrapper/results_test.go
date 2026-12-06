@@ -3,10 +3,11 @@ package ansible_playbook_wrapper
 import (
 	"encoding/json"
 	"os"
-	"reflect"
 	"runtime"
 	"testing"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	cpy "go.nhat.io/cpy/v3"
 
 	"github.com/kakwa/strangle/model"
@@ -30,22 +31,23 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func acquirePython(t *testing.T) {
+func acquirePython(t GinkgoTInterface) {
 	t.Helper()
 	state := cpy.PyGILState_Ensure()
 	t.Cleanup(func() { cpy.PyGILState_Release(state) })
 }
 
-func runPython(t *testing.T, script string) {
+func runPython(t GinkgoTInterface, script string) {
 	t.Helper()
 	if rc := cpy.PyRun_SimpleString(script); rc != 0 {
 		t.Fatal(pythonError("python script"))
 	}
 }
 
-func TestReadResultsMapsPythonObjects(t *testing.T) {
-	acquirePython(t)
-	runPython(t, `
+var _ = Describe("readResults", func() {
+	It("maps python results, summary and errors to go types", func() {
+		acquirePython(GinkgoT())
+		runPython(GinkgoT(), `
 import sys
 m = sys.modules['strangle_results_store']
 m.results = [
@@ -66,52 +68,44 @@ m.errors = [
 ]
 `)
 
-	hosts, tasks, errs := readResults()
-	wantHosts := []HostSummary{
-		{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1, Changed: 1}},
-		{Host: "web2", TaskCounters: store.TaskCounters{Failed: 1}},
-	}
-	if !reflect.DeepEqual(hosts, wantHosts) {
-		t.Errorf("hosts = %+v, want %+v", hosts, wantHosts)
-	}
-	wantTasks := []TaskResult{
-		{Task: "Say hello", Host: "web1", Status: "ok"},
-		{Task: "Write marker", Host: "web1", Status: "changed", Diff: "--- before\n+++ after\n+new"},
-		{Task: "Fail on purpose", Host: "web2", Status: "failed", Error: "boom"},
-	}
-	if !reflect.DeepEqual(tasks, wantTasks) {
-		t.Errorf("tasks = %+v, want %+v", tasks, wantTasks)
-	}
-	wantErrs := []store.PlaybookLog{{Event: "error", Message: "Task failed: boom"}}
-	if !reflect.DeepEqual(errs, wantErrs) {
-		t.Errorf("errors = %+v, want %+v", errs, wantErrs)
-	}
-	if got := hostStatus(hosts[0]); got != "changed" {
-		t.Errorf("hostStatus(web1) = %q, want changed", got)
-	}
-	if got := hostStatus(hosts[1]); got != "failed" {
-		t.Errorf("hostStatus(web2) = %q, want failed", got)
-	}
-}
+		hosts, tasks, errs := readResults()
+		wantHosts := []HostSummary{
+			{Host: "web1", TaskCounters: store.TaskCounters{Ok: 1, Changed: 1}},
+			{Host: "web2", TaskCounters: store.TaskCounters{Failed: 1}},
+		}
+		Expect(hosts).To(Equal(wantHosts))
+		wantTasks := []TaskResult{
+			{Task: "Say hello", Host: "web1", Status: "ok"},
+			{Task: "Write marker", Host: "web1", Status: "changed", Diff: "--- before\n+++ after\n+new"},
+			{Task: "Fail on purpose", Host: "web2", Status: "failed", Error: "boom"},
+		}
+		Expect(tasks).To(Equal(wantTasks))
+		wantErrs := []store.PlaybookLog{{Event: "error", Message: "Task failed: boom"}}
+		Expect(errs).To(Equal(wantErrs))
+		Expect(hostStatus(hosts[0])).To(Equal("changed"))
+		Expect(hostStatus(hosts[1])).To(Equal("failed"))
+	})
 
-func TestReadResultsEmpty(t *testing.T) {
-	acquirePython(t)
-	runPython(t, `
+	It("returns nothing for an empty python store", func() {
+		acquirePython(GinkgoT())
+		runPython(GinkgoT(), `
 import sys
 m = sys.modules['strangle_results_store']
 m.results = []
 m.summary = []
 m.errors = []
 `)
-	hosts, tasks, errs := readResults()
-	if len(hosts) != 0 || len(tasks) != 0 || len(errs) != 0 {
-		t.Errorf("results = (%v, %v, %v), want no hosts, tasks or errors", hosts, tasks, errs)
-	}
-}
+		hosts, tasks, errs := readResults()
+		Expect(hosts).To(BeEmpty())
+		Expect(tasks).To(BeEmpty())
+		Expect(errs).To(BeEmpty())
+	})
+})
 
-func TestReadFactsMapsPythonObjects(t *testing.T) {
-	acquirePython(t)
-	runPython(t, `
+var _ = Describe("readFacts", func() {
+	It("maps python facts to json, converting custom objects via __str__", func() {
+		acquirePython(GinkgoT())
+		runPython(GinkgoT(), `
 import sys
 class Custom:
     def __str__(self):
@@ -131,37 +125,29 @@ m.facts = {
 }
 `)
 
-	facts := readFacts()
-	raw, ok := facts["web1"]
-	if !ok {
-		t.Fatalf("facts = %v, want web1", facts)
-	}
-	var got map[string]any
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatalf("unmarshal facts: %v", err)
-	}
-	want := map[string]any{
-		"hostname":   "web1",
-		"uptime":     float64(42),
-		"ratio":      1.5,
-		"ready":      true,
-		"missing":    nil,
-		"interfaces": []any{"eth0", "lo"},
-		"nested":     map[string]any{"address": "10.0.0.1"},
-		"weird":      "custom-value",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("facts = %v, want %v", got, want)
-	}
-}
+		facts := readFacts()
+		Expect(facts).To(HaveKey("web1"))
+		var got map[string]any
+		Expect(json.Unmarshal(facts["web1"], &got)).To(Succeed())
+		want := map[string]any{
+			"hostname":   "web1",
+			"uptime":     float64(42),
+			"ratio":      1.5,
+			"ready":      true,
+			"missing":    nil,
+			"interfaces": []any{"eth0", "lo"},
+			"nested":     map[string]any{"address": "10.0.0.1"},
+			"weird":      "custom-value",
+		}
+		Expect(got).To(Equal(want))
+	})
 
-func TestReadFactsMissingAttribute(t *testing.T) {
-	acquirePython(t)
-	runPython(t, `
+	It("returns nothing when the python store has no facts attribute", func() {
+		acquirePython(GinkgoT())
+		runPython(GinkgoT(), `
 import sys
 sys.modules['strangle_facts_store'].facts = None
 `)
-	if facts := readFacts(); len(facts) != 0 {
-		t.Errorf("facts = %v, want none", facts)
-	}
-}
+		Expect(readFacts()).To(BeEmpty())
+	})
+})

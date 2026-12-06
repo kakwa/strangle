@@ -4,15 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
-	"reflect"
 	"strings"
-	"testing"
 
 	"github.com/kakwa/strangle/common/anonymizer"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/model"
+	store "github.com/kakwa/strangle/model"
 	"go.uber.org/zap"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 // fakeProvider serves a fixed set of secrets; it stands in for the store so
@@ -33,7 +35,7 @@ func (f *fakeProvider) Secret(_ context.Context, _, name string) (string, error)
 	return "", store.ErrNotFound
 }
 
-func TestParseSecretValue(t *testing.T) {
+var _ = Describe("parseSecretValue", func() {
 	tests := []struct {
 		name string
 		raw  string
@@ -50,16 +52,14 @@ func TestParseSecretValue(t *testing.T) {
 		{name: "empty string", raw: "", want: ""},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		It(tt.name, func() {
 			got := parseSecretValue(tt.raw)
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("parseSecretValue(%q) = %#v, want %#v", tt.raw, got, tt.want)
-			}
+			Expect(got).To(Equal(tt.want))
 		})
 	}
-}
+})
 
-func TestScrubValues(t *testing.T) {
+var _ = Describe("scrubValues", func() {
 	tests := []struct {
 		name string
 		raws []string
@@ -93,74 +93,31 @@ func TestScrubValues(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		It(tt.name, func() {
 			got := scrubValues(tt.raws)
-			if !containsAll(got, tt.want) || len(got) != len(tt.want) {
-				t.Errorf("scrubValues(%v) = %v, want %v", tt.raws, got, tt.want)
+			// Order-insensitive set equality: every want element appears in got
+			// and nothing else does.
+			Expect(got).To(HaveLen(len(tt.want)))
+			for _, w := range tt.want {
+				Expect(got).To(ContainElement(w))
 			}
 		})
 	}
-}
+})
 
-// containsAll reports that every element of want appears in got (order-insensitive
-// subset check used with the length equality above).
-func containsAll(got, want []string) bool {
-	for _, w := range want {
-		found := false
-		for _, g := range got {
-			if g == w {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
-}
+var _ = Describe("redact", func() {
+	It("masks a secret in a string", func() {
+		Expect(redact(anonymizer.New("hunter2"), "the password is hunter2 here")).To(Equal("the password is ****** here"))
+	})
 
-func TestRedact(t *testing.T) {
-	if got := redact(anonymizer.New("hunter2"), "the password is hunter2 here"); got != "the password is ****** here" {
-		t.Errorf("redact = %q", got)
-	}
-	if got := redact(nil, "clean"); got != "clean" {
-		t.Errorf("redact with no anonymizer = %q, want unchanged", got)
-	}
-	if got := redact(anonymizer.New("a"), "a b a"); got != "****** b ******" {
-		t.Errorf("redact repeated = %q", got)
-	}
-}
+	It("leaves the string unchanged without an anonymizer", func() {
+		Expect(redact(nil, "clean")).To(Equal("clean"))
+	})
 
-func TestRedactResult(t *testing.T) {
-	result := resultFixture()
-	redactResult(result, anonymizer.New("s3cr3t", "bob"))
-
-	if want := "tail with ******"; result.DisplayTail != want {
-		t.Errorf("DisplayTail = %q, want %q", result.DisplayTail, want)
-	}
-	if want := "error mentions ******"; result.Errors[0].Message != want {
-		t.Errorf("Errors[0].Message = %q, want %q", result.Errors[0].Message, want)
-	}
-	if want := "before: ******\nafter: ******"; result.Tasks[0].Diff != want {
-		t.Errorf("Tasks[0].Diff = %q, want %q", result.Tasks[0].Diff, want)
-	}
-	if want := "task failed on ******"; result.Tasks[0].Error != want {
-		t.Errorf("Tasks[0].Error = %q, want %q", result.Tasks[0].Error, want)
-	}
-	if got := string(result.Facts["host"]); got != `{"user":"******"}` {
-		t.Errorf("Facts[host] = %s, want %s", got, `{"user":"******"}`)
-	}
-}
-
-func TestRedactResultNoopWithoutSecrets(t *testing.T) {
-	before := resultFixture()
-	after := *before
-	redactResult(&after, nil)
-	if !reflect.DeepEqual(*before, after) {
-		t.Errorf("redactResult with an empty anonymizer changed the result")
-	}
-}
+	It("masks repeated occurrences", func() {
+		Expect(redact(anonymizer.New("a"), "a b a")).To(Equal("****** b ******"))
+	})
+})
 
 // resultFixture builds a Result with a secret in every scrubbed field.
 func resultFixture() *ansible_playbook_wrapper.Result {
@@ -174,194 +131,172 @@ func resultFixture() *ansible_playbook_wrapper.Result {
 	}
 }
 
-func TestInjectSecrets(t *testing.T) {
-	provider := &fakeProvider{secrets: map[string]string{
-		"plain": "hunter2",
-		"json":  `{"user":"bob","pass":"s3cr3t"}`,
-		// Rotated before: its old values must be masked as well.
-		store.OldValuesName("plain"): `["old1","old2"]`,
-	}}
-	s := NewServer(nil, nil, provider, t.TempDir(), zap.NewNop())
+var _ = Describe("redactResult", func() {
+	It("masks secret material out of every displayable field", func() {
+		result := resultFixture()
+		redactResult(result, anonymizer.New("s3cr3t", "bob"))
 
-	args, anon, cleanup, err := s.injectSecrets(RunArgs{
-		Project: "home",
-		Args:    []string{"-m", "debug"},
-		Secrets: []string{"plain", "json"},
+		Expect(result.DisplayTail).To(Equal("tail with ******"))
+		Expect(result.Errors[0].Message).To(Equal("error mentions ******"))
+		Expect(result.Tasks[0].Diff).To(Equal("before: ******\nafter: ******"))
+		Expect(result.Tasks[0].Error).To(Equal("task failed on ******"))
+		Expect(string(result.Facts["host"])).To(Equal(`{"user":"******"}`))
 	})
-	if err != nil {
-		t.Fatalf("injectSecrets: %v", err)
-	}
-	defer cleanup()
 
-	// The original args are preserved and --extra-vars @file is appended last.
-	if len(args) != 4 {
-		t.Fatalf("args = %v, want 4 entries", args)
-	}
-	if args[0] != "-m" || args[1] != "debug" || args[2] != "--extra-vars" {
-		t.Errorf("args = %v, want -m debug --extra-vars @...", args)
-	}
-	filePath := strings.TrimPrefix(args[3], "@")
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		t.Fatalf("read secrets file: %v", err)
-	}
-	var decoded map[string]any
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("secrets file is not JSON: %v", err)
-	}
-	secretDict, ok := decoded["strangle_secrets"].(map[string]any)
-	if !ok {
-		t.Fatalf("secrets file missing strangle_secrets dict: %s", data)
-	}
-	if secretDict["plain"] != "hunter2" {
-		t.Errorf("strangle_secrets.plain = %v, want hunter2", secretDict["plain"])
-	}
-	if _, ok := secretDict["json"].(map[string]any); !ok {
-		t.Errorf("strangle_secrets.json should be a structured dict, got %T", secretDict["json"])
-	}
-
-	// The anonymizer covers each raw value, every string leaf of structured
-	// values, and the old values of rotated secrets.
-	want := map[string]bool{
-		"hunter2": true, `{"user":"bob","pass":"s3cr3t"}`: true, "bob": true, "s3cr3t": true,
-		`["old1","old2"]`: true, "old1": true, "old2": true,
-	}
-	for _, v := range anon.Values() {
-		delete(want, v)
-	}
-	if len(want) != 0 {
-		t.Errorf("anonymizer values = %v, missing %v", anon.Values(), want)
-	}
-
-	// Cleanup removes the private file.
-	cleanup()
-	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
-		t.Errorf("secrets file still present after cleanup")
-	}
-}
-
-func TestInjectSecretsNoSecrets(t *testing.T) {
-	s := NewServer(nil, nil, nil, t.TempDir(), zap.NewNop())
-	args, anon, _, err := s.injectSecrets(RunArgs{Args: []string{"-m", "debug"}})
-	if err != nil {
-		t.Fatalf("injectSecrets: %v", err)
-	}
-	if !reflect.DeepEqual(args, []string{"-m", "debug"}) {
-		t.Errorf("args = %v, want unchanged", args)
-	}
-	if anon.HasSecrets() {
-		t.Errorf("anonymizer = %v, want no secrets", anon.Values())
-	}
-}
-
-func TestInjectSecretsMasksOldValues(t *testing.T) {
-	// Spec example: db_password was rotated from oldpwd to new_password. The
-	// old value is no longer the current secret, but the run output (a diff of
-	// the changed file) must mask both sides.
-	provider := &fakeProvider{secrets: map[string]string{
-		"db_password":                      "new_password",
-		store.OldValuesName("db_password"): `["oldpwd"]`,
-	}}
-	s := NewServer(nil, nil, provider, t.TempDir(), zap.NewNop())
-
-	_, anon, cleanup, err := s.injectSecrets(RunArgs{
-		Project: "home",
-		Args:    []string{"-m", "debug"},
-		Secrets: []string{"db_password"},
+	It("is a no-op without secrets", func() {
+		before := resultFixture()
+		after := *before
+		redactResult(&after, nil)
+		Expect(after).To(Equal(*before))
 	})
-	if err != nil {
-		t.Fatalf("injectSecrets: %v", err)
-	}
-	defer cleanup()
+})
 
-	diff := `-db_password: "oldpwd"
-+db_password: "new_password"`
-	want := `-db_password: "******"
-+db_password: "******"`
-	if got := anon.Anonymize(diff); got != want {
-		t.Errorf("Anonymize(diff) = %q, want %q", got, want)
-	}
-}
-
-func TestInjectSecretsMissing(t *testing.T) {
-	provider := &fakeProvider{secrets: map[string]string{"present": "x"}}
-	s := NewServer(nil, nil, provider, t.TempDir(), zap.NewNop())
-	_, _, cleanup, err := s.injectSecrets(RunArgs{Project: "home", Secrets: []string{"present", "absent"}})
-	defer cleanup()
-	if err == nil {
-		t.Fatal("injectSecrets: want error for a missing secret")
-	}
-	if !strings.Contains(err.Error(), "absent") {
-		t.Errorf("error = %v, want it to name the missing secret", err)
-	}
-}
-
-func TestInjectSecretsNoProvider(t *testing.T) {
-	s := NewServer(nil, nil, nil, t.TempDir(), zap.NewNop())
-	_, _, _, err := s.injectSecrets(RunArgs{Project: "home", Secrets: []string{"a"}})
-	if err == nil {
-		t.Fatal("injectSecrets: want an error when the worker has no store")
-	}
-}
-
-func TestResolveSecrets(t *testing.T) {
-	provider := &fakeProvider{secrets: map[string]string{"a": "1", "b": "2"}}
-
-	values, missing, err := resolveSecrets(context.Background(), provider, "proj", []string{"a", "b", "c", "a"})
-	if err != nil {
-		t.Fatalf("resolveSecrets: %v", err)
-	}
-	if len(missing) != 1 || missing[0] != "c" {
-		t.Errorf("missing = %v, want [c]", missing)
-	}
-	if values["a"] != "1" || values["b"] != "2" {
-		t.Errorf("values = %v, want a=1 b=2", values)
-	}
-	if len(values) != 2 {
-		t.Errorf("len(values) = %d, want 2 (duplicate a counted once)", len(values))
-	}
-
-	// No declared secrets: nothing resolved, nothing missing.
-	values, missing, err = resolveSecrets(context.Background(), provider, "proj", nil)
-	if err != nil {
-		t.Fatalf("resolveSecrets (no names): %v", err)
-	}
-	if len(values) != 0 || len(missing) != 0 {
-		t.Errorf("empty names -> values=%v missing=%v, want none", values, missing)
-	}
-}
-
-func TestResolveSecretsError(t *testing.T) {
-	// A non-not-found failure (a vault read error, a missing vault client)
-	// fails the resolution immediately with the wrapped error.
-	boom := errors.New("vault unavailable")
-	provider := &fakeProvider{errs: map[string]error{"bad": boom}}
-	values, missing, err := resolveSecrets(context.Background(), provider, "proj", []string{"bad"})
-	if err == nil || !errors.Is(err, boom) {
-		t.Fatalf("resolveSecrets = %v, want the wrapped error", err)
-	}
-	if values != nil || len(missing) != 0 {
-		t.Errorf("failed resolution returned values=%v missing=%v, want none", values, missing)
-	}
-}
-
-func TestOldValuesSkipsNotFoundAndVault(t *testing.T) {
-	provider := &fakeProvider{
-		secrets: map[string]string{
+var _ = Describe("injectSecrets", func() {
+	It("writes the resolved secrets to a private file and builds the anonymizer", func() {
+		provider := &fakeProvider{secrets: map[string]string{
 			"plain": "hunter2",
-			// Rotated before: its old values must be returned.
-			store.OldValuesName("plain"): `["old1"]`,
-		},
-		errs: map[string]error{
-			// A vault-type secret never has an old-values companion, and the
-			// lookup must not fail the run for it.
-			store.OldValuesName("vaulted"): store.ErrNotFound,
-		},
-	}
-	s := NewServer(nil, nil, provider, t.TempDir(), zap.NewNop())
+			"json":  `{"user":"bob","pass":"s3cr3t"}`,
+			// Rotated before: its old values must be masked as well.
+			store.OldValuesName("plain"): `["old1","old2"]`,
+		}}
+		s := NewServer(nil, nil, provider, GinkgoT().TempDir(), zap.NewNop())
 
-	old := s.oldValues(context.Background(), "home", map[string]string{"plain": "hunter2", "vaulted": "v"})
-	if len(old) != 1 || old[0] != `["old1"]` {
-		t.Errorf("oldValues = %v, want [\"[\\\"old1\\\"]\"]", old)
-	}
-}
+		args, anon, cleanup, err := s.injectSecrets(RunArgs{
+			Project: "home",
+			Args:    []string{"-m", "debug"},
+			Secrets: []string{"plain", "json"},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		defer cleanup()
+
+		// The original args are preserved and --extra-vars @file is appended last.
+		Expect(args).To(HaveLen(4))
+		Expect(args[0:3]).To(Equal([]string{"-m", "debug", "--extra-vars"}))
+		filePath := strings.TrimPrefix(args[3], "@")
+		data, err := os.ReadFile(filePath)
+		Expect(err).ToNot(HaveOccurred())
+		var decoded map[string]any
+		Expect(json.Unmarshal(data, &decoded)).To(Succeed())
+		secretDict, ok := decoded["strangle_secrets"].(map[string]any)
+		Expect(ok).To(BeTrue(), fmt.Sprintf("secrets file missing strangle_secrets dict: %s", data))
+		Expect(secretDict["plain"]).To(Equal("hunter2"))
+		_, ok = secretDict["json"].(map[string]any)
+		Expect(ok).To(BeTrue(), fmt.Sprintf("strangle_secrets.json is not a structured dict: %v", secretDict["json"]))
+
+		// The anonymizer covers each raw value, every string leaf of structured
+		// values, and the old values of rotated secrets.
+		want := []string{
+			"hunter2", `{"user":"bob","pass":"s3cr3t"}`, "bob", "s3cr3t",
+			`["old1","old2"]`, "old1", "old2",
+		}
+		got := anon.Values()
+		for _, w := range want {
+			Expect(got).To(ContainElement(w))
+		}
+
+		// Cleanup removes the private file.
+		cleanup()
+		_, err = os.Stat(filePath)
+		Expect(os.IsNotExist(err)).To(BeTrue())
+	})
+
+	It("leaves the args unchanged when no secrets are declared", func() {
+		s := NewServer(nil, nil, nil, GinkgoT().TempDir(), zap.NewNop())
+		args, anon, _, err := s.injectSecrets(RunArgs{Args: []string{"-m", "debug"}})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(args).To(Equal([]string{"-m", "debug"}))
+		Expect(anon.HasSecrets()).To(BeFalse())
+	})
+
+	It("masks the old values of rotated secrets", func() {
+		// Spec example: db_password was rotated from oldpwd to new_password. The
+		// old value is no longer the current secret, but the run output (a diff of
+		// the changed file) must mask both sides.
+		provider := &fakeProvider{secrets: map[string]string{
+			"db_password":                      "new_password",
+			store.OldValuesName("db_password"): `["oldpwd"]`,
+		}}
+		s := NewServer(nil, nil, provider, GinkgoT().TempDir(), zap.NewNop())
+
+		_, anon, cleanup, err := s.injectSecrets(RunArgs{
+			Project: "home",
+			Args:    []string{"-m", "debug"},
+			Secrets: []string{"db_password"},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		defer cleanup()
+
+		diff := `-db_password: "oldpwd"
++db_password: "new_password"`
+		want := `-db_password: "******"
++db_password: "******"`
+		Expect(anon.Anonymize(diff)).To(Equal(want))
+	})
+
+	It("fails when a declared secret is missing", func() {
+		provider := &fakeProvider{secrets: map[string]string{"present": "x"}}
+		s := NewServer(nil, nil, provider, GinkgoT().TempDir(), zap.NewNop())
+		_, _, cleanup, err := s.injectSecrets(RunArgs{Project: "home", Secrets: []string{"present", "absent"}})
+		defer cleanup()
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("absent"))
+	})
+
+	It("fails when the worker has no store", func() {
+		s := NewServer(nil, nil, nil, GinkgoT().TempDir(), zap.NewNop())
+		_, _, _, err := s.injectSecrets(RunArgs{Project: "home", Secrets: []string{"a"}})
+		Expect(err).To(HaveOccurred())
+	})
+})
+
+var _ = Describe("resolveSecrets", func() {
+	It("resolves values, reports missing names, and counts duplicates once", func() {
+		provider := &fakeProvider{secrets: map[string]string{"a": "1", "b": "2"}}
+
+		values, missing, err := resolveSecrets(context.Background(), provider, "proj", []string{"a", "b", "c", "a"})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(missing).To(ConsistOf("c"))
+		Expect(values).To(HaveLen(2))
+		Expect(values).To(HaveKeyWithValue("a", "1"))
+		Expect(values).To(HaveKeyWithValue("b", "2"))
+
+		// No declared secrets: nothing resolved, nothing missing.
+		values, missing, err = resolveSecrets(context.Background(), provider, "proj", nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(values).To(BeEmpty())
+		Expect(missing).To(BeEmpty())
+	})
+
+	It("fails immediately on a non-not-found error", func() {
+		// A non-not-found failure (a vault read error, a missing vault client)
+		// fails the resolution immediately with the wrapped error.
+		boom := errors.New("vault unavailable")
+		provider := &fakeProvider{errs: map[string]error{"bad": boom}}
+		values, missing, err := resolveSecrets(context.Background(), provider, "proj", []string{"bad"})
+		Expect(err).To(HaveOccurred())
+		Expect(errors.Is(err, boom)).To(BeTrue())
+		Expect(values).To(BeNil())
+		Expect(missing).To(BeEmpty())
+	})
+})
+
+var _ = Describe("oldValues", func() {
+	It("returns only the stored old-value companions", func() {
+		provider := &fakeProvider{
+			secrets: map[string]string{
+				"plain": "hunter2",
+				// Rotated before: its old values must be returned.
+				store.OldValuesName("plain"): `["old1"]`,
+			},
+			errs: map[string]error{
+				// A vault-type secret never has an old-values companion, and the
+				// lookup must not fail the run for it.
+				store.OldValuesName("vaulted"): store.ErrNotFound,
+			},
+		}
+		s := NewServer(nil, nil, provider, GinkgoT().TempDir(), zap.NewNop())
+
+		old := s.oldValues(context.Background(), "home", map[string]string{"plain": "hunter2", "vaulted": "v"})
+		Expect(old).To(ConsistOf(`["old1"]`))
+	})
+})

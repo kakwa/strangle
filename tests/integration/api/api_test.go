@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,8 +12,15 @@ import (
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 )
+
+func TestApiIntegration(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Api Integration Suite")
+}
 
 // testProjects is the standard test configuration: two server-global
 // projects, "home" and "edge". Several tests check that their data does not
@@ -42,7 +48,7 @@ func newProjectServer(st store.Store) *api.Server {
 }
 
 // seedRunAt persists one successful run for a project/playbook/host triple.
-func seedRunAt(t *testing.T, st store.Store, project, playbook, host string, started time.Time) {
+func seedRunAt(t GinkgoTInterface, st store.Store, project, playbook, host string, started time.Time) {
 	t.Helper()
 	if err := st.SaveRun(context.Background(), store.RunInput{
 		Run: store.RunRecord{
@@ -55,247 +61,219 @@ func seedRunAt(t *testing.T, st store.Store, project, playbook, host string, sta
 	}
 }
 
-func TestVersionedRoutesAndFlatAliases(t *testing.T) {
-	// This test needs no database: it only exercises routing and public docs.
+var _ = Describe("API Routing", func() {
+	// No database: the routing specs only exercise the route table and
+	// the public docs.
 	s := api.New("test", nil, nil, nil, nil, nil, nil, nil, "", zap.NewNop())
 
-	rec := doGet(t, s, "/api/v1/health")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/health: status = %d, body %s", rec.Code, rec.Body.String())
-	}
-	var health map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil || health["status"] != "ok" {
-		t.Fatalf("health = %q (%v), want status ok", rec.Body.String(), err)
-	}
+	It("answers health on the versioned route", func() {
+		rec := doGet(GinkgoT(), s, "/api/v1/health")
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		var health map[string]string
+		Expect(json.Unmarshal(rec.Body.Bytes(), &health)).To(Succeed(), "body %s", rec.Body.String())
+		Expect(health["status"]).To(Equal("ok"))
+	})
 
-	rec = doGet(t, s, "/api/v1/openapi.json")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/openapi.json: status = %d, body %s", rec.Code, rec.Body.String())
-	}
+	It("serves the versioned OpenAPI document", func() {
+		rec := doGet(GinkgoT(), s, "/api/v1/openapi.json")
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+	})
 
 	// Every flat alias of a versioned endpoint, every org-era route and
 	// every removed endpoint must fall through to the SPA instead of
 	// answering as an API route.
-	for _, path := range []string{
-		"/api/health", "/api/me", "/api/login", "/api/logout",
-		"/api/runs", "/api/v1/runs", "/api/run", "/api/v1/run",
-		"/api/stats", "/api/v1/stats", "/api/hosts", "/api/v1/hosts",
-		"/api/playbooks", "/api/workers", "/api/sync", "/api/v1/sync",
-		"/api/hostkeys", "/api/v1/hostkeys", "/api/ssh/stats", "/api/hostkeys/accept",
-		"/api/v1/orgs",
-		"/api/v1/orgs/default/projects/home/runs",
-		"/api/v1/orgs/default/projects/home/stats",
-		"/api/v1/orgs/default/projects/home/ssh/stats",
-	} {
-		assertAPIGone(t, doGet(t, s, path), "GET "+path)
-	}
-	for _, path := range []string{
-		"/api/run", "/api/v1/run", "/api/sync", "/api/v1/sync",
-		"/api/v1/orgs",
-		"/api/v1/orgs/default/projects/home/run",
-		"/api/v1/orgs/default/projects/home/sync",
-		"/api/v1/orgs/default/projects/home/hostkeys/accept",
-		"/api/v1/orgs/default/projects/home/hostkeys/reject",
-	} {
-		assertAPIGone(t, postJSON(t, s, path, `{}`, nil), "POST "+path)
-	}
-	assertAPIGone(t, deleteWith(t, s, "/api/tokens/ci", nil), "DELETE /api/tokens/ci")
-}
+	It("lets flat, org-era and removed aliases fall through to the SPA", func() {
+		for _, path := range []string{
+			"/api/health", "/api/me", "/api/login", "/api/logout",
+			"/api/runs", "/api/v1/runs", "/api/run", "/api/v1/run",
+			"/api/stats", "/api/v1/stats", "/api/hosts", "/api/v1/hosts",
+			"/api/playbooks", "/api/workers", "/api/sync", "/api/v1/sync",
+			"/api/hostkeys", "/api/v1/hostkeys", "/api/ssh/stats", "/api/hostkeys/accept",
+			"/api/v1/orgs",
+			"/api/v1/orgs/default/projects/home/runs",
+			"/api/v1/orgs/default/projects/home/stats",
+			"/api/v1/orgs/default/projects/home/ssh/stats",
+		} {
+			assertAPIGone(GinkgoT(), doGet(GinkgoT(), s, path), "GET "+path)
+		}
+		for _, path := range []string{
+			"/api/run", "/api/v1/run", "/api/sync", "/api/v1/sync",
+			"/api/v1/orgs",
+			"/api/v1/orgs/default/projects/home/run",
+			"/api/v1/orgs/default/projects/home/sync",
+			"/api/v1/orgs/default/projects/home/hostkeys/accept",
+			"/api/v1/orgs/default/projects/home/hostkeys/reject",
+		} {
+			assertAPIGone(GinkgoT(), postJSON(GinkgoT(), s, path, `{}`, nil), "POST "+path)
+		}
+		assertAPIGone(GinkgoT(), deleteWith(GinkgoT(), s, "/api/tokens/ci", nil), "DELETE /api/tokens/ci")
+	})
+})
 
-func TestOpenAPISpecIsVersionedOnly(t *testing.T) {
+var _ = Describe("OpenAPI Document", func() {
 	s := api.New("test", nil, nil, nil, nil, nil, nil, nil, "", zap.NewNop())
-	rec := doGet(t, s, "/api/v1/openapi.json")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
-	}
-	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-		t.Errorf("content type = %q, want application/json", ct)
-	}
-	var doc struct {
-		OpenAPI string                     `json:"openapi"`
-		Paths   map[string]json.RawMessage `json:"paths"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
-		t.Fatalf("decode spec: %v", err)
-	}
-	if !strings.HasPrefix(doc.OpenAPI, "3.") {
-		t.Errorf("openapi = %q, want an OpenAPI 3 document", doc.OpenAPI)
-	}
-	for _, path := range []string{
-		"/api/v1/health", "/api/v1/login",
-		"/api/v1/projects", "/api/v1/projects/{project}",
-		"/api/v1/projects/{project}/hook",
-	} {
-		if _, ok := doc.Paths[path]; !ok {
-			t.Errorf("spec is missing %s", path)
+
+	It("advertises only versioned paths", func() {
+		rec := doGet(GinkgoT(), s, "/api/v1/openapi.json")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(rec.Header().Get("Content-Type")).To(Equal("application/json"))
+		var doc struct {
+			OpenAPI string                     `json:"openapi"`
+			Paths   map[string]json.RawMessage `json:"paths"`
 		}
-	}
-	for _, path := range []string{"/api/health", "/api/runs", "/api/stats", "/api/v1/orgs"} {
-		if _, ok := doc.Paths[path]; ok {
-			t.Errorf("spec still advertises removed path %s", path)
+		Expect(json.Unmarshal(rec.Body.Bytes(), &doc)).To(Succeed())
+		Expect(doc.OpenAPI).To(HavePrefix("3."))
+		for _, path := range []string{
+			"/api/v1/health", "/api/v1/login",
+			"/api/v1/projects", "/api/v1/projects/{project}",
+			"/api/v1/projects/{project}/hook",
+		} {
+			_, ok := doc.Paths[path]
+			Expect(ok).To(BeTrue(), "spec is missing %s", path)
 		}
-	}
-}
-
-func TestProjectResources(t *testing.T) {
-	st := testutil.OpenDB(t, "server")
-	s := newProjectServer(st)
-
-	// Both projects are server-global: one flat list, in name order.
-	rec := doGet(t, s, "/api/v1/projects")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/projects: status = %d, body %s", rec.Code, rec.Body.String())
-	}
-	projects, _ := decodeList[projectInfo](t, rec.Body.Bytes())
-	if len(projects) != 2 || projects[0].Name != "edge" || projects[1].Name != "home" {
-		t.Fatalf("projects = %+v, want edge and home in order", projects)
-	}
-	if len(projects[1].Playbooks) != 2 {
-		t.Errorf("home playbooks = %+v, want two", projects[1].Playbooks)
-	}
-
-	// The project detail carries its playbooks and its sub-resource links.
-	rec = doGet(t, s, "/api/v1/projects/edge")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET project: status = %d, body %s", rec.Code, rec.Body.String())
-	}
-	var detail struct {
-		Name      string            `json:"name"`
-		Playbooks []playbookInfo    `json:"playbooks"`
-		Links     map[string]string `json:"links"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
-		t.Fatalf("decode project: %v", err)
-	}
-	if detail.Name != "edge" || len(detail.Playbooks) != 1 {
-		t.Errorf("project = %+v, want edge with one playbook", detail)
-	}
-	wantLinks := map[string]string{
-		"hosts":     "/api/v1/projects/edge/hosts",
-		"playbooks": "/api/v1/projects/edge/playbooks",
-		"tokens":    "/api/v1/projects/edge/tokens",
-		"secrets":   "/api/v1/projects/edge/secrets",
-		"hook":      "/api/v1/projects/edge/hook",
-	}
-	if len(detail.Links) != len(wantLinks) {
-		t.Fatalf("links = %+v, want exactly %+v", detail.Links, wantLinks)
-	}
-	for name, want := range wantLinks {
-		if detail.Links[name] != want {
-			t.Errorf("link %q = %q, want %q", name, detail.Links[name], want)
+		for _, path := range []string{"/api/health", "/api/runs", "/api/stats", "/api/v1/orgs"} {
+			_, ok := doc.Paths[path]
+			Expect(ok).To(BeFalse(), "spec still advertises removed path %s", path)
 		}
-	}
+	})
+})
 
-	for _, path := range []string{
-		"/api/v1/projects/nope",
-		"/api/v1/projects/nope/hosts",
-	} {
-		if rec := doGet(t, s, path); rec.Code != http.StatusNotFound {
-			t.Errorf("GET %s: status = %d, want 404 (body %s)", path, rec.Code, rec.Body.String())
+var _ = Describe("Project Resources", func() {
+	var s *api.Server
+
+	BeforeEach(func() {
+		st := testutil.OpenDB(GinkgoT(), "server")
+		s = newProjectServer(st)
+	})
+
+	It("lists both projects in name order", func() {
+		rec := doGet(GinkgoT(), s, "/api/v1/projects")
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		projects, _ := decodeList[projectInfo](GinkgoT(), rec.Body.Bytes())
+		Expect(projects).To(HaveLen(2))
+		Expect(projects[0].Name).To(Equal("edge"))
+		Expect(projects[1].Name).To(Equal("home"))
+		Expect(projects[1].Playbooks).To(HaveLen(2))
+	})
+
+	It("carries playbooks and sub-resource links on the project detail", func() {
+		rec := doGet(GinkgoT(), s, "/api/v1/projects/edge")
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		var detail struct {
+			Name      string            `json:"name"`
+			Playbooks []playbookInfo    `json:"playbooks"`
+			Links     map[string]string `json:"links"`
 		}
-	}
-}
+		Expect(json.Unmarshal(rec.Body.Bytes(), &detail)).To(Succeed())
+		Expect(detail.Name).To(Equal("edge"))
+		Expect(detail.Playbooks).To(HaveLen(1))
+		wantLinks := map[string]string{
+			"hosts":     "/api/v1/projects/edge/hosts",
+			"playbooks": "/api/v1/projects/edge/playbooks",
+			"tokens":    "/api/v1/projects/edge/tokens",
+			"secrets":   "/api/v1/projects/edge/secrets",
+			"hook":      "/api/v1/projects/edge/hook",
+		}
+		Expect(detail.Links).To(HaveLen(len(wantLinks)))
+		for name, want := range wantLinks {
+			Expect(detail.Links[name]).To(Equal(want), "link %q", name)
+		}
+	})
 
-func TestProjectScopedResources(t *testing.T) {
-	st := testutil.OpenDB(t, "server")
-	base := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
-	seedRunAt(t, st, "edge", "site", "web1", base)
-	seedRunAt(t, st, "home", "site", "web1", base.Add(time.Hour))
-	seedRunAt(t, st, "home", "site", "web1", base.Add(2*time.Hour))
-	seedRunAt(t, st, "home", "other", "db1", base.Add(3*time.Hour))
-	// A newer run in a different project must not consume the scoped
-	// endpoint's limit.
-	seedRunAt(t, st, "edge", "site", "web1", base.Add(4*time.Hour))
-	s := newProjectServer(st)
+	It("returns 404 for unknown projects", func() {
+		for _, path := range []string{
+			"/api/v1/projects/nope",
+			"/api/v1/projects/nope/hosts",
+		} {
+			rec := doGet(GinkgoT(), s, path)
+			Expect(rec.Code).To(Equal(http.StatusNotFound), "body %s", rec.Body.String())
+		}
+	})
+})
+
+var _ = Describe("Project Scoped Resources", func() {
+	var s *api.Server
+
+	BeforeEach(func() {
+		st := testutil.OpenDB(GinkgoT(), "server")
+		base := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+		seedRunAt(GinkgoT(), st, "edge", "site", "web1", base)
+		seedRunAt(GinkgoT(), st, "home", "site", "web1", base.Add(time.Hour))
+		seedRunAt(GinkgoT(), st, "home", "site", "web1", base.Add(2*time.Hour))
+		seedRunAt(GinkgoT(), st, "home", "other", "db1", base.Add(3*time.Hour))
+		// A newer run in a different project must not consume the scoped
+		// endpoint's limit.
+		seedRunAt(GinkgoT(), st, "edge", "site", "web1", base.Add(4*time.Hour))
+		s = newProjectServer(st)
+	})
 
 	hostNames := func(path string) []string {
-		t.Helper()
-		rec := doGet(t, s, path)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s: status = %d, body %s", path, rec.Code, rec.Body.String())
-		}
-		hosts, _ := decodeList[store.HostRecord](t, rec.Body.Bytes())
+		rec := doGet(GinkgoT(), s, path)
+		Expect(rec.Code).To(Equal(http.StatusOK), "GET %s: body %s", path, rec.Body.String())
+		hosts, _ := decodeList[store.HostRecord](GinkgoT(), rec.Body.Bytes())
 		names := make([]string, 0, len(hosts))
 		for _, h := range hosts {
-			if h.Project != "home" && h.Project != "edge" {
-				t.Errorf("host %+v has an unexpected project", h)
-			}
+			Expect(h.Project).To(Or(Equal("home"), Equal("edge")))
 			names = append(names, h.Project+"/"+h.Name)
 		}
 		return names
 	}
 
-	homeHosts := hostNames("/api/v1/projects/home/hosts")
-	if len(homeHosts) != 2 {
-		t.Errorf("home hosts = %v, want web1 and db1", homeHosts)
-	}
-	edgeHosts := hostNames("/api/v1/projects/edge/hosts")
-	if len(edgeHosts) != 1 || edgeHosts[0] != "edge/web1" {
-		t.Errorf("edge hosts = %v, want only edge/web1", edgeHosts)
-	}
+	It("scopes host listings to the project", func() {
+		Expect(hostNames("/api/v1/projects/home/hosts")).To(HaveLen(2))
+		Expect(hostNames("/api/v1/projects/edge/hosts")).To(Equal([]string{"edge/web1"}))
+	})
 
-	rec := doGet(t, s, "/api/v1/projects/home/playbooks")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET playbooks: status = %d, body %s", rec.Code, rec.Body.String())
-	}
-	pbs, _ := decodeList[playbookInfo](t, rec.Body.Bytes())
-	if len(pbs) != 2 {
-		t.Fatalf("playbooks = %+v, want two home playbooks and no other project", pbs)
-	}
-	byName := map[string]playbookInfo{}
-	for _, pb := range pbs {
-		byName[pb.Name] = pb
-	}
-	if byName["site"].LastStatus != "ok" || byName["site"].LastRunAt == nil || byName["site"].LastRunID == 0 {
-		t.Errorf("site playbook = %+v, want last_status ok with a run time", byName["site"])
-	}
-	if byName["site"].Hosts != 1 || byName["site"].FailedHosts != 0 {
-		t.Errorf("site playbook = %+v, want host counts from the latest run", byName["site"])
-	}
-	if byName["other"].LastStatus != "ok" {
-		t.Errorf("other playbook = %+v, want last_status ok", byName["other"])
-	}
+	It("scopes the playbook listing to the project", func() {
+		rec := doGet(GinkgoT(), s, "/api/v1/projects/home/playbooks")
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		pbs, _ := decodeList[playbookInfo](GinkgoT(), rec.Body.Bytes())
+		Expect(pbs).To(HaveLen(2))
+		byName := map[string]playbookInfo{}
+		for _, pb := range pbs {
+			byName[pb.Name] = pb
+		}
+		Expect(byName["site"].LastStatus).To(Equal("ok"))
+		Expect(byName["site"].LastRunAt).NotTo(BeNil())
+		Expect(byName["site"].LastRunID).NotTo(BeZero())
+		Expect(byName["site"].Hosts).To(Equal(1))
+		Expect(byName["site"].FailedHosts).To(Equal(0))
+		Expect(byName["other"].LastStatus).To(Equal("ok"))
+	})
 
 	hostRuns := func(path string) []store.HostRunRecord {
-		t.Helper()
-		rec := doGet(t, s, path)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s: status = %d, body %s", path, rec.Code, rec.Body.String())
-		}
-		runs, _ := decodeList[store.HostRunRecord](t, rec.Body.Bytes())
+		rec := doGet(GinkgoT(), s, path)
+		Expect(rec.Code).To(Equal(http.StatusOK), "GET %s: body %s", path, rec.Body.String())
+		runs, _ := decodeList[store.HostRunRecord](GinkgoT(), rec.Body.Bytes())
 		return runs
 	}
-	homeRuns := hostRuns("/api/v1/projects/home/playbooks/site/hosts/web1/runs")
-	if len(homeRuns) != 2 {
-		t.Fatalf("home site/web1 runs = %+v, want two", homeRuns)
-	}
-	for _, run := range homeRuns {
-		if run.Project != "home" || run.Playbook != "site" || run.Host != "web1" {
-			t.Errorf("host run = %+v, want home/site/web1", run)
-		}
-	}
-	if got := hostRuns("/api/v1/projects/home/playbooks/site/hosts/web1/runs?limit=1"); len(got) != 1 {
-		t.Errorf("limit=1: got %d runs, want 1", len(got))
-	}
-	if got := hostRuns("/api/v1/projects/home/playbooks/site/hosts/db1/runs"); len(got) != 0 {
-		t.Errorf("db1 under site = %+v, want no runs", got)
-	}
-	edgeRuns := hostRuns("/api/v1/projects/edge/playbooks/site/hosts/web1/runs")
-	if len(edgeRuns) != 2 {
-		t.Fatalf("edge site/web1 runs = %+v, want two", edgeRuns)
-	}
-	for _, run := range edgeRuns {
-		if run.Project != "edge" || run.Playbook != "site" || run.Host != "web1" {
-			t.Errorf("edge host run = %+v, want edge/site/web1", run)
-		}
-	}
 
-	for _, path := range []string{
-		"/api/v1/projects/home/playbooks/nope/hosts/web1/runs",
-		"/api/v1/projects/nope/playbooks/site/hosts/web1/runs",
-	} {
-		if rec := doGet(t, s, path); rec.Code != http.StatusNotFound {
-			t.Errorf("GET %s: status = %d, want 404 (body %s)", path, rec.Code, rec.Body.String())
+	It("scopes host runs to project, playbook and host", func() {
+		homeRuns := hostRuns("/api/v1/projects/home/playbooks/site/hosts/web1/runs")
+		Expect(homeRuns).To(HaveLen(2))
+		for _, run := range homeRuns {
+			Expect(run.Project).To(Equal("home"))
+			Expect(run.Playbook).To(Equal("site"))
+			Expect(run.Host).To(Equal("web1"))
 		}
-	}
-}
+		Expect(hostRuns("/api/v1/projects/home/playbooks/site/hosts/web1/runs?limit=1")).To(HaveLen(1))
+		Expect(hostRuns("/api/v1/projects/home/playbooks/site/hosts/db1/runs")).To(BeEmpty())
+		edgeRuns := hostRuns("/api/v1/projects/edge/playbooks/site/hosts/web1/runs")
+		Expect(edgeRuns).To(HaveLen(2))
+		for _, run := range edgeRuns {
+			Expect(run.Project).To(Equal("edge"))
+			Expect(run.Playbook).To(Equal("site"))
+			Expect(run.Host).To(Equal("web1"))
+		}
+	})
+
+	It("returns 404 for unknown playbooks and projects", func() {
+		for _, path := range []string{
+			"/api/v1/projects/home/playbooks/nope/hosts/web1/runs",
+			"/api/v1/projects/nope/playbooks/site/hosts/web1/runs",
+		} {
+			rec := doGet(GinkgoT(), s, path)
+			Expect(rec.Code).To(Equal(http.StatusNotFound), "body %s", rec.Body.String())
+		}
+	})
+})

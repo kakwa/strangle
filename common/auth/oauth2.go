@@ -47,9 +47,9 @@ type OAuth2Config struct {
 // OAuth2Client drives the OAuth2 authorization-code flow and maps provider
 // userinfo claims to an Identity.
 type OAuth2Client struct {
-	cfg    OAuth2Config
-	oauth  *oauth2.Config
-	http   *http.Client
+	cfg      OAuth2Config
+	oauth    *oauth2.Config
+	http     *http.Client
 	stateTTL time.Duration
 
 	mu     sync.Mutex

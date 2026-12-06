@@ -2,8 +2,9 @@ package api_test
 
 import (
 	"encoding/json"
-	"testing"
 	"time"
+
+	. "github.com/onsi/ginkgo/v2"
 )
 
 // Local mirrors of the server's JSON response shapes. The integration tests
@@ -42,7 +43,7 @@ type testLinks struct {
 	PrevQS  map[string]string `json:"prev_qs"`
 }
 
-func decodeList[T any](t *testing.T, body []byte) ([]T, testLinks) {
+func decodeList[T any](t GinkgoTInterface, body []byte) ([]T, testLinks) {
 	t.Helper()
 	var envelope struct {
 		Data  []T       `json:"data"`

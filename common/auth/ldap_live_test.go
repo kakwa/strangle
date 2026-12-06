@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"os"
-	"testing"
 	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 // skipNoLDAP returns the live LDAP URL or skips the test. The URL is the
 // STRANGLE_TEST_LDAP_URL of the docker-compose stack (e.g. ldap://127.0.0.1:389).
-func skipNoLDAP(t *testing.T) string {
+func skipNoLDAP(t GinkgoTInterface) string {
 	t.Helper()
 	url := os.Getenv("STRANGLE_TEST_LDAP_URL")
 	if url == "" {
@@ -19,39 +21,33 @@ func skipNoLDAP(t *testing.T) string {
 	return url
 }
 
-// TestLDAPAuthenticateLive runs a real authentication round trip against the
-// docker-compose LDAP stack. The directory seeds the uid=strangle user and
-// does not allow anonymous reads, so the client binds as the admin service
-// account before searching.
-func TestLDAPAuthenticateLive(t *testing.T) {
-	url := skipNoLDAP(t)
-	client, err := NewLDAPClient(LDAPConfig{
-		URL:          url,
-		BaseDN:       "dc=example,dc=com",
-		BindDN:       "cn=admin,dc=example,dc=com",
-		BindPassword: "admin",
+var _ = Describe("LDAPClient", func() {
+	// TestLDAPAuthenticateLive runs a real authentication round trip against
+	// the docker-compose LDAP stack. The directory seeds the uid=strangle user
+	// and does not allow anonymous reads, so the client binds as the admin
+	// service account before searching.
+	It("authenticates a live user and rejects wrong credentials", func() {
+		url := skipNoLDAP(GinkgoT())
+		client, err := NewLDAPClient(LDAPConfig{
+			URL:          url,
+			BaseDN:       "dc=example,dc=com",
+			BindDN:       "cn=admin,dc=example,dc=com",
+			BindPassword: "admin",
+		})
+		Expect(err).ToNot(HaveOccurred())
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+
+		ident, err := client.Authenticate(ctx, "strangle", "strangle")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ident.Name).To(Equal("strangle"))
+
+		// A wrong password is rejected with the sentinel credential error.
+		_, err = client.Authenticate(ctx, "strangle", "wrong-password")
+		Expect(errors.Is(err, ErrLDAPAuth)).To(BeTrue())
+
+		// An unknown user is rejected too.
+		_, err = client.Authenticate(ctx, "no-such-user", "whatever")
+		Expect(errors.Is(err, ErrLDAPAuth)).To(BeTrue())
 	})
-	if err != nil {
-		t.Fatalf("NewLDAPClient: %v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	ident, err := client.Authenticate(ctx, "strangle", "strangle")
-	if err != nil {
-		t.Fatalf("Authenticate(strangle, strangle): %v", err)
-	}
-	if ident.Name != "strangle" {
-		t.Errorf("identity name = %q, want strangle", ident.Name)
-	}
-
-	// A wrong password is rejected with the sentinel credential error.
-	if _, err := client.Authenticate(ctx, "strangle", "wrong-password"); !errors.Is(err, ErrLDAPAuth) {
-		t.Errorf("Authenticate with a wrong password: err = %v, want ErrLDAPAuth", err)
-	}
-
-	// An unknown user is rejected too.
-	if _, err := client.Authenticate(ctx, "no-such-user", "whatever"); !errors.Is(err, ErrLDAPAuth) {
-		t.Errorf("Authenticate with an unknown user: err = %v, want ErrLDAPAuth", err)
-	}
-}
+})

@@ -3,9 +3,10 @@ package jobqueue
 import (
 	"context"
 	"sync"
-	"testing"
 	"time"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 )
 
@@ -29,7 +30,7 @@ func (c *callCounter) count(key string) int {
 	return c.calls[key]
 }
 
-func waitFor(t *testing.T, what string, check func() bool) {
+func waitFor(t GinkgoTInterface, what string, check func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -41,7 +42,7 @@ func waitFor(t *testing.T, what string, check func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-func startScheduler(t *testing.T, s *Scheduler) {
+func startScheduler(t GinkgoTInterface, s *Scheduler) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -59,65 +60,61 @@ func startScheduler(t *testing.T, s *Scheduler) {
 	})
 }
 
-func TestExplicitSchedulesAreIndependent(t *testing.T) {
-	counter := newCallCounter()
-	s := New("@every 1h", func() []Job {
-		return []Job{
-			{Project: "fast", Playbook: "pb", Schedule: "@every 1s"},
-			{Project: "slow", Playbook: "pb", Schedule: "@every 1h"},
-			{Project: "fallback", Playbook: "pb"}, // inherits the 1h fallback
+var _ = Describe("Scheduler", func() {
+	It("runs each explicit schedule independently", func() {
+		counter := newCallCounter()
+		s := New("@every 1h", func() []Job {
+			return []Job{
+				{Project: "fast", Playbook: "pb", Schedule: "@every 1s"},
+				{Project: "slow", Playbook: "pb", Schedule: "@every 1h"},
+				{Project: "fallback", Playbook: "pb"}, // inherits the 1h fallback
+			}
+		}, counter.run, zap.NewNop())
+		// Tests can inspect the unexported reconcile interval because they live
+		// in the same package; production uses the 10-second default.
+		s.reconcileInterval = 10 * time.Millisecond
+		startScheduler(GinkgoT(), s)
+
+		waitFor(GinkgoT(), "the fast job to run 3 times", func() bool { return counter.count("fast/pb") >= 3 })
+		Expect(counter.count("slow/pb")).To(Equal(0), "slow job should not run before its first tick")
+		Expect(counter.count("fallback/pb")).To(Equal(0), "fallback job should not run before its first tick")
+	})
+
+	It("uses the fallback schedule for jobs without one", func() {
+		counter := newCallCounter()
+		s := New("@every 1s", func() []Job {
+			return []Job{{Project: "inherits", Playbook: "pb"}} // no explicit schedule
+		}, counter.run, zap.NewNop())
+		s.reconcileInterval = 10 * time.Millisecond
+		startScheduler(GinkgoT(), s)
+
+		waitFor(GinkgoT(), "the fallback job to run twice", func() bool { return counter.count("inherits/pb") >= 2 })
+	})
+
+	It("reconciles the live job list", func() {
+		counter := newCallCounter()
+		var mu sync.Mutex
+		jobs := []Job{{Project: "old", Playbook: "pb", Schedule: "@every 1s"}}
+		provider := func() []Job {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]Job(nil), jobs...)
 		}
-	}, counter.run, zap.NewNop())
-	// Tests can inspect the unexported reconcile interval because they live
-	// in the same package; production uses the 10-second default.
-	s.reconcileInterval = 10 * time.Millisecond
-	startScheduler(t, s)
+		setJobs := func(next ...Job) {
+			mu.Lock()
+			jobs = next
+			mu.Unlock()
+		}
 
-	waitFor(t, "the fast job to run 3 times", func() bool { return counter.count("fast/pb") >= 3 })
-	if got := counter.count("slow/pb"); got != 0 {
-		t.Errorf("slow job ran %d times before its first tick, want 0", got)
-	}
-	if got := counter.count("fallback/pb"); got != 0 {
-		t.Errorf("fallback job ran %d times before its first tick, want 0", got)
-	}
-}
+		s := New("", provider, counter.run, zap.NewNop())
+		s.reconcileInterval = 10 * time.Millisecond
+		startScheduler(GinkgoT(), s)
+		waitFor(GinkgoT(), "the old job to run", func() bool { return counter.count("old/pb") >= 1 })
 
-func TestFallbackSchedule(t *testing.T) {
-	counter := newCallCounter()
-	s := New("@every 1s", func() []Job {
-		return []Job{{Project: "inherits", Playbook: "pb"}} // no explicit schedule
-	}, counter.run, zap.NewNop())
-	s.reconcileInterval = 10 * time.Millisecond
-	startScheduler(t, s)
-
-	waitFor(t, "the fallback job to run twice", func() bool { return counter.count("inherits/pb") >= 2 })
-}
-
-func TestLiveJobListIsReconciled(t *testing.T) {
-	counter := newCallCounter()
-	var mu sync.Mutex
-	jobs := []Job{{Project: "old", Playbook: "pb", Schedule: "@every 1s"}}
-	provider := func() []Job {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]Job(nil), jobs...)
-	}
-	setJobs := func(next ...Job) {
-		mu.Lock()
-		jobs = next
-		mu.Unlock()
-	}
-
-	s := New("", provider, counter.run, zap.NewNop())
-	s.reconcileInterval = 10 * time.Millisecond
-	startScheduler(t, s)
-	waitFor(t, "the old job to run", func() bool { return counter.count("old/pb") >= 1 })
-
-	setJobs(Job{Project: "new", Playbook: "pb", Schedule: "@every 1s"})
-	waitFor(t, "the new job to run", func() bool { return counter.count("new/pb") >= 1 })
-	oldAtSwitch := counter.count("old/pb")
-	time.Sleep(2 * time.Second)
-	if got := counter.count("old/pb"); got != oldAtSwitch {
-		t.Errorf("removed job ran %d more times (from %d to %d)", got-oldAtSwitch, oldAtSwitch, got)
-	}
-}
+		setJobs(Job{Project: "new", Playbook: "pb", Schedule: "@every 1s"})
+		waitFor(GinkgoT(), "the new job to run", func() bool { return counter.count("new/pb") >= 1 })
+		oldAtSwitch := counter.count("old/pb")
+		time.Sleep(2 * time.Second)
+		Expect(counter.count("old/pb")).To(Equal(oldAtSwitch), "removed job must not run after being reconciled out")
+	})
+})

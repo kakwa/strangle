@@ -10,10 +10,10 @@ import (
 	"regexp"
 	"strings"
 	"sync/atomic"
-	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // register the pgx database/sql driver
 	"github.com/kakwa/strangle/model"
+	"github.com/onsi/ginkgo/v2"
 )
 
 var dbCounter atomic.Uint64
@@ -24,7 +24,7 @@ var unsafeDBName = regexp.MustCompile(`[^a-z0-9_]+`)
 // DSN. The base DSN comes from STRANGLE_TEST_DSN; each call gets its own
 // database so packages can run in parallel without sharing tables. Tests skip
 // when no DSN is configured. The database is dropped when the test ends.
-func TestDSN(t *testing.T, label string) string {
+func TestDSN(t ginkgo.GinkgoTInterface, label string) string {
 	t.Helper()
 	base := os.Getenv("STRANGLE_TEST_DSN")
 	if base == "" {
@@ -66,7 +66,7 @@ func TestDSN(t *testing.T, label string) string {
 
 // OpenDB creates a fresh PostgreSQL database, migrates the schema and returns
 // a store backed by it. The database is dropped when the test ends.
-func OpenDB(t *testing.T, label string) *store.DB {
+func OpenDB(t ginkgo.GinkgoTInterface, label string) *store.DB {
 	t.Helper()
 	dsn := TestDSN(t, label)
 	d, err := store.Open(context.Background(), dsn)
@@ -79,7 +79,7 @@ func OpenDB(t *testing.T, label string) *store.DB {
 // SQLDB opens a database/sql handle on the given test database. Integration
 // tests use it for the few cases that need to inspect rows directly rather
 // than through the store API. The handle is closed when the test ends.
-func SQLDB(t *testing.T, dsn string) *sql.DB {
+func SQLDB(t ginkgo.GinkgoTInterface, dsn string) *sql.DB {
 	t.Helper()
 	conn, err := sql.Open("pgx", dsn)
 	if err != nil {

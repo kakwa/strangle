@@ -5,8 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"testing"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 )
 
@@ -16,7 +17,7 @@ func (helperEnqueuer) EnqueueRun(context.Context, string, string, uint64, bool) 
 	return "1", nil
 }
 
-func TestBearerTokenOK(t *testing.T) {
+var _ = Describe("bearerTokenOK", func() {
 	s := New("test", nil, nil, nil, helperEnqueuer{}, nil, nil, nil, "sekrit", zap.NewNop())
 
 	cases := []struct {
@@ -33,12 +34,12 @@ func TestBearerTokenOK(t *testing.T) {
 		{"non-bearer auth scheme", map[string]string{"Authorization": "Basic aWQ9"}, false},
 	}
 	for _, tc := range cases {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/home/hook", strings.NewReader("{}"))
-		for k, v := range tc.headers {
-			req.Header.Set(k, v)
-		}
-		if got := s.bearerTokenOK(req); got != tc.want {
-			t.Errorf("%s: bearerTokenOK() = %v, want %v", tc.name, got, tc.want)
-		}
+		It(tc.name, func() {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/home/hook", strings.NewReader("{}"))
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			Expect(s.bearerTokenOK(req)).To(Equal(tc.want))
+		})
 	}
-}
+})

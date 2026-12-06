@@ -3,80 +3,58 @@ package store_test
 import (
 	"context"
 	"errors"
-	"testing"
 
 	"github.com/kakwa/strangle/common/auth"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
-func TestUserStoreCRUD(t *testing.T) {
-	d, _ := openTestDB(t)
-	defer d.Close()
+var _ = Describe("User store", func() {
+	It("creates, looks up, lists and removes users", func() {
+		d, _ := openTestDB(GinkgoT())
+		defer d.Close()
 
-	ctx := context.Background()
-	users := d.Users()
+		ctx := context.Background()
+		users := d.Users()
 
-	if n, err := users.Count(ctx); err != nil || n != 0 {
-		t.Fatalf("Count() = %d, %v; want 0, nil", n, err)
-	}
+		n, err := users.Count(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(n).To(Equal(0))
 
-	hash, err := auth.HashPassword("s3cret")
-	if err != nil {
-		t.Fatalf("HashPassword() error: %v", err)
-	}
-	if err := users.CreateUser(ctx, "alice", hash); err != nil {
-		t.Fatalf("CreateUser() error: %v", err)
-	}
-	if err := users.CreateUser(ctx, "alice", hash); err == nil {
-		t.Error("CreateUser() on an existing name must fail")
-	}
-	if err := users.CreateUser(ctx, "bob", hash); err != nil {
-		t.Fatalf("CreateUser() error: %v", err)
-	}
-	if err := users.CreateUser(ctx, "  ", hash); err == nil {
-		t.Error("CreateUser() with a blank name must fail")
-	}
+		hash, err := auth.HashPassword("s3cret")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(users.CreateUser(ctx, "alice", hash)).To(Succeed())
+		Expect(users.CreateUser(ctx, "alice", hash)).To(HaveOccurred())
+		Expect(users.CreateUser(ctx, "bob", hash)).To(Succeed())
+		Expect(users.CreateUser(ctx, "  ", hash)).To(HaveOccurred())
 
-	u, err := users.GetUser(ctx, "alice")
-	if err != nil {
-		t.Fatalf("GetUser() error: %v", err)
-	}
-	if u.Name != "alice" || u.Hash != hash {
-		t.Errorf("GetUser() = %+v", u)
-	}
-	if !auth.VerifyPassword(u.Hash, "s3cret") {
-		t.Error("stored hash does not verify against the password")
-	}
-	if _, err := users.GetUser(ctx, "nobody"); !errors.Is(err, auth.ErrNotFound) {
-		t.Errorf("GetUser() missing: err = %v, want auth.ErrNotFound", err)
-	}
+		u, err := users.GetUser(ctx, "alice")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(u.Name).To(Equal("alice"))
+		Expect(u.Hash).To(Equal(hash))
+		Expect(auth.VerifyPassword(u.Hash, "s3cret")).To(BeTrue())
+		_, err = users.GetUser(ctx, "nobody")
+		Expect(err).To(MatchError(errors.Is, auth.ErrNotFound))
 
-	usersList, err := users.ListUsers(ctx)
-	if err != nil {
-		t.Fatalf("ListUsers() error: %v", err)
-	}
-	if len(usersList) != 2 || usersList[0].Name != "alice" || usersList[1].Name != "bob" {
-		t.Errorf("ListUsers() = %+v, want alice then bob", usersList)
-	}
-	if n, err := users.Count(ctx); err != nil || n != 2 {
-		t.Errorf("Count() = %d, %v; want 2", n, err)
-	}
+		usersList, err := users.ListUsers(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(usersList).To(HaveLen(2))
+		Expect(usersList[0].Name).To(Equal("alice"))
+		Expect(usersList[1].Name).To(Equal("bob"))
+		n, err = users.Count(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(n).To(Equal(2))
 
-	if err := users.RemoveUser(ctx, "alice"); err != nil {
-		t.Fatalf("RemoveUser() error: %v", err)
-	}
-	if _, err := users.GetUser(ctx, "alice"); !errors.Is(err, auth.ErrNotFound) {
-		t.Errorf("GetUser() after removal: err = %v, want auth.ErrNotFound", err)
-	}
-	if err := users.RemoveUser(ctx, "alice"); !errors.Is(err, auth.ErrNotFound) {
-		t.Errorf("RemoveUser() twice: err = %v, want auth.ErrNotFound", err)
-	}
-	if n, err := users.Count(ctx); err != nil || n != 1 {
-		t.Errorf("Count() after removal = %d, %v; want 1", n, err)
-	}
+		Expect(users.RemoveUser(ctx, "alice")).To(Succeed())
+		_, err = users.GetUser(ctx, "alice")
+		Expect(err).To(MatchError(errors.Is, auth.ErrNotFound))
+		Expect(users.RemoveUser(ctx, "alice")).To(MatchError(errors.Is, auth.ErrNotFound))
+		n, err = users.Count(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(n).To(Equal(1))
 
-	// Leave the table empty so a server pointed at the test database does
-	// not boot with a stray account (which would enable authentication).
-	if err := users.RemoveUser(ctx, "bob"); err != nil {
-		t.Fatalf("RemoveUser() cleanup error: %v", err)
-	}
-}
+		// Leave the table empty so a server pointed at the test database does
+		// not boot with a stray account (which would enable authentication).
+		Expect(users.RemoveUser(ctx, "bob")).To(Succeed())
+	})
+})

@@ -14,7 +14,14 @@ import (
 	"testing"
 
 	"github.com/kakwa/strangle/config"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
+
+func TestVault(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Vault Suite")
+}
 
 // fakeVault plays the two endpoints the client uses: the AppRole login and
 // the KV v2 secret at "secret/demo". It records the requests so tests can
@@ -31,7 +38,7 @@ type fakeVault struct {
 	failStatus atomic.Int32
 }
 
-func newFakeVault(t *testing.T, data map[string]string) *fakeVault {
+func newFakeVault(t GinkgoTInterface, data map[string]string) *fakeVault {
 	t.Helper()
 	f := &fakeVault{
 		data:    data,
@@ -90,7 +97,7 @@ func (f *fakeVault) lastToken() string {
 	return ""
 }
 
-func newTestClient(t *testing.T, f *fakeVault, namespace string) *Client {
+func newTestClient(t GinkgoTInterface, f *fakeVault, namespace string) *Client {
 	t.Helper()
 	v := cfg.VaultConfig{
 		Addr:      f.URL,
@@ -101,110 +108,89 @@ func newTestClient(t *testing.T, f *fakeVault, namespace string) *Client {
 		SecretID:  "secret-1",
 	}
 	c, err := New(v)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	Expect(err).ToNot(HaveOccurred())
 	return c
 }
 
-func TestNewResolvesCredentialFiles(t *testing.T) {
-	dir := t.TempDir()
-	roleFile := filepath.Join(dir, "role_id")
-	secretFile := filepath.Join(dir, "secret_id")
-	if err := os.WriteFile(roleFile, []byte("file-role\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(secretFile, []byte("file-secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	c, err := New(cfg.VaultConfig{
-		Addr: "http://127.0.0.1:8200",
-		KV:   "secret", AuthMount: "approle",
-		RoleIDFile: roleFile, SecretIDFile: secretFile,
+var _ = Describe("New", func() {
+	It("resolves AppRole credentials from files", func() {
+		dir := GinkgoT().TempDir()
+		roleFile := filepath.Join(dir, "role_id")
+		secretFile := filepath.Join(dir, "secret_id")
+		Expect(os.WriteFile(roleFile, []byte("file-role\n"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(secretFile, []byte("file-secret\n"), 0o600)).To(Succeed())
+		c, err := New(cfg.VaultConfig{
+			Addr: "http://127.0.0.1:8200",
+			KV:   "secret", AuthMount: "approle",
+			RoleIDFile: roleFile, SecretIDFile: secretFile,
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(c.roleID).To(Equal("file-role"))
+		Expect(c.secretID).To(Equal("file-secret"))
 	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if c.roleID != "file-role" || c.secretID != "file-secret" {
-		t.Fatalf("credentials = (%q, %q), want (file-role, file-secret)", c.roleID, c.secretID)
-	}
-}
 
-func TestNewRejectsMissingCredentials(t *testing.T) {
-	_, err := New(cfg.VaultConfig{Addr: "http://127.0.0.1:8200", KV: "secret", AuthMount: "approle"})
-	if err == nil || !strings.Contains(err.Error(), "role_id") {
-		t.Fatalf("expected role_id error, got %v", err)
-	}
-}
+	It("rejects missing AppRole credentials", func() {
+		_, err := New(cfg.VaultConfig{Addr: "http://127.0.0.1:8200", KV: "secret", AuthMount: "approle"})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("role_id"))
+	})
+})
 
-func TestReadKV(t *testing.T) {
-	f := newFakeVault(t, map[string]string{"a": "1", "b": "2"})
-	c := newTestClient(t, f, "admin")
-	data, err := c.ReadKV(context.Background(), "demo/site")
-	if err != nil {
-		t.Fatalf("ReadKV: %v", err)
-	}
-	if data["a"] != "1" || data["b"] != "2" || len(data) != 2 {
-		t.Fatalf("data = %v", data)
-	}
-	if !f.sawToken.Load() || f.lastToken() != "tok-1" {
-		t.Error("KV request did not carry the AppRole client token")
-	}
-	if !f.sawNS.Load() {
-		t.Error("KV request did not carry the X-Vault-Namespace header")
-	}
-	if f.logins.Load() != 1 {
-		t.Errorf("logins = %d, want 1", f.logins.Load())
-	}
-}
+var _ = Describe("ReadKV", func() {
+	It("reads a secret with the AppRole token and namespace header", func() {
+		f := newFakeVault(GinkgoT(), map[string]string{"a": "1", "b": "2"})
+		c := newTestClient(GinkgoT(), f, "admin")
+		data, err := c.ReadKV(context.Background(), "demo/site")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(data).To(HaveLen(2))
+		Expect(data["a"]).To(Equal("1"))
+		Expect(data["b"]).To(Equal("2"))
+		Expect(f.sawToken.Load()).To(BeTrue())
+		Expect(f.lastToken()).To(Equal("tok-1"))
+		Expect(f.sawNS.Load()).To(BeTrue())
+		Expect(f.logins.Load()).To(Equal(int64(1)))
+	})
 
-func TestReadKVNestedPathEscaped(t *testing.T) {
-	f := newFakeVault(t, map[string]string{"a": "1"})
-	c := newTestClient(t, f, "")
-	if _, err := c.ReadKV(context.Background(), "projects/my project"); err != nil {
-		t.Fatalf("ReadKV: %v", err)
-	}
-}
+	It("escapes nested path segments", func() {
+		f := newFakeVault(GinkgoT(), map[string]string{"a": "1"})
+		c := newTestClient(GinkgoT(), f, "")
+		_, err := c.ReadKV(context.Background(), "projects/my project")
+		Expect(err).ToNot(HaveOccurred())
+	})
 
-func TestReadKVNotFound(t *testing.T) {
-	f := newFakeVault(t, nil)
-	c := newTestClient(t, f, "")
-	_, err := c.ReadKV(context.Background(), "absent")
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("err = %v, want ErrNotFound", err)
-	}
-}
+	It("returns ErrNotFound when no secret exists at the path", func() {
+		f := newFakeVault(GinkgoT(), nil)
+		c := newTestClient(GinkgoT(), f, "")
+		_, err := c.ReadKV(context.Background(), "absent")
+		Expect(errors.Is(err, ErrNotFound)).To(BeTrue())
+	})
 
-func TestReadKVUpstreamError(t *testing.T) {
-	f := newFakeVault(t, map[string]string{"a": "1"})
-	f.failStatus.Store(http.StatusForbidden)
-	c := newTestClient(t, f, "")
-	_, err := c.ReadKV(context.Background(), "demo")
-	if err == nil || !strings.Contains(err.Error(), "Code: 403") {
-		t.Fatalf("err = %v, want Code: 403", err)
-	}
-}
+	It("surfaces upstream HTTP errors", func() {
+		f := newFakeVault(GinkgoT(), map[string]string{"a": "1"})
+		f.failStatus.Store(http.StatusForbidden)
+		c := newTestClient(GinkgoT(), f, "")
+		_, err := c.ReadKV(context.Background(), "demo")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("Code: 403"))
+	})
 
-func TestTokenCached(t *testing.T) {
-	f := newFakeVault(t, map[string]string{"a": "1"})
-	c := newTestClient(t, f, "")
-	for i := 0; i < 3; i++ {
-		if _, err := c.ReadKV(context.Background(), "demo"); err != nil {
-			t.Fatalf("ReadKV %d: %v", i, err)
+	It("caches the AppRole token across reads", func() {
+		f := newFakeVault(GinkgoT(), map[string]string{"a": "1"})
+		c := newTestClient(GinkgoT(), f, "")
+		for i := 0; i < 3; i++ {
+			_, err := c.ReadKV(context.Background(), "demo")
+			Expect(err).ToNot(HaveOccurred(), "ReadKV %d", i)
 		}
-	}
-	if n := f.logins.Load(); n != 1 {
-		t.Fatalf("logins = %d, want 1 (token should be cached)", n)
-	}
-}
+		Expect(f.logins.Load()).To(Equal(int64(1)))
+	})
 
-func TestLoginFailureSurfaces(t *testing.T) {
-	f := newFakeVault(t, map[string]string{})
-	c := newTestClient(t, f, "")
-	// Replace the role ID so the login is rejected.
-	c.roleID = "wrong"
-	_, err := c.ReadKV(context.Background(), "demo")
-	if err == nil || !strings.Contains(err.Error(), "AppRole login") {
-		t.Fatalf("err = %v, want AppRole login failure", err)
-	}
-}
+	It("surfaces AppRole login failures", func() {
+		f := newFakeVault(GinkgoT(), map[string]string{})
+		c := newTestClient(GinkgoT(), f, "")
+		// Replace the role ID so the login is rejected.
+		c.roleID = "wrong"
+		_, err := c.ReadKV(context.Background(), "demo")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("AppRole login"))
+	})
+})

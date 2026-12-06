@@ -3,30 +3,32 @@ package logging
 import (
 	"testing"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
 
-func TestWithComponent(t *testing.T) {
-	core, logs := observer.New(zap.DebugLevel)
-	logger := WithComponent(zap.New(core), ComponentAPI)
-	logger.Infow("entry")
-
-	entries := logs.All()
-	if len(entries) != 1 {
-		t.Fatalf("got %d entries, want 1", len(entries))
-	}
-	fields := entries[0].ContextMap()
-	if got := fields[ComponentKey]; got != ComponentAPI {
-		t.Fatalf("%s = %v, want %q", ComponentKey, got, ComponentAPI)
-	}
+func TestLogging(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Logging Suite")
 }
 
-func TestWithComponentNilLogger(t *testing.T) {
-	logger := WithComponent(nil, ComponentWorker)
-	if logger == nil {
-		t.Fatal("WithComponent(nil, ...) returned a nil logger")
-	}
-	// A no-op logger must not panic on use.
-	logger.Infow("entry")
-}
+var _ = Describe("WithComponent", func() {
+	It("tags every entry with the given component", func() {
+		core, logs := observer.New(zap.DebugLevel)
+		logger := WithComponent(zap.New(core), ComponentAPI)
+		logger.Infow("entry")
+
+		entries := logs.All()
+		Expect(entries).To(HaveLen(1))
+		Expect(entries[0].ContextMap()[ComponentKey]).To(Equal(ComponentAPI))
+	})
+
+	It("returns a no-op logger for a nil logger", func() {
+		logger := WithComponent(nil, ComponentWorker)
+		Expect(logger).NotTo(BeNil())
+		// A no-op logger must not panic on use.
+		logger.Infow("entry")
+	})
+})

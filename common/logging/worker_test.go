@@ -2,51 +2,40 @@ package logging
 
 import (
 	"os"
-	"testing"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
 
-func TestWithWorker(t *testing.T) {
-	core, logs := observer.New(zap.DebugLevel)
-	WithWorker(zap.New(core), 7).Sugar().Infow("entry")
+var _ = Describe("WithWorker", func() {
+	It("tags every entry with the worker id and pid", func() {
+		core, logs := observer.New(zap.DebugLevel)
+		WithWorker(zap.New(core), 7).Sugar().Infow("entry")
 
-	entries := logs.All()
-	if len(entries) != 1 {
-		t.Fatalf("got %d entries, want 1", len(entries))
-	}
-	fields := entries[0].ContextMap()
-	if got := fields[WorkerIDKey]; got != int64(7) {
-		t.Errorf("%s = %v, want 7", WorkerIDKey, got)
-	}
-	if got := fields[PIDKey]; got != int64(os.Getpid()) {
-		t.Errorf("%s = %v, want %d", PIDKey, got, os.Getpid())
-	}
-}
+		entries := logs.All()
+		Expect(entries).To(HaveLen(1))
+		fields := entries[0].ContextMap()
+		Expect(fields[WorkerIDKey]).To(Equal(int64(7)))
+		Expect(fields[PIDKey]).To(Equal(int64(os.Getpid())))
+	})
 
-func TestWithWorkerKeepsComponentField(t *testing.T) {
-	core, logs := observer.New(zap.DebugLevel)
-	worker := WithWorker(zap.New(core), 3)
-	WithComponent(worker, ComponentWorker).Infow("entry")
+	It("keeps the component field set by WithComponent", func() {
+		core, logs := observer.New(zap.DebugLevel)
+		worker := WithWorker(zap.New(core), 3)
+		WithComponent(worker, ComponentWorker).Infow("entry")
 
-	entries := logs.All()
-	if len(entries) != 1 {
-		t.Fatalf("got %d entries, want 1", len(entries))
-	}
-	fields := entries[0].ContextMap()
-	if got := fields[ComponentKey]; got != ComponentWorker {
-		t.Errorf("%s = %v, want %q", ComponentKey, got, ComponentWorker)
-	}
-	if got := fields[WorkerIDKey]; got != int64(3) {
-		t.Errorf("%s = %v, want 3", WorkerIDKey, got)
-	}
-}
+		entries := logs.All()
+		Expect(entries).To(HaveLen(1))
+		fields := entries[0].ContextMap()
+		Expect(fields[ComponentKey]).To(Equal(ComponentWorker))
+		Expect(fields[WorkerIDKey]).To(Equal(int64(3)))
+	})
 
-func TestWithWorkerNilLogger(t *testing.T) {
-	logger := WithWorker(nil, 0)
-	if logger == nil {
-		t.Fatal("WithWorker(nil, ...) returned a nil logger")
-	}
-	logger.Sugar().Infow("entry")
-}
+	It("returns a no-op logger for a nil logger", func() {
+		logger := WithWorker(nil, 0)
+		Expect(logger).NotTo(BeNil())
+		logger.Sugar().Infow("entry")
+	})
+})

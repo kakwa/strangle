@@ -5,11 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"testing"
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/tests/testutil"
+	. "github.com/onsi/ginkgo/v2"
 	"go.uber.org/zap"
 )
 
@@ -23,7 +23,7 @@ func (stubExecutor) RunPlaybook(context.Context, string, string, string, []strin
 
 // newTestServer builds a server with the package's standard test projects over
 // a fresh test database.
-func newTestServer(t *testing.T) *api.Server {
+func newTestServer(t GinkgoTInterface) *api.Server {
 	t.Helper()
 	st := testutil.OpenDB(t, "server")
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
@@ -31,7 +31,7 @@ func newTestServer(t *testing.T) *api.Server {
 }
 
 // request serves one request through the full route table.
-func request(t *testing.T, s *api.Server, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
+func request(t GinkgoTInterface, s *api.Server, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	for k, v := range headers {
@@ -42,32 +42,32 @@ func request(t *testing.T, s *api.Server, method, path, body string, headers map
 	return rec
 }
 
-func doGet(t *testing.T, s *api.Server, path string) *httptest.ResponseRecorder {
+func doGet(t GinkgoTInterface, s *api.Server, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	return request(t, s, http.MethodGet, path, "", nil)
 }
 
-func getWith(t *testing.T, s *api.Server, path string, headers map[string]string) *httptest.ResponseRecorder {
+func getWith(t GinkgoTInterface, s *api.Server, path string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	return request(t, s, http.MethodGet, path, "", headers)
 }
 
-func postJSON(t *testing.T, s *api.Server, path, body string, headers map[string]string) *httptest.ResponseRecorder {
+func postJSON(t GinkgoTInterface, s *api.Server, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	return request(t, s, http.MethodPost, path, body, headers)
 }
 
-func putJSON(t *testing.T, s *api.Server, path, body string, headers map[string]string) *httptest.ResponseRecorder {
+func putJSON(t GinkgoTInterface, s *api.Server, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	return request(t, s, http.MethodPut, path, body, headers)
 }
 
-func patchJSON(t *testing.T, s *api.Server, path, body string, headers map[string]string) *httptest.ResponseRecorder {
+func patchJSON(t GinkgoTInterface, s *api.Server, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	return request(t, s, http.MethodPatch, path, body, headers)
 }
 
-func deleteWith(t *testing.T, s *api.Server, path string, headers map[string]string) *httptest.ResponseRecorder {
+func deleteWith(t GinkgoTInterface, s *api.Server, path string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	return request(t, s, http.MethodDelete, path, "", headers)
 }
@@ -75,7 +75,7 @@ func deleteWith(t *testing.T, s *api.Server, path string, headers map[string]str
 // assertAPIGone checks that a path formerly served by a flat API alias is no
 // longer an API route: unmatched paths fall through to the SPA handler (which
 // serves index.html) or are rejected by the router itself.
-func assertAPIGone(t *testing.T, rec *httptest.ResponseRecorder, label string) {
+func assertAPIGone(t GinkgoTInterface, rec *httptest.ResponseRecorder, label string) {
 	t.Helper()
 	ct := rec.Header().Get("Content-Type")
 	if rec.Code == http.StatusNotFound || strings.Contains(ct, "text/html") {

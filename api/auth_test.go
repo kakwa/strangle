@@ -8,7 +8,14 @@ import (
 
 	"github.com/kakwa/strangle/common/auth"
 	"github.com/labstack/echo/v5"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
+
+func TestApi(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Api Suite")
+}
 
 type stubProjectAccess struct{ allowed map[string]bool }
 
@@ -25,7 +32,7 @@ func (s stubProjectAccess) Allows(_ context.Context, _, project string) (bool, e
 }
 func (s stubProjectAccess) Close() error { return nil }
 
-func TestProjectAccessMiddleware(t *testing.T) {
+var _ = Describe("ProjectAccessMiddleware", func() {
 	api := &API{
 		AuthOn: true,
 		Access: stubProjectAccess{allowed: map[string]bool{"edge": true}},
@@ -57,19 +64,15 @@ func TestProjectAccessMiddleware(t *testing.T) {
 		{"no project parameter", "/api/v1/projects", Auth{User: "alice"}, http.StatusOK},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		It(tc.name, func() {
 			called = false
 			r := httptest.NewRequest(http.MethodGet, tc.path, nil)
 			r = r.WithContext(WithAuth(r.Context(), tc.identity))
 			w := httptest.NewRecorder()
 			e.ServeHTTP(w, r)
 
-			if w.Code != tc.wantCode {
-				t.Errorf("status = %d, want %d (body %s)", w.Code, tc.wantCode, w.Body.String())
-			}
-			if called != (tc.wantCode == http.StatusOK) {
-				t.Errorf("handler called = %v, want %v", called, tc.wantCode == http.StatusOK)
-			}
+			Expect(w.Code).To(Equal(tc.wantCode), "body %s", w.Body.String())
+			Expect(called).To(Equal(tc.wantCode == http.StatusOK))
 		})
 	}
-}
+})

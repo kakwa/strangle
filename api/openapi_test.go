@@ -3,16 +3,18 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
-	"testing"
 
 	"github.com/kakwa/strangle/common/auth"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/tests/testutil"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	swag "github.com/swaggo/swag/v2"
 	"go.uber.org/zap"
 )
@@ -72,14 +74,14 @@ func newOpenAPITestServer(users auth.UserStore) *Server {
 	return New("test", apr, nil, nil, openAPINoEnqueuer{}, nil, users, nil, "", zap.NewNop())
 }
 
-func openAPIGet(t *testing.T, s *Server, path string) *httptest.ResponseRecorder {
+func openAPIGet(t GinkgoTInterface, s *Server, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	s.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 	return rec
 }
 
-func generatedSpec(t *testing.T) openAPIDoc {
+func generatedSpec(t GinkgoTInterface) openAPIDoc {
 	t.Helper()
 	raw, err := swag.ReadDoc()
 	if err != nil {
@@ -92,143 +94,112 @@ func generatedSpec(t *testing.T) openAPIDoc {
 	return spec
 }
 
-func TestOpenAPISpecCoversVersionedRoutes(t *testing.T) {
-	s := newOpenAPITestServer(nil)
-	e := s.buildRoutes()
-	spec := generatedSpec(t)
+var _ = Describe("Generated OpenAPI spec", func() {
+	It("documents every versioned route and nothing else", func() {
+		s := newOpenAPITestServer(nil)
+		e := s.buildRoutes()
+		spec := generatedSpec(GinkgoT())
 
-	if !strings.HasPrefix(spec.OpenAPI, "3.1") {
-		t.Errorf("openapi = %q, want 3.1.x", spec.OpenAPI)
-	}
-	if spec.Info.Title != "Strangle API" || spec.Info.Version != "v1" {
-		t.Errorf("info = %+v, want Strangle API v1", spec.Info)
-	}
-	if len(spec.Paths) < 18 {
-		t.Fatalf("spec has %d paths, want the whole versioned API", len(spec.Paths))
-	}
+		Expect(spec.OpenAPI).To(HavePrefix("3.1"), "openapi = %q, want 3.1.x", spec.OpenAPI)
+		Expect(spec.Info.Title).To(Equal("Strangle API"))
+		Expect(spec.Info.Version).To(Equal("v1"))
+		Expect(len(spec.Paths)).To(BeNumerically(">=", 18), "want the whole versioned API")
 
-	// Every versioned Echo route must appear in the generated document, and
-	// every documented operation must be registered on the router.
-	registered := map[string]bool{}
-	for _, route := range e.Router().Routes() {
-		path := echoParamPattern.ReplaceAllString(route.Path, "{$1}")
-		method := strings.ToLower(route.Method)
-		registered[method+" "+path] = true
-		if !strings.HasPrefix(route.Path, apiPrefix+"/") {
-			continue
-		}
-		ops, ok := spec.Paths[path]
-		if !ok {
-			t.Errorf("path %q is registered but missing from the spec", route.Path)
-			continue
-		}
-		if _, ok := ops[method]; !ok {
-			t.Errorf("%s %s is registered but missing from the spec", method, path)
-		}
-	}
-	for path, ops := range spec.Paths {
-		for method := range ops {
-			if !registered[method+" "+path] {
-				t.Errorf("%s %s is documented but not registered on the router", method, path)
-			}
-		}
-	}
-
-	// Legacy flat aliases stay out of the document; /api/docs is intentional.
-	operationIDs := map[string]string{}
-	for path, ops := range spec.Paths {
-		if strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, apiPrefix+"/") && path != "/api/docs" {
-			t.Errorf("spec documents legacy path %q", path)
-		}
-		for method, op := range ops {
-			if op.OperationID == "" {
-				t.Errorf("%s %s has no operationId", method, path)
+		// Every versioned Echo route must appear in the generated document,
+		// and every documented operation must be registered on the router.
+		registered := map[string]bool{}
+		for _, route := range e.Router().Routes() {
+			path := echoParamPattern.ReplaceAllString(route.Path, "{$1}")
+			method := strings.ToLower(route.Method)
+			registered[method+" "+path] = true
+			if !strings.HasPrefix(route.Path, apiPrefix+"/") {
 				continue
 			}
-			if previous, duplicate := operationIDs[op.OperationID]; duplicate {
-				t.Errorf("operationId %q is used by %s and %s %s", op.OperationID, previous, method, path)
+			ops, ok := spec.Paths[path]
+			Expect(ok).To(BeTrue(), "path %q is registered but missing from the spec", route.Path)
+			if !ok {
+				continue
 			}
-			operationIDs[op.OperationID] = method + " " + path
-			if len(op.Responses) == 0 {
-				t.Errorf("%s %s has no documented responses", method, path)
+			_, ok = ops[method]
+			Expect(ok).To(BeTrue(), "%s %s is registered but missing from the spec", method, path)
+		}
+		for path, ops := range spec.Paths {
+			for method := range ops {
+				Expect(registered[method+" "+path]).To(BeTrue(), "%s %s is documented but not registered on the router", method, path)
 			}
 		}
-	}
 
-	hook := spec.Paths[apiPrefix+"/projects/{project}/hook"]["post"]
-	if hook.RequestBody == nil {
-		t.Fatal("project hook has no request body in the spec")
-	}
-	media, ok := hook.RequestBody.Content[jsonMedia]
-	if !ok || !strings.Contains(media.Schema.Ref, "syncRequest") {
-		t.Fatalf("hook request schema = %+v, want syncRequest", media.Schema)
-	}
-	name := strings.TrimPrefix(media.Schema.Ref, "#/components/schemas/")
-	schema, ok := spec.Components.Schemas[name]
-	if !ok {
-		t.Fatalf("hook request schema %q is missing from components", name)
-	}
-	if _, ok := schema.Properties["branch"]; !ok {
-		t.Error("hook request schema has no \"branch\" property")
-	}
-	if _, ok := spec.Components.SecuritySchemes["userBearer"]; !ok {
-		t.Error("spec does not define the user token security scheme")
-	}
-}
-
-func TestOpenAPIEndpoints(t *testing.T) {
-	s := newOpenAPITestServer(nil)
-
-	rec := openAPIGet(t, s, "/api/v1/openapi.json")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("spec status = %d, want %d (body %s)", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	if got := rec.Header().Get("Content-Type"); got != jsonMedia {
-		t.Errorf("spec content type = %q, want %q", got, jsonMedia)
-	}
-	var spec openAPIDoc
-	if err := json.NewDecoder(rec.Body).Decode(&spec); err != nil {
-		t.Fatalf("decode spec: %v", err)
-	}
-	if len(spec.Paths) == 0 {
-		t.Error("served spec has no paths")
-	}
-
-	rec = openAPIGet(t, s, "/api/docs")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("docs status = %d, want %d", rec.Code, http.StatusOK)
-	}
-	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, htmlMedia) {
-		t.Errorf("docs content type = %q, want HTML", got)
-	}
-	if !strings.Contains(rec.Body.String(), "SwaggerUIBundle") {
-		t.Error("docs page does not initialize Swagger UI")
-	}
-	// html/template escapes slashes inside the embedded JS string.
-	if !strings.Contains(rec.Body.String(), "api\\/v1\\/openapi.json") {
-		t.Error("docs page does not point at the versioned spec")
-	}
-}
-
-func TestOpenAPIDocsArePublicWhenAuthOn(t *testing.T) {
-	d := testutil.OpenDB(t, "openapi")
-	defer d.Close()
-	users := d.Users()
-	hash, err := auth.HashPassword("s3cret")
-	if err != nil {
-		t.Fatalf("HashPassword(): %v", err)
-	}
-	if err := users.CreateUser(context.Background(), "alice", hash); err != nil {
-		t.Fatalf("CreateUser(): %v", err)
-	}
-	s := newOpenAPITestServer(users)
-
-	for _, path := range []string{"/api/docs", "/api/docs/swagger-ui.css", "/api/v1/openapi.json"} {
-		if rec := openAPIGet(t, s, path); rec.Code != http.StatusOK {
-			t.Errorf("%s without a session = %d, want %d", path, rec.Code, http.StatusOK)
+		// Legacy flat aliases stay out of the document; /api/docs is intentional.
+		operationIDs := map[string]string{}
+		for path, ops := range spec.Paths {
+			if strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, apiPrefix+"/") && path != "/api/docs" {
+				Fail(fmt.Sprintf("spec documents legacy path %q", path))
+			}
+			for method, op := range ops {
+				Expect(op.OperationID).NotTo(BeEmpty(), "%s %s has no operationId", method, path)
+				if op.OperationID == "" {
+					continue
+				}
+				if previous, duplicate := operationIDs[op.OperationID]; duplicate {
+					Fail(fmt.Sprintf("operationId %q is used by %s and %s %s", op.OperationID, previous, method, path))
+				}
+				operationIDs[op.OperationID] = method + " " + path
+				Expect(op.Responses).NotTo(BeEmpty(), "%s %s has no documented responses", method, path)
+			}
 		}
-	}
-	if rec := openAPIGet(t, s, "/api/v1/projects"); rec.Code != http.StatusUnauthorized {
-		t.Errorf("/api/v1/projects without a session = %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
-}
+
+		hook := spec.Paths[apiPrefix+"/projects/{project}/hook"]["post"]
+		Expect(hook.RequestBody).ToNot(BeNil(), "project hook has no request body in the spec")
+		media, ok := hook.RequestBody.Content[jsonMedia]
+		Expect(ok && strings.Contains(media.Schema.Ref, "syncRequest")).To(BeTrue(),
+			"hook request schema = %+v, want syncRequest", media.Schema)
+		name := strings.TrimPrefix(media.Schema.Ref, "#/components/schemas/")
+		schema, ok := spec.Components.Schemas[name]
+		Expect(ok).To(BeTrue(), "hook request schema %q is missing from components", name)
+		_, ok = schema.Properties["branch"]
+		Expect(ok).To(BeTrue(), "hook request schema has no \"branch\" property")
+		_, ok = spec.Components.SecuritySchemes["userBearer"]
+		Expect(ok).To(BeTrue(), "spec does not define the user token security scheme")
+	})
+})
+
+var _ = Describe("OpenAPI endpoints", func() {
+	It("serves the JSON spec at /api/v1/openapi.json", func() {
+		s := newOpenAPITestServer(nil)
+
+		rec := openAPIGet(GinkgoT(), s, "/api/v1/openapi.json")
+		Expect(rec.Code).To(Equal(http.StatusOK), "spec status, body %s", rec.Body.String())
+		Expect(rec.Header().Get("Content-Type")).To(Equal(jsonMedia))
+		var spec openAPIDoc
+		Expect(json.NewDecoder(rec.Body).Decode(&spec)).To(Succeed())
+		Expect(spec.Paths).NotTo(BeEmpty())
+	})
+
+	It("serves the Swagger UI page at /api/docs", func() {
+		s := newOpenAPITestServer(nil)
+
+		rec := openAPIGet(GinkgoT(), s, "/api/docs")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(rec.Header().Get("Content-Type")).To(HavePrefix(htmlMedia))
+		Expect(rec.Body.String()).To(ContainSubstring("SwaggerUIBundle"))
+		// html/template escapes slashes inside the embedded JS string.
+		Expect(rec.Body.String()).To(ContainSubstring("api\\/v1\\/openapi.json"))
+	})
+})
+
+var _ = Describe("OpenAPI docs", func() {
+	It("are public when auth is on", func() {
+		d := testutil.OpenDB(GinkgoT(), "openapi")
+		defer d.Close()
+		users := d.Users()
+		hash, err := auth.HashPassword("s3cret")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(users.CreateUser(context.Background(), "alice", hash)).To(Succeed())
+		s := newOpenAPITestServer(users)
+
+		for _, path := range []string{"/api/docs", "/api/docs/swagger-ui.css", "/api/v1/openapi.json"} {
+			Expect(openAPIGet(GinkgoT(), s, path).Code).To(Equal(http.StatusOK), "%s without a session", path)
+		}
+		Expect(openAPIGet(GinkgoT(), s, "/api/v1/projects").Code).To(Equal(http.StatusUnauthorized))
+	})
+})

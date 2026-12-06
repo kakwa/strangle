@@ -4,10 +4,18 @@ import (
 	"testing"
 
 	store "github.com/kakwa/strangle/model"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
-func TestIsSSHConnectionFailure(t *testing.T) {
-	tests := []struct {
+func TestAnsiblePlaybookWrapper(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "AnsiblePlaybookWrapper Suite")
+}
+
+var _ = Describe("isSSHConnectionFailure", func() {
+	for _, tt := range []struct {
 		name   string
 		result Result
 		want   bool
@@ -54,13 +62,9 @@ func TestIsSSHConnectionFailure(t *testing.T) {
 			},
 			want: false,
 		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := isSSHConnectionFailure(tt.result); got != tt.want {
-				t.Fatalf("isSSHConnectionFailure() = %v, want %v", got, tt.want)
-			}
+	} {
+		It(tt.name, func() {
+			Expect(isSSHConnectionFailure(tt.result)).To(Equal(tt.want))
 		})
 	}
-}
+})

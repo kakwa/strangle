@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,8 +13,15 @@ import (
 	gogit "github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/object"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 )
+
+func TestGit(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Git Suite")
+}
 
 var testSig = &object.Signature{
 	Name:  "strangle-test",
@@ -21,10 +29,10 @@ var testSig = &object.Signature{
 	When:  time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 }
 
-func writeFixtureFile(t *testing.T, dir, name, content string) {
+func writeFixtureFile(t GinkgoTInterface, dir, name, content string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-		t.Fatalf("write %s: %v", name, err)
+		Fail(fmt.Sprintf("write %s: %v", name, err))
 	}
 }
 
@@ -36,26 +44,26 @@ func writeFixtureFile(t *testing.T, dir, name, content string) {
 //
 // and returns the repository path and the revisions of the three commits.
 // HEAD is left on main at c3.
-func newOrigin(t *testing.T) (string, map[string]string) {
+func newOrigin(t GinkgoTInterface) (string, map[string]string) {
 	t.Helper()
 	origin := filepath.Join(t.TempDir(), "origin")
 	repo, err := gogit.PlainInit(origin, false, gogit.WithDefaultBranch(plumbing.ReferenceName("refs/heads/main")))
 	if err != nil {
-		t.Fatalf("init origin: %v", err)
+		Fail(fmt.Sprintf("init origin: %v", err))
 	}
 	wt, err := repo.Worktree()
 	if err != nil {
-		t.Fatalf("worktree: %v", err)
+		Fail(fmt.Sprintf("worktree: %v", err))
 	}
 	commit := func(content, msg string) string {
 		t.Helper()
 		writeFixtureFile(t, origin, "file.txt", content)
 		if _, err := wt.Add("file.txt"); err != nil {
-			t.Fatalf("add: %v", err)
+			Fail(fmt.Sprintf("add: %v", err))
 		}
 		h, err := wt.Commit(msg, &gogit.CommitOptions{Author: testSig})
 		if err != nil {
-			t.Fatalf("commit %s: %v", msg, err)
+			Fail(fmt.Sprintf("commit %s: %v", msg, err))
 		}
 		return h.String()
 	}
@@ -63,288 +71,226 @@ func newOrigin(t *testing.T) (string, map[string]string) {
 		t.Helper()
 		if err := repo.Storer.SetReference(
 			plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName(name))); err != nil {
-			t.Fatalf("set HEAD to %s: %v", name, err)
+			Fail(fmt.Sprintf("set HEAD to %s: %v", name, err))
 		}
 	}
 
 	c1 := commit("a\n", "c1")
 	if err := repo.Storer.SetReference(
 		plumbing.NewHashReference(plumbing.NewBranchReferenceName("feature"), plumbing.NewHash(c1))); err != nil {
-		t.Fatalf("create feature: %v", err)
+		Fail(fmt.Sprintf("create feature: %v", err))
 	}
 	setBranch("feature")
 	c2 := commit("b\n", "c2")
 	setBranch("main")
 	c3 := commit("c\n", "c3")
 	if _, err := repo.CreateTag("v1.0", plumbing.NewHash(c1), nil); err != nil {
-		t.Fatalf("create tag: %v", err)
+		Fail(fmt.Sprintf("create tag: %v", err))
 	}
 	if err := repo.Close(); err != nil {
-		t.Fatalf("close origin: %v", err)
+		Fail(fmt.Sprintf("close origin: %v", err))
 	}
 	return origin, map[string]string{"c1": c1, "c2": c2, "c3": c3}
 }
 
 // commitToOrigin appends a commit with the given file content to the current
 // branch of an existing origin repository and returns its revision.
-func commitToOrigin(t *testing.T, origin, content, msg string) string {
+func commitToOrigin(t GinkgoTInterface, origin, content, msg string) string {
 	t.Helper()
 	repo, err := gogit.PlainOpen(origin)
 	if err != nil {
-		t.Fatalf("open origin: %v", err)
+		Fail(fmt.Sprintf("open origin: %v", err))
 	}
 	defer repo.Close()
 	wt, err := repo.Worktree()
 	if err != nil {
-		t.Fatalf("worktree: %v", err)
+		Fail(fmt.Sprintf("worktree: %v", err))
 	}
 	writeFixtureFile(t, origin, "file.txt", content)
 	if _, err := wt.Add("file.txt"); err != nil {
-		t.Fatalf("add: %v", err)
+		Fail(fmt.Sprintf("add: %v", err))
 	}
 	h, err := wt.Commit(msg, &gogit.CommitOptions{Author: testSig})
 	if err != nil {
-		t.Fatalf("commit %s: %v", msg, err)
+		Fail(fmt.Sprintf("commit %s: %v", msg, err))
 	}
 	return h.String()
 }
 
-func TestSyncCloneAndUpdate(t *testing.T) {
-	origin, revs := newOrigin(t)
-	dir := filepath.Join(t.TempDir(), "work")
-	repo := New(origin, "main", dir, "", zap.NewNop())
+var _ = Describe("Repo.Sync", func() {
+	It("clones the origin on first sync and tracks subsequent updates", func() {
+		origin, revs := newOrigin(GinkgoT())
+		dir := filepath.Join(GinkgoT().TempDir(), "work")
+		repo := New(origin, "main", dir, "", zap.NewNop())
 
-	if repo.IsCloned() {
-		t.Fatal("IsCloned() = true before any sync")
-	}
+		Expect(repo.IsCloned()).To(BeFalse())
 
-	ctx := context.Background()
-	rev, changed, err := repo.Sync(ctx)
-	if err != nil {
-		t.Fatalf("first Sync() error: %v", err)
-	}
-	if rev != revs["c3"] || !changed {
-		t.Errorf("first Sync() = %q %v, want %q true", rev, changed, revs["c3"])
-	}
-	if !repo.IsCloned() {
-		t.Fatal("IsCloned() = false after sync")
-	}
-	branch, bRev, err := repo.Status(ctx)
-	if err != nil {
-		t.Fatalf("Status() error: %v", err)
-	}
-	if branch != "main" || bRev != revs["c3"] {
-		t.Errorf("Status() = %q %q, want main %q", branch, bRev, revs["c3"])
-	}
+		ctx := context.Background()
+		rev, changed, err := repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rev).To(Equal(revs["c3"]))
+		Expect(changed).To(BeTrue())
+		Expect(repo.IsCloned()).To(BeTrue())
+		branch, bRev, err := repo.Status(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(branch).To(Equal("main"))
+		Expect(bRev).To(Equal(revs["c3"]))
 
-	// No new commits: the revision is unchanged.
-	rev, changed, err = repo.Sync(ctx)
-	if err != nil {
-		t.Fatalf("second Sync() error: %v", err)
-	}
-	if changed || rev != revs["c3"] {
-		t.Errorf("second Sync() = %q %v, want %q false", rev, changed, revs["c3"])
-	}
+		// No new commits: the revision is unchanged.
+		rev, changed, err = repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(changed).To(BeFalse())
+		Expect(rev).To(Equal(revs["c3"]))
 
-	// A new upstream commit is picked up.
-	c4 := commitToOrigin(t, origin, "d\n", "c4")
-	rev, changed, err = repo.Sync(ctx)
-	if err != nil {
-		t.Fatalf("third Sync() error: %v", err)
-	}
-	if rev != c4 || !changed {
-		t.Errorf("third Sync() = %q %v, want %q true", rev, changed, c4)
-	}
+		// A new upstream commit is picked up.
+		c4 := commitToOrigin(GinkgoT(), origin, "d\n", "c4")
+		rev, changed, err = repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rev).To(Equal(c4))
+		Expect(changed).To(BeTrue())
 
-	// Local drift is reset away.
-	writeFixtureFile(t, dir, "file.txt", "local drift\n")
-	rev, changed, err = repo.Sync(ctx)
-	if err != nil {
-		t.Fatalf("fourth Sync() error: %v", err)
-	}
-	if changed || rev != c4 {
-		t.Errorf("fourth Sync() = %q %v, want %q false", rev, changed, c4)
-	}
-	content, err := os.ReadFile(filepath.Join(dir, "file.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.TrimSpace(string(content)) != "d" {
-		t.Errorf("working tree file = %q, want the upstream content", string(content))
-	}
-}
+		// Local drift is reset away.
+		writeFixtureFile(GinkgoT(), dir, "file.txt", "local drift\n")
+		rev, changed, err = repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(changed).To(BeFalse())
+		Expect(rev).To(Equal(c4))
+		content, err := os.ReadFile(filepath.Join(dir, "file.txt"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(strings.TrimSpace(string(content))).To(Equal("d"))
+	})
 
-func TestSyncBranchSwitch(t *testing.T) {
-	origin, revs := newOrigin(t)
-	dir := filepath.Join(t.TempDir(), "work")
-	repo := New(origin, "main", dir, "", zap.NewNop())
+	It("switches to the ref set via SetRef", func() {
+		origin, revs := newOrigin(GinkgoT())
+		dir := filepath.Join(GinkgoT().TempDir(), "work")
+		repo := New(origin, "main", dir, "", zap.NewNop())
 
-	ctx := context.Background()
-	if _, _, err := repo.Sync(ctx); err != nil {
-		t.Fatalf("Sync() error: %v", err)
-	}
+		ctx := context.Background()
+		_, _, err := repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
 
-	repo.SetRef("feature")
-	rev, changed, err := repo.Sync(ctx)
-	if err != nil {
-		t.Fatalf("Sync(feature) error: %v", err)
-	}
-	if rev != revs["c2"] || !changed {
-		t.Errorf("Sync(feature) = %q %v, want %q true", rev, changed, revs["c2"])
-	}
-	if repo.Ref() != "feature" {
-		t.Errorf("Ref() = %q, want feature", repo.Ref())
-	}
-	branch, _, err := repo.Status(ctx)
-	if err != nil {
-		t.Fatalf("Status() error: %v", err)
-	}
-	if branch != "feature" {
-		t.Errorf("Status() branch = %q, want feature", branch)
-	}
-}
+		repo.SetRef("feature")
+		rev, changed, err := repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rev).To(Equal(revs["c2"]))
+		Expect(changed).To(BeTrue())
+		Expect(repo.Ref()).To(Equal("feature"))
+		branch, _, err := repo.Status(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(branch).To(Equal("feature"))
+	})
 
-func TestSyncTagCheckout(t *testing.T) {
-	origin, revs := newOrigin(t)
-	dir := filepath.Join(t.TempDir(), "work")
-	repo := New(origin, "main", dir, "", zap.NewNop())
+	It("checks out a tag in detached state", func() {
+		origin, revs := newOrigin(GinkgoT())
+		dir := filepath.Join(GinkgoT().TempDir(), "work")
+		repo := New(origin, "main", dir, "", zap.NewNop())
 
-	ctx := context.Background()
-	if _, _, err := repo.Sync(ctx); err != nil {
-		t.Fatalf("Sync() error: %v", err)
-	}
+		ctx := context.Background()
+		_, _, err := repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
 
-	repo.SetRef("v1.0")
-	rev, changed, err := repo.Sync(ctx)
-	if err != nil {
-		t.Fatalf("Sync(v1.0) error: %v", err)
-	}
-	if rev != revs["c1"] || !changed {
-		t.Errorf("Sync(v1.0) = %q %v, want %q true", rev, changed, revs["c1"])
-	}
-	branch, _, err := repo.Status(ctx)
-	if err != nil {
-		t.Fatalf("Status() error: %v", err)
-	}
-	if branch != "HEAD" {
-		t.Errorf("Status() branch = %q, want HEAD (detached)", branch)
-	}
-}
+		repo.SetRef("v1.0")
+		rev, changed, err := repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rev).To(Equal(revs["c1"]))
+		Expect(changed).To(BeTrue())
+		branch, _, err := repo.Status(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(branch).To(Equal("HEAD")) // detached
+	})
 
-func TestSyncCommitSHA(t *testing.T) {
-	origin, revs := newOrigin(t)
-	dir := filepath.Join(t.TempDir(), "work")
-	repo := New(origin, "", dir, "", zap.NewNop())
+	It("pins to a specific commit SHA", func() {
+		origin, revs := newOrigin(GinkgoT())
+		dir := filepath.Join(GinkgoT().TempDir(), "work")
+		repo := New(origin, "", dir, "", zap.NewNop())
 
-	ctx := context.Background()
-	rev, changed, err := repo.Sync(ctx)
-	if err != nil {
-		t.Fatalf("Sync() error: %v", err)
-	}
-	// An empty ref tracks the default branch.
-	if rev != revs["c3"] || !changed {
-		t.Errorf("Sync() = %q %v, want %q true", rev, changed, revs["c3"])
-	}
-	branch, _, err := repo.Status(ctx)
-	if err != nil {
-		t.Fatalf("Status() error: %v", err)
-	}
-	if branch != "main" {
-		t.Errorf("Status() branch = %q, want main", branch)
-	}
+		ctx := context.Background()
+		rev, changed, err := repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		// An empty ref tracks the default branch.
+		Expect(rev).To(Equal(revs["c3"]))
+		Expect(changed).To(BeTrue())
+		branch, _, err := repo.Status(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(branch).To(Equal("main"))
 
-	// Pin to a specific commit.
-	repo.SetRef(revs["c2"])
-	rev, changed, err = repo.Sync(ctx)
-	if err != nil {
-		t.Fatalf("Sync(sha) error: %v", err)
-	}
-	if rev != revs["c2"] || !changed {
-		t.Errorf("Sync(sha) = %q %v, want %q true", rev, changed, revs["c2"])
-	}
-	branch, _, err = repo.Status(ctx)
-	if err != nil {
-		t.Fatalf("Status() error: %v", err)
-	}
-	if branch != "HEAD" {
-		t.Errorf("Status() branch = %q, want HEAD (detached)", branch)
-	}
-}
+		// Pin to a specific commit.
+		repo.SetRef(revs["c2"])
+		rev, changed, err = repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rev).To(Equal(revs["c2"]))
+		Expect(changed).To(BeTrue())
+		branch, _, err = repo.Status(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(branch).To(Equal("HEAD")) // detached
+	})
 
-func TestSyncDefaultBranchTracking(t *testing.T) {
-	origin, _ := newOrigin(t)
-	dir := filepath.Join(t.TempDir(), "work")
-	repo := New(origin, "", dir, "", zap.NewNop())
+	It("tracks new commits on the remote default branch", func() {
+		origin, _ := newOrigin(GinkgoT())
+		dir := filepath.Join(GinkgoT().TempDir(), "work")
+		repo := New(origin, "", dir, "", zap.NewNop())
 
-	ctx := context.Background()
-	if _, _, err := repo.Sync(ctx); err != nil {
-		t.Fatalf("Sync() error: %v", err)
-	}
+		ctx := context.Background()
+		_, _, err := repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
 
-	// A new commit on the remote default branch is followed.
-	c4 := commitToOrigin(t, origin, "d\n", "c4")
-	rev, changed, err := repo.Sync(ctx)
-	if err != nil {
-		t.Fatalf("Sync() error: %v", err)
-	}
-	if rev != c4 || !changed {
-		t.Errorf("Sync() = %q %v, want %q true", rev, changed, c4)
-	}
-}
+		// A new commit on the remote default branch is followed.
+		c4 := commitToOrigin(GinkgoT(), origin, "d\n", "c4")
+		rev, changed, err := repo.Sync(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rev).To(Equal(c4))
+		Expect(changed).To(BeTrue())
+	})
 
-func TestSyncCloneFailure(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "work")
-	repo := New(filepath.Join(t.TempDir(), "missing.git"), "main", dir, "", zap.NewNop())
+	It("fails when the origin is missing", func() {
+		dir := filepath.Join(GinkgoT().TempDir(), "work")
+		repo := New(filepath.Join(GinkgoT().TempDir(), "missing.git"), "main", dir, "", zap.NewNop())
 
-	_, _, err := repo.Sync(context.Background())
-	if err == nil {
-		t.Fatal("Sync() error = nil, want a clone failure")
-	}
-	if repo.IsCloned() {
-		t.Error("IsCloned() = true after a failed clone")
-	}
-}
+		_, _, err := repo.Sync(context.Background())
+		Expect(err).To(HaveOccurred())
+		Expect(repo.IsCloned()).To(BeFalse())
+	})
 
-func TestSyncUnknownRef(t *testing.T) {
-	origin, _ := newOrigin(t)
-	dir := filepath.Join(t.TempDir(), "work")
-	repo := New(origin, "no-such-branch", dir, "", zap.NewNop())
+	It("fails for an unknown ref", func() {
+		origin, _ := newOrigin(GinkgoT())
+		dir := filepath.Join(GinkgoT().TempDir(), "work")
+		repo := New(origin, "no-such-branch", dir, "", zap.NewNop())
 
-	_, _, err := repo.Sync(context.Background())
-	if err == nil {
-		t.Fatal("Sync() error = nil, want an unknown-ref failure")
-	}
-	if !strings.Contains(err.Error(), "is not a branch, tag or commit") {
-		t.Errorf("Sync() error = %v, want an unknown-ref failure", err)
-	}
-}
+		_, _, err := repo.Sync(context.Background())
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("is not a branch, tag or commit"))
+	})
 
-func TestStatusNotCloned(t *testing.T) {
-	repo := New("unused", "main", t.TempDir(), "", zap.NewNop())
-	_, _, err := repo.Status(context.Background())
-	if err == nil {
-		t.Fatal("Status() error = nil, want an error for a missing checkout")
-	}
-}
+	It("does not leak the token in error messages", func() {
+		const token = "super-secret-token-xyz"
+		repo := New("https://127.0.0.1:9/x/y.git", "main", filepath.Join(GinkgoT().TempDir(), "work"), token, zap.NewNop())
 
-func TestAccessors(t *testing.T) {
-	repo := New("https://example.com/o/r.git", "main", "/tmp/work", "tok", zap.NewNop())
-	if repo.URL() != "https://example.com/o/r.git" {
-		t.Errorf("URL() = %q", repo.URL())
-	}
-	if repo.Dir() != "/tmp/work" {
-		t.Errorf("Dir() = %q", repo.Dir())
-	}
-	if repo.Ref() != "main" {
-		t.Errorf("Ref() = %q", repo.Ref())
-	}
-	repo.SetRef("develop")
-	if repo.Ref() != "develop" {
-		t.Errorf("Ref() after SetRef = %q, want develop", repo.Ref())
-	}
-}
+		_, _, err := repo.Sync(context.Background())
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).ToNot(ContainSubstring(token))
+	})
+})
 
-func TestClientOptions(t *testing.T) {
+var _ = Describe("Repo.Status", func() {
+	It("returns an error when the checkout is missing", func() {
+		repo := New("unused", "main", GinkgoT().TempDir(), "", zap.NewNop())
+		_, _, err := repo.Status(context.Background())
+		Expect(err).To(HaveOccurred())
+	})
+})
+
+var _ = Describe("Repo accessors", func() {
+	It("expose the URL, dir and tracked ref", func() {
+		repo := New("https://example.com/o/r.git", "main", "/tmp/work", "tok", zap.NewNop())
+		Expect(repo.URL()).To(Equal("https://example.com/o/r.git"))
+		Expect(repo.Dir()).To(Equal("/tmp/work"))
+		Expect(repo.Ref()).To(Equal("main"))
+		repo.SetRef("develop")
+		Expect(repo.Ref()).To(Equal("develop"))
+	})
+})
+
+var _ = Describe("clientOptions", func() {
 	cases := []struct {
 		name  string
 		url   string
@@ -357,36 +303,24 @@ func TestClientOptions(t *testing.T) {
 		{"local path with token", "/tmp/origin", "sekrit", 0},
 	}
 	for _, tc := range cases {
-		r := New(tc.url, "", t.TempDir(), tc.token, zap.NewNop())
-		if got := len(r.clientOptions()); got != tc.want {
-			t.Errorf("%s: len(clientOptions()) = %d, want %d", tc.name, got, tc.want)
-		}
+		It(tc.name, func() {
+			r := New(tc.url, "", GinkgoT().TempDir(), tc.token, zap.NewNop())
+			Expect(len(r.clientOptions())).To(Equal(tc.want))
+		})
 	}
-}
+})
 
-func TestRedactError(t *testing.T) {
-	r := New("u", "", "", "sekrit-token", zap.NewNop())
-	err := r.redactError(errors.New("fatal: using sekrit-token"))
-	if !strings.Contains(err.Error(), "[REDACTED]") || strings.Contains(err.Error(), "sekrit-token") {
-		t.Errorf("redactError() = %v, want the token replaced", err)
-	}
+var _ = Describe("redactError", func() {
+	It("replaces the token with [REDACTED]", func() {
+		r := New("u", "", "", "sekrit-token", zap.NewNop())
+		err := r.redactError(errors.New("fatal: using sekrit-token"))
+		Expect(err.Error()).To(ContainSubstring("[REDACTED]"))
+		Expect(err.Error()).ToNot(ContainSubstring("sekrit-token"))
+	})
 
-	plain := New("u", "", "", "", zap.NewNop())
-	err = plain.redactError(errors.New("fatal: plain"))
-	if !strings.Contains(err.Error(), "plain") {
-		t.Errorf("redactError() = %v, want unchanged without a token", err)
-	}
-}
-
-func TestSyncTokenNotLeaked(t *testing.T) {
-	const token = "super-secret-token-xyz"
-	repo := New("https://127.0.0.1:9/x/y.git", "main", filepath.Join(t.TempDir(), "work"), token, zap.NewNop())
-
-	_, _, err := repo.Sync(context.Background())
-	if err == nil {
-		t.Fatal("Sync() error = nil, want a clone failure")
-	}
-	if strings.Contains(err.Error(), token) {
-		t.Errorf("Sync() error leaks the token: %v", err)
-	}
-}
+	It("leaves the error unchanged without a token", func() {
+		plain := New("u", "", "", "", zap.NewNop())
+		err := plain.redactError(errors.New("fatal: plain"))
+		Expect(err.Error()).To(ContainSubstring("plain"))
+	})
+})

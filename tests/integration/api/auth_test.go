@@ -6,25 +6,26 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"testing"
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/common/auth"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 )
 
 // newAuthTestServer builds a server with DB-backed users but no token store.
 // An empty users table keeps the API open.
-func newAuthTestServer(t *testing.T, d *store.DB) *api.Server {
+func newAuthTestServer(t GinkgoTInterface, d *store.DB) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
 	return api.New("test", apr, d, nil, nil, nil, d.Users(), nil, "", zap.NewNop())
 }
 
-func seedUser(t *testing.T, users auth.UserStore, name, pw string) {
+func seedUser(t GinkgoTInterface, users auth.UserStore, name, pw string) {
 	t.Helper()
 	hash, err := auth.HashPassword(pw)
 	if err != nil {
@@ -36,7 +37,7 @@ func seedUser(t *testing.T, users auth.UserStore, name, pw string) {
 }
 
 // setCookieFrom pulls the session cookie out of a response, or nil.
-func setCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
+func setCookieFrom(t GinkgoTInterface, rec *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, c := range rec.Result().Cookies() {
 		if c.Name == api.SessionCookie {
@@ -47,7 +48,7 @@ func setCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 }
 
 // loginCookie logs in through the versioned endpoint and returns the cookie.
-func loginCookie(t *testing.T, s *api.Server, user, pw string) *http.Cookie {
+func loginCookie(t GinkgoTInterface, s *api.Server, user, pw string) *http.Cookie {
 	t.Helper()
 	rec := postJSON(t, s, "/api/v1/login",
 		fmt.Sprintf(`{"username":%q,"password":%q}`, user, pw), nil)
@@ -61,187 +62,143 @@ func loginCookie(t *testing.T, s *api.Server, user, pw string) *http.Cookie {
 	return c
 }
 
-func TestMeWhenAuthOff(t *testing.T) {
-	s := newTestServer(t) // no user store
+var _ = Describe("Me Endpoint Without Auth", func() {
+	It("reports an unauthenticated identity and keeps the API open", func() {
+		s := newTestServer(GinkgoT()) // no user store
 
-	rec := doGet(t, s, "/api/v1/me")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
-	}
-	var me meResponse
-	if err := json.NewDecoder(rec.Body).Decode(&me); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if me.Authenticated || me.Username != "" {
-		t.Errorf("me = %+v, want unauthenticated", me)
-	}
+		rec := doGet(GinkgoT(), s, "/api/v1/me")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		var me meResponse
+		Expect(json.NewDecoder(rec.Body).Decode(&me)).To(Succeed())
+		Expect(me.Authenticated).To(BeFalse())
+		Expect(me.Username).To(BeEmpty())
 
-	// Data endpoints stay open.
-	if rec := doGet(t, s, "/api/v1/projects"); rec.Code != http.StatusOK {
-		t.Errorf("/api/v1/projects = %d, want %d", rec.Code, http.StatusOK)
-	}
-	assertAPIGone(t, doGet(t, s, "/api/me"), "GET /api/me")
-}
+		// Data endpoints stay open.
+		Expect(doGet(GinkgoT(), s, "/api/v1/projects").Code).To(Equal(http.StatusOK))
+		assertAPIGone(GinkgoT(), doGet(GinkgoT(), s, "/api/me"), "GET /api/me")
+	})
+})
 
-func TestMeWithEmptyUserStore(t *testing.T) {
-	d := testutil.OpenDB(t, "server")
-	defer d.Close()
-	s := newAuthTestServer(t, d) // store, but no users
+var _ = Describe("Me Endpoint With Empty User Store", func() {
+	It("reports unauthenticated and rejects login without hanging", func() {
+		d := testutil.OpenDB(GinkgoT(), "server")
+		s := newAuthTestServer(GinkgoT(), d) // store, but no users
 
-	rec := doGet(t, s, "/api/v1/me")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
-	}
-	var me meResponse
-	if err := json.NewDecoder(rec.Body).Decode(&me); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if me.Authenticated {
-		t.Errorf("me = %+v, want unauthenticated", me)
-	}
+		rec := doGet(GinkgoT(), s, "/api/v1/me")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		var me meResponse
+		Expect(json.NewDecoder(rec.Body).Decode(&me)).To(Succeed())
+		Expect(me.Authenticated).To(BeFalse())
 
-	// No users: login must fail clearly, not hang the UI.
-	rec = postJSON(t, s, "/api/v1/login", `{"username":"a","password":"b"}`, nil)
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("login = %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
-	if rec := doGet(t, s, "/api/v1/projects"); rec.Code != http.StatusOK {
-		t.Errorf("/api/v1/projects = %d, want %d", rec.Code, http.StatusOK)
-	}
-}
+		// No users: login must fail clearly, not hang the UI.
+		Expect(postJSON(GinkgoT(), s, "/api/v1/login", `{"username":"a","password":"b"}`, nil).Code).
+			To(Equal(http.StatusUnauthorized))
+		Expect(doGet(GinkgoT(), s, "/api/v1/projects").Code).To(Equal(http.StatusOK))
+	})
+})
 
-func TestLoginFlow(t *testing.T) {
-	d := testutil.OpenDB(t, "server")
-	defer d.Close()
-	seedUser(t, d.Users(), "alice", "s3cret")
-	s := newAuthTestServer(t, d)
+var _ = Describe("Login Flow", func() {
+	It("gates the API, issues a session, and closes it on logout", func() {
+		d := testutil.OpenDB(GinkgoT(), "server")
+		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
+		s := newAuthTestServer(GinkgoT(), d)
 
-	// Gated without a session.
-	if rec := doGet(t, s, "/api/v1/projects"); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("/api/v1/projects without session = %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
+		// Gated without a session.
+		Expect(doGet(GinkgoT(), s, "/api/v1/projects").Code).To(Equal(http.StatusUnauthorized))
 
-	// Wrong password and unknown user get the same 401 (no enumeration).
-	for _, body := range []string{
-		`{"username":"alice","password":"nope"}`,
-		`{"username":"mallory","password":"s3cret"}`,
-	} {
-		if rec := postJSON(t, s, "/api/v1/login", body, nil); rec.Code != http.StatusUnauthorized {
-			t.Errorf("login %s = %d, want %d", body, rec.Code, http.StatusUnauthorized)
+		// Wrong password and unknown user get the same 401 (no enumeration).
+		for _, body := range []string{
+			`{"username":"alice","password":"nope"}`,
+			`{"username":"mallory","password":"s3cret"}`,
+		} {
+			Expect(postJSON(GinkgoT(), s, "/api/v1/login", body, nil).Code).
+				To(Equal(http.StatusUnauthorized))
 		}
-	}
-	if rec := postJSON(t, s, "/api/v1/login", `{not json`, nil); rec.Code != http.StatusBadRequest {
-		t.Errorf("login bad body = %d, want %d", rec.Code, http.StatusBadRequest)
-	}
+		Expect(postJSON(GinkgoT(), s, "/api/v1/login", `{not json`, nil).Code).
+			To(Equal(http.StatusBadRequest))
 
-	// Successful login sets an HttpOnly Lax cookie and returns the identity.
-	rec := postJSON(t, s, "/api/v1/login", `{"username":"alice","password":"s3cret"}`, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("login = %d, want %d, body %s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	c := setCookieFrom(t, rec)
-	if c == nil {
-		t.Fatal("login did not set a session cookie")
-	}
-	if !c.HttpOnly || c.SameSite != http.SameSiteLaxMode {
-		t.Errorf("cookie = %+v, want HttpOnly SameSite=Lax", c)
-	}
-	var me meResponse
-	if err := json.NewDecoder(rec.Body).Decode(&me); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if !me.Authenticated || me.Username != "alice" {
-		t.Errorf("login body = %+v, want authenticated alice", me)
-	}
+		// Successful login sets an HttpOnly Lax cookie and returns the identity.
+		rec := postJSON(GinkgoT(), s, "/api/v1/login", `{"username":"alice","password":"s3cret"}`, nil)
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		c := setCookieFrom(GinkgoT(), rec)
+		Expect(c).ToNot(BeNil(), "login did not set a session cookie")
+		Expect(c.HttpOnly).To(BeTrue())
+		Expect(c.SameSite).To(Equal(http.SameSiteLaxMode))
+		var me meResponse
+		Expect(json.NewDecoder(rec.Body).Decode(&me)).To(Succeed())
+		Expect(me.Authenticated).To(BeTrue())
+		Expect(me.Username).To(Equal("alice"))
 
-	h := map[string]string{"Cookie": c.String()}
-	rec = getWith(t, s, "/api/v1/me", h)
-	if rec.Code != http.StatusOK || json.NewDecoder(rec.Body).Decode(&me) != nil {
-		t.Fatalf("GET /api/v1/me = %d, body %s", rec.Code, rec.Body.String())
-	}
-	if !me.Authenticated || me.Username != "alice" {
-		t.Errorf("me = %+v, want authenticated alice", me)
-	}
-	if rec := getWith(t, s, "/api/v1/projects", h); rec.Code != http.StatusOK {
-		t.Errorf("/api/v1/projects with session = %d, want %d", rec.Code, http.StatusOK)
-	}
+		h := map[string]string{"Cookie": c.String()}
+		rec = getWith(GinkgoT(), s, "/api/v1/me", h)
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		Expect(json.NewDecoder(rec.Body).Decode(&me)).To(Succeed())
+		Expect(me.Authenticated).To(BeTrue())
+		Expect(me.Username).To(Equal("alice"))
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects", h).Code).To(Equal(http.StatusOK))
 
-	// Health stays open even when auth is on.
-	if rec := doGet(t, s, "/api/v1/health"); rec.Code != http.StatusOK {
-		t.Errorf("/api/v1/health = %d, want %d", rec.Code, http.StatusOK)
-	}
+		// Health stays open even when auth is on.
+		Expect(doGet(GinkgoT(), s, "/api/v1/health").Code).To(Equal(http.StatusOK))
 
-	// Logout kills the session.
-	if rec := postJSON(t, s, "/api/v1/logout", "", h); rec.Code != http.StatusOK {
-		t.Fatalf("logout = %d, want %d", rec.Code, http.StatusOK)
-	}
-	if rec := getWith(t, s, "/api/v1/projects", h); rec.Code != http.StatusUnauthorized {
-		t.Errorf("/api/v1/projects with logged-out cookie = %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
-}
+		// Logout kills the session.
+		Expect(postJSON(GinkgoT(), s, "/api/v1/logout", "", h).Code).To(Equal(http.StatusOK))
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects", h).Code).To(Equal(http.StatusUnauthorized))
+	})
+})
 
-func newHookAuthTestServer(t *testing.T, d *store.DB, syncer api.Syncer, token string) *api.Server {
+func newHookAuthTestServer(t GinkgoTInterface, d *store.DB, syncer api.Syncer, token string) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
 	return api.New("test", apr, d, nil, nil, syncer, d.Users(), nil, token, zap.NewNop())
 }
 
-func TestHookWithSession(t *testing.T) {
-	st := testutil.OpenDB(t, "server")
-	defer st.Close()
-	seedUser(t, st.Users(), "alice", "s3cret")
+var _ = Describe("Hook With Session", func() {
+	It("rejects anonymous calls and accepts the session cookie", func() {
+		st := testutil.OpenDB(GinkgoT(), "server")
+		seedUser(GinkgoT(), st.Users(), "alice", "s3cret")
 
-	fake := &fakeSyncer{rev: "abc123", changed: true, projects: testTargets}
-	s := newHookAuthTestServer(t, st, fake, "")
-	path := "/api/v1/projects/home/hook"
+		fake := &fakeSyncer{rev: "abc123", changed: true, projects: testTargets}
+		s := newHookAuthTestServer(GinkgoT(), st, fake, "")
+		path := "/api/v1/projects/home/hook"
 
-	// Auth on, no credentials: the hook is rejected.
-	if rec := postJSON(t, s, path, `{}`, nil); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("hook without session = %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
+		// Auth on, no credentials: the hook is rejected.
+		Expect(postJSON(GinkgoT(), s, path, `{}`, nil).Code).To(Equal(http.StatusUnauthorized))
 
-	c := loginCookie(t, s, "alice", "s3cret")
-	rec := postJSON(t, s, path, `{"branch":"develop"}`, map[string]string{"Cookie": c.String()})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("hook with session = %d, want %d, body %s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	if fake.called != 1 {
-		t.Errorf("syncer called %d times, want 1", fake.called)
-	}
-}
+		c := loginCookie(GinkgoT(), s, "alice", "s3cret")
+		rec := postJSON(GinkgoT(), s, path, `{"branch":"develop"}`, map[string]string{"Cookie": c.String()})
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		Expect(fake.called).To(Equal(1))
+	})
+})
 
-func TestStaticTokenIsHookOnly(t *testing.T) {
-	st := testutil.OpenDB(t, "server")
-	defer st.Close()
-	seedUser(t, st.Users(), "alice", "s3cret")
+var _ = Describe("Static Hook Token", func() {
+	It("authorizes the hook with both header styles and nothing else", func() {
+		st := testutil.OpenDB(GinkgoT(), "server")
+		seedUser(GinkgoT(), st.Users(), "alice", "s3cret")
 
-	fake := &fakeSyncer{rev: "abc123", projects: testTargets}
-	s := newHookAuthTestServer(t, st, fake, "sekrit")
-	path := "/api/v1/projects/home/hook"
+		fake := &fakeSyncer{rev: "abc123", projects: testTargets}
+		s := newHookAuthTestServer(GinkgoT(), st, fake, "sekrit")
+		path := "/api/v1/projects/home/hook"
 
-	// The static machine token works on the hook with both header styles.
-	for _, h := range []map[string]string{
-		{"Authorization": "Bearer sekrit"},
-		{"X-Strangle-Token": "sekrit"},
-	} {
-		if rec := postJSON(t, s, path, `{}`, h); rec.Code != http.StatusOK {
-			t.Errorf("hook with %v: status = %d, want %d (body %s)", h, rec.Code, http.StatusOK, rec.Body.String())
+		// The static machine token works on the hook with both header styles.
+		for _, h := range []map[string]string{
+			{"Authorization": "Bearer sekrit"},
+			{"X-Strangle-Token": "sekrit"},
+		} {
+			rec := postJSON(GinkgoT(), s, path, `{}`, h)
+			Expect(rec.Code).To(Equal(http.StatusOK), "hook with %v (body %s)", h, rec.Body.String())
 		}
-	}
-	if rec := postJSON(t, s, path, `{}`, map[string]string{"X-Strangle-Token": "wrong"}); rec.Code != http.StatusUnauthorized {
-		t.Errorf("hook with wrong token = %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
-	if fake.called != 2 {
-		t.Errorf("syncer called %d times, want 2", fake.called)
-	}
+		Expect(postJSON(GinkgoT(), s, path, `{}`, map[string]string{"X-Strangle-Token": "wrong"}).Code).
+			To(Equal(http.StatusUnauthorized))
+		Expect(fake.called).To(Equal(2))
 
-	// It is not a user identity: regular API routes stay closed.
-	for _, h := range []map[string]string{
-		{"X-Strangle-Token": "sekrit"},
-		{"Authorization": "Bearer sekrit"},
-	} {
-		if rec := getWith(t, s, "/api/v1/projects", h); rec.Code != http.StatusUnauthorized {
-			t.Errorf("GET projects with static token = %d, want %d", rec.Code, http.StatusUnauthorized)
+		// It is not a user identity: regular API routes stay closed.
+		for _, h := range []map[string]string{
+			{"X-Strangle-Token": "sekrit"},
+			{"Authorization": "Bearer sekrit"},
+		} {
+			Expect(getWith(GinkgoT(), s, "/api/v1/projects", h).Code).
+				To(Equal(http.StatusUnauthorized))
 		}
-	}
-}
+	})
+})

@@ -6,9 +6,10 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
-	"testing"
 	"time"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
@@ -17,171 +18,136 @@ import (
 
 // observeGorm builds a zap-backed gorm logger whose entries are captured by an
 // observer core at the given level (the minimum level recorded).
-func observeGorm(t *testing.T, level zapcore.Level) (*zapGormLogger, *observer.ObservedLogs) {
+func observeGorm(t GinkgoTInterface, level zapcore.Level) (*zapGormLogger, *observer.ObservedLogs) {
 	t.Helper()
 	core, logs := observer.New(level)
 	return newZapGormLogger(zap.New(core)), logs
 }
 
-func TestZapGormLoggerTrace(t *testing.T) {
+var _ = Describe("zapGormLogger.Trace", func() {
 	ctx := context.Background()
 
-	t.Run("error is logged at error level", func(t *testing.T) {
-		lg, logs := observeGorm(t, zapcore.DebugLevel)
+	It("error is logged at error level", func() {
+		lg, logs := observeGorm(GinkgoT(), zapcore.DebugLevel)
 		err := errors.New("boom")
 		lg.Trace(ctx, time.Now().Add(-time.Millisecond), func() (string, int64) {
 			return "SELECT * FROM runs", 3
 		}, err)
 
-		if logs.Len() != 1 {
-			t.Fatalf("expected 1 entry, got %d", logs.Len())
-		}
+		Expect(logs.Len()).To(Equal(1))
 		e := logs.All()[0]
-		if e.Level != zapcore.ErrorLevel {
-			t.Fatalf("level = %v, want error", e.Level)
-		}
+		Expect(e.Level).To(Equal(zapcore.ErrorLevel))
 		fields := e.ContextMap()
-		if got := fields["sql"]; got != "SELECT * FROM runs" {
-			t.Errorf("sql = %v, want the statement", got)
-		}
-		if got := fields["rows"]; got != int64(3) {
-			t.Errorf("rows = %v, want 3", got)
-		}
-		if fields["error"] == nil {
-			t.Error("expected an error field")
-		}
+		Expect(fields["sql"]).To(Equal("SELECT * FROM runs"))
+		Expect(fields["rows"]).To(Equal(int64(3)))
+		Expect(fields["error"]).ToNot(BeNil())
 	})
 
-	t.Run("record not found is not logged as an error", func(t *testing.T) {
+	It("record not found is not logged as an error", func() {
 		// At error level nothing should be recorded for a not-found result.
-		lg, logs := observeGorm(t, zapcore.ErrorLevel)
+		lg, logs := observeGorm(GinkgoT(), zapcore.ErrorLevel)
 		lg.Trace(ctx, time.Now(), func() (string, int64) {
 			return "SELECT * FROM runs WHERE id = 1", 0
 		}, gorm.ErrRecordNotFound)
 
-		if logs.Len() != 0 {
-			t.Fatalf("expected 0 entries at error level, got %d", logs.Len())
-		}
+		Expect(logs.Len()).To(Equal(0))
 	})
 
-	t.Run("slow query is logged at warn level", func(t *testing.T) {
-		lg, logs := observeGorm(t, zapcore.DebugLevel)
+	It("slow query is logged at warn level", func() {
+		lg, logs := observeGorm(GinkgoT(), zapcore.DebugLevel)
 		begin := time.Now().Add(-300 * time.Millisecond) // > slowQueryThreshold
 		lg.Trace(ctx, begin, func() (string, int64) {
 			return "SELECT slow", 0
 		}, nil)
 
-		if logs.Len() != 1 {
-			t.Fatalf("expected 1 entry, got %d", logs.Len())
-		}
-		if e := logs.All()[0]; e.Level != zapcore.WarnLevel {
-			t.Fatalf("level = %v, want warn", e.Level)
-		}
+		Expect(logs.Len()).To(Equal(1))
+		Expect(logs.All()[0].Level).To(Equal(zapcore.WarnLevel))
 	})
 
-	t.Run("fast query is logged at debug level", func(t *testing.T) {
-		lg, logs := observeGorm(t, zapcore.DebugLevel)
+	It("fast query is logged at debug level", func() {
+		lg, logs := observeGorm(GinkgoT(), zapcore.DebugLevel)
 		lg.Trace(ctx, time.Now(), func() (string, int64) {
 			return "SELECT fast", 1
 		}, nil)
 
-		if logs.Len() != 1 {
-			t.Fatalf("expected 1 entry, got %d", logs.Len())
-		}
-		if e := logs.All()[0]; e.Level != zapcore.DebugLevel {
-			t.Fatalf("level = %v, want debug", e.Level)
-		}
+		Expect(logs.Len()).To(Equal(1))
+		Expect(logs.All()[0].Level).To(Equal(zapcore.DebugLevel))
 	})
 
-	t.Run("fast query is suppressed above debug", func(t *testing.T) {
-		lg, logs := observeGorm(t, zapcore.InfoLevel)
+	It("fast query is suppressed above debug", func() {
+		lg, logs := observeGorm(GinkgoT(), zapcore.InfoLevel)
 		lg.Trace(ctx, time.Now(), func() (string, int64) {
 			return "SELECT fast", 1
 		}, nil)
 
-		if logs.Len() != 0 {
-			t.Fatalf("expected 0 entries at info level, got %d", logs.Len())
-		}
+		Expect(logs.Len()).To(Equal(0))
 	})
-}
+})
 
-func TestZapGormLoggerLevels(t *testing.T) {
+var _ = Describe("zapGormLogger levels", func() {
 	ctx := context.Background()
 
-	t.Run("info/warn/error forward to zap", func(t *testing.T) {
-		lg, logs := observeGorm(t, zapcore.DebugLevel)
+	It("info/warn/error forward to zap", func() {
+		lg, logs := observeGorm(GinkgoT(), zapcore.DebugLevel)
 		lg.Info(ctx, "an info")
 		lg.Warn(ctx, "a warn")
 		lg.Error(ctx, "an error")
 
-		if logs.Len() != 3 {
-			t.Fatalf("expected 3 entries, got %d", logs.Len())
-		}
+		Expect(logs.Len()).To(Equal(3))
 		levels := []zapcore.Level{logs.All()[0].Level, logs.All()[1].Level, logs.All()[2].Level}
 		want := []zapcore.Level{zapcore.InfoLevel, zapcore.WarnLevel, zapcore.ErrorLevel}
-		for i := range want {
-			if levels[i] != want[i] {
-				t.Errorf("entry %d level = %v, want %v", i, levels[i], want[i])
-			}
-		}
+		Expect(levels).To(Equal(want))
 	})
 
-	t.Run("info with data folds the data into the message", func(t *testing.T) {
-		lg, logs := observeGorm(t, zapcore.DebugLevel)
+	It("info with data folds the data into the message", func() {
+		lg, logs := observeGorm(GinkgoT(), zapcore.DebugLevel)
 		lg.Info(ctx, "msg", "key", "val")
 
-		if logs.Len() != 1 {
-			t.Fatalf("expected 1 entry, got %d", logs.Len())
-		}
-		if got := logs.All()[0].Message; got != "msg: [key val]" {
-			t.Errorf("message = %q, want the folded data", got)
-		}
+		Expect(logs.Len()).To(Equal(1))
+		Expect(logs.All()[0].Message).To(Equal("msg: [key val]"))
 	})
-}
+})
 
-func TestZapGormLoggerNilIsNoOp(t *testing.T) {
-	lg := newZapGormLogger(nil)
-	// Must not panic and must record nothing.
-	lg.Trace(context.Background(), time.Now(), func() (string, int64) { return "x", 0 }, errors.New("e"))
-	lg.Info(context.Background(), "x")
-	lg.Warn(context.Background(), "x")
-	lg.Error(context.Background(), "x")
-}
+var _ = Describe("nil zapGormLogger", func() {
+	It("is a no-op", func() {
+		lg := newZapGormLogger(nil)
+		// Must not panic and must record nothing.
+		lg.Trace(context.Background(), time.Now(), func() (string, int64) { return "x", 0 }, errors.New("e"))
+		lg.Info(context.Background(), "x")
+		lg.Warn(context.Background(), "x")
+		lg.Error(context.Background(), "x")
+	})
+})
 
-// TestOpenRoutesSQLThroughQueryLogger proves WithQueryLogger installs the
-// zap-backed logger on the gorm handle: opening a store (which migrates the
-// schema) must emit SQL entries into the buffer the logger writes to.
-func TestOpenRoutesSQLThroughQueryLogger(t *testing.T) {
-	var buf bytes.Buffer
-	core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&buf), zapcore.DebugLevel)
-	lg := zap.New(core)
+var _ = Describe("Open", func() {
+	// WithQueryLogger installs the zap-backed logger on the gorm handle:
+	// opening a store (which migrates the schema) must emit SQL entries into
+	// the buffer the logger writes to.
+	It("routes SQL through the query logger", func() {
+		var buf bytes.Buffer
+		core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&buf), zapcore.DebugLevel)
+		lg := zap.New(core)
 
-	d, err := Open(context.Background(), filepath.Join(t.TempDir(), "strangle.db"), WithQueryLogger(lg))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer d.Close()
+		d, err := Open(context.Background(), filepath.Join(GinkgoT().TempDir(), "strangle.db"), WithQueryLogger(lg))
+		Expect(err).ToNot(HaveOccurred())
+		defer d.Close()
 
-	out := buf.String()
-	if !strings.Contains(out, "CREATE TABLE") && !strings.Contains(out, "SELECT") {
-		t.Fatalf("expected SQL statements in the query log, got:\n%s", out)
-	}
-}
+		out := buf.String()
+		Expect(out).To(Or(ContainSubstring("CREATE TABLE"), ContainSubstring("SELECT")))
+	})
 
-// TestOpenIsSilentWithoutQueryLogger guards the default: a store opened without
-// a query logger must not log SQL (the legacy silent behavior tests rely on).
-func TestOpenIsSilentWithoutQueryLogger(t *testing.T) {
-	// A no-op component logger keeps Open's own messages quiet; the query
-	// logger is left unset so gorm falls back to its silent default.
-	var buf bytes.Buffer
-	core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&buf), zapcore.DebugLevel)
-	d, err := Open(context.Background(), filepath.Join(t.TempDir(), "strangle.db"), WithLogger(zap.New(core)))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer d.Close()
+	// A store opened without a query logger must not log SQL (the legacy
+	// silent behavior tests rely on).
+	It("is silent without a query logger", func() {
+		// A no-op component logger keeps Open's own messages quiet; the query
+		// logger is left unset so gorm falls back to its silent default.
+		var buf bytes.Buffer
+		core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&buf), zapcore.DebugLevel)
+		d, err := Open(context.Background(), filepath.Join(GinkgoT().TempDir(), "strangle.db"), WithLogger(zap.New(core)))
+		Expect(err).ToNot(HaveOccurred())
+		defer d.Close()
 
-	if got := strings.ToLower(buf.String()); strings.Contains(got, "create table") || strings.Contains(got, "select") {
-		t.Fatalf("expected no SQL in the component log when no query logger is set, got:\n%s", buf.String())
-	}
-}
+		got := strings.ToLower(buf.String())
+		Expect(got).ToNot(Or(ContainSubstring("create table"), ContainSubstring("select")))
+	})
+})

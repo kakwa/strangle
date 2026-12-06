@@ -4,285 +4,237 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strings"
-	"testing"
 	"time"
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/common/auth"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/model"
+	store "github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
 )
 
 // newTokenTestServer builds a server with DB-backed user and token stores.
-func newTokenTestServer(t *testing.T, d *store.DB) *api.Server {
+func newTokenTestServer(t GinkgoTInterface, d *store.DB) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
 	return api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "", zap.NewNop())
 }
 
-func TestTokensCRUDWithSession(t *testing.T) {
-	d := testutil.OpenDB(t, "server")
-	defer d.Close()
-	seedUser(t, d.Users(), "alice", "s3cret")
-	s := newTokenTestServer(t, d)
+var _ = Describe("Token CRUD With Session", func() {
+	It("creates, scopes, and revokes tokens while keeping the raw value out of listings", func() {
+		d := testutil.OpenDB(GinkgoT(), "server")
+		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
+		s := newTokenTestServer(GinkgoT(), d)
 
-	c := loginCookie(t, s, "alice", "s3cret")
-	h := map[string]string{"Cookie": c.String()}
-	base := "/api/v1/projects/home/tokens"
+		c := loginCookie(GinkgoT(), s, "alice", "s3cret")
+		h := map[string]string{"Cookie": c.String()}
+		base := "/api/v1/projects/home/tokens"
 
-	// Empty at first.
-	rec := getWith(t, s, base, h)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET %s = %d, want %d (body %s)", base, rec.Code, http.StatusOK, rec.Body.String())
-	}
-	list, _ := decodeList[*auth.Token](t, rec.Body.Bytes())
-	if len(list) != 0 {
-		t.Errorf("initial list = %v, want empty", list)
-	}
+		// Empty at first.
+		rec := getWith(GinkgoT(), s, base, h)
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		list, _ := decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
+		Expect(list).To(BeEmpty())
 
-	// Create returns the raw value exactly once, scoped to the URL.
-	rec = postJSON(t, s, base, `{"name":"ci"}`, h)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("POST %s = %d, want %d, body %s", base, rec.Code, http.StatusCreated, rec.Body.String())
-	}
-	var created struct {
-		Raw   string      `json:"raw"`
-		Token *auth.Token `json:"token"`
-	}
-	if err := json.NewDecoder(rec.Body).Decode(&created); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if !strings.HasPrefix(created.Raw, auth.TokenPrefix) {
-		t.Errorf("raw = %q, want %q prefix", created.Raw, auth.TokenPrefix)
-	}
-	if created.Token == nil || created.Token.Name != "ci" || created.Token.Project != "home" {
-		t.Errorf("token record = %+v, want ci scoped to home", created.Token)
-	}
+		// Create returns the raw value exactly once, scoped to the URL.
+		rec = postJSON(GinkgoT(), s, base, `{"name":"ci"}`, h)
+		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
+		var created struct {
+			Raw   string      `json:"raw"`
+			Token *auth.Token `json:"token"`
+		}
+		Expect(json.NewDecoder(rec.Body).Decode(&created)).To(Succeed())
+		Expect(created.Raw).To(HavePrefix(auth.TokenPrefix))
+		Expect(created.Token).ToNot(BeNil())
+		Expect(created.Token.Name).To(Equal("ci"))
+		Expect(created.Token.Project).To(Equal("home"))
 
-	// Duplicate names conflict within the same scope.
-	rec = postJSON(t, s, base, `{"name":"ci"}`, h)
-	if rec.Code != http.StatusConflict {
-		t.Errorf("duplicate POST = %d, want %d", rec.Code, http.StatusConflict)
-	}
+		// Duplicate names conflict within the same scope.
+		Expect(postJSON(GinkgoT(), s, base, `{"name":"ci"}`, h).Code).To(Equal(http.StatusConflict))
 
-	// The listing shows the stored record, never the raw value.
-	rec = getWith(t, s, base, h)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET after create = %d", rec.Code)
-	}
-	list, _ = decodeList[*auth.Token](t, rec.Body.Bytes())
-	if len(list) != 1 || list[0].Name != "ci" || list[0].Project != "home" {
-		t.Fatalf("list = %+v, want one scoped token named ci", list)
-	}
-	if strings.Contains(rec.Body.String(), created.Raw) {
-		t.Error("listing leaked the raw token value")
-	}
+		// The listing shows the stored record, never the raw value.
+		rec = getWith(GinkgoT(), s, base, h)
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		list, _ = decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
+		Expect(list).To(HaveLen(1))
+		Expect(list[0].Name).To(Equal("ci"))
+		Expect(list[0].Project).To(Equal("home"))
+		Expect(rec.Body.String()).ToNot(ContainSubstring(created.Raw))
 
-	// A token with the same name in another project is a different scope.
-	other := "/api/v1/projects/edge/tokens"
-	rec = postJSON(t, s, other, `{"name":"ci"}`, h)
-	if rec.Code != http.StatusCreated {
-		t.Errorf("POST %s = %d, want %d (body %s)", other, rec.Code, http.StatusCreated, rec.Body.String())
-	}
-	rec = getWith(t, s, other, h)
-	list, _ = decodeList[*auth.Token](t, rec.Body.Bytes())
-	if len(list) != 1 || list[0].Project != "edge" {
-		t.Errorf("edge tokens = %+v, want only the edge token", list)
-	}
+		// A token with the same name in another project is a different scope.
+		other := "/api/v1/projects/edge/tokens"
+		rec = postJSON(GinkgoT(), s, other, `{"name":"ci"}`, h)
+		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
+		rec = getWith(GinkgoT(), s, other, h)
+		list, _ = decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
+		Expect(list).To(HaveLen(1))
+		Expect(list[0].Project).To(Equal("edge"))
 
-	// Revoke both scoped tokens.
-	if rec := deleteWith(t, s, base+"/ci", h); rec.Code != http.StatusNoContent {
-		t.Fatalf("DELETE = %d, want %d", rec.Code, http.StatusNoContent)
-	}
-	if rec := deleteWith(t, s, base+"/ci", h); rec.Code != http.StatusNotFound {
-		t.Errorf("DELETE again = %d, want %d", rec.Code, http.StatusNotFound)
-	}
-	if rec := deleteWith(t, s, other+"/ci", h); rec.Code != http.StatusNoContent {
-		t.Errorf("DELETE edge token = %d, want %d", rec.Code, http.StatusNoContent)
-	}
-	rec = getWith(t, s, base, h)
-	list, _ = decodeList[*auth.Token](t, rec.Body.Bytes())
-	if len(list) != 0 {
-		t.Errorf("list after remove = %+v, want empty", list)
-	}
+		// Revoke both scoped tokens.
+		Expect(deleteWith(GinkgoT(), s, base+"/ci", h).Code).To(Equal(http.StatusNoContent))
+		Expect(deleteWith(GinkgoT(), s, base+"/ci", h).Code).To(Equal(http.StatusNotFound))
+		Expect(deleteWith(GinkgoT(), s, other+"/ci", h).Code).To(Equal(http.StatusNoContent))
+		rec = getWith(GinkgoT(), s, base, h)
+		list, _ = decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
+		Expect(list).To(BeEmpty())
 
-	// Bad input and unknown projects are rejected.
-	if rec := postJSON(t, s, base, `{not json`, h); rec.Code != http.StatusBadRequest {
-		t.Errorf("bad body = %d, want %d", rec.Code, http.StatusBadRequest)
-	}
-	if rec := getWith(t, s, "/api/v1/projects/nope/tokens", h); rec.Code != http.StatusNotFound {
-		t.Errorf("unknown project = %d, want %d", rec.Code, http.StatusNotFound)
-	}
-}
+		// Bad input and unknown projects are rejected.
+		Expect(postJSON(GinkgoT(), s, base, `{not json`, h).Code).To(Equal(http.StatusBadRequest))
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects/nope/tokens", h).Code).To(Equal(http.StatusNotFound))
+	})
+})
 
-func TestTokensRequireUser(t *testing.T) {
-	d := testutil.OpenDB(t, "server")
-	defer d.Close()
-	path := "/api/v1/projects/home/tokens"
+var _ = Describe("Token User Requirement", func() {
+	It("rejects anonymous requests and accepts a session", func() {
+		d := testutil.OpenDB(GinkgoT(), "server")
+		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
+		s := newTokenTestServer(GinkgoT(), d)
+		path := "/api/v1/projects/home/tokens"
 
-	// With users configured, unauthenticated requests are rejected by the
-	// auth middleware before the handler runs.
-	seedUser(t, d.Users(), "alice", "s3cret")
-	s := newTokenTestServer(t, d)
-	if rec := getWith(t, s, path, nil); rec.Code != http.StatusUnauthorized {
-		t.Errorf("GET tokens anonymous = %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
-	c := loginCookie(t, s, "alice", "s3cret")
-	if rec := getWith(t, s, path, map[string]string{"Cookie": c.String()}); rec.Code != http.StatusOK {
-		t.Errorf("GET tokens with session = %d, want %d", rec.Code, http.StatusOK)
-	}
-}
+		// With users configured, unauthenticated requests are rejected by the
+		// auth middleware before the handler runs.
+		Expect(getWith(GinkgoT(), s, path, nil).Code).To(Equal(http.StatusUnauthorized))
+		c := loginCookie(GinkgoT(), s, "alice", "s3cret")
+		Expect(getWith(GinkgoT(), s, path, map[string]string{"Cookie": c.String()}).Code).
+			To(Equal(http.StatusOK))
+	})
+})
 
-func TestTokenBearerIsScopedToItsProject(t *testing.T) {
-	d := testutil.OpenDB(t, "server")
-	defer d.Close()
-	seedUser(t, d.Users(), "alice", "s3cret")
-	seedRunAt(t, d, "home", "site", "web1", time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC))
-	s := newTokenTestServer(t, d)
+var _ = Describe("Token Bearer Project Scope", func() {
+	var (
+		d   *store.DB
+		s   *api.Server
+		raw string
+		h   map[string]string
+	)
 
-	raw, tok, err := d.Tokens().Create(context.Background(), "alice", "home", "cli", 0)
-	if err != nil {
-		t.Fatalf("Create() error: %v", err)
-	}
-	if tok.Project != "home" {
-		t.Fatalf("stored token = %+v, want home scope", tok)
-	}
+	BeforeEach(func() {
+		d = testutil.OpenDB(GinkgoT(), "server")
+		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
+		seedRunAt(GinkgoT(), d, "home", "site", "web1", time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC))
+		s = newTokenTestServer(GinkgoT(), d)
 
-	// The user token authenticates and the scope limits what can be read.
-	h := map[string]string{"Authorization": "Bearer " + raw}
-	if rec := getWith(t, s, "/api/v1/projects/home/hosts", h); rec.Code != http.StatusOK {
-		t.Errorf("GET home hosts with bearer = %d, want %d", rec.Code, http.StatusOK)
-	}
-	if rec := getWith(t, s, "/api/v1/projects/home/tokens", h); rec.Code != http.StatusOK {
-		t.Errorf("GET home tokens with bearer = %d, want %d", rec.Code, http.StatusOK)
-	}
-	rec := getWith(t, s, "/api/v1/projects", h)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET projects with bearer = %d, want %d (body %s)", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	projects, _ := decodeList[projectInfo](t, rec.Body.Bytes())
-	if len(projects) != 1 || projects[0].Name != "home" {
-		t.Errorf("visible projects = %+v, want only home", projects)
-	}
-	for _, path := range []string{
+		var err error
+		var tok *auth.Token
+		raw, tok, err = d.Tokens().Create(context.Background(), "alice", "home", "cli", 0)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(tok.Project).To(Equal("home"))
+		h = map[string]string{"Authorization": "Bearer " + raw}
+	})
+
+	It("authenticates with the user token and scopes reads to its project", func() {
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/hosts", h).Code).To(Equal(http.StatusOK))
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/tokens", h).Code).To(Equal(http.StatusOK))
+		rec := getWith(GinkgoT(), s, "/api/v1/projects", h)
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		projects, _ := decodeList[projectInfo](GinkgoT(), rec.Body.Bytes())
+		Expect(projects).To(HaveLen(1))
+		Expect(projects[0].Name).To(Equal("home"))
+	})
+
+	for _, p := range []string{
 		"/api/v1/projects/edge/hosts",
 		"/api/v1/projects/edge/tokens",
 		"/api/v1/projects/edge",
 	} {
-		if rec := getWith(t, s, path, h); rec.Code != http.StatusForbidden {
-			t.Errorf("GET %s with scoped bearer = %d, want %d", path, rec.Code, http.StatusForbidden)
-		}
+		It("denies access to "+p, func() {
+			Expect(getWith(GinkgoT(), s, p, h).Code).To(Equal(http.StatusForbidden))
+		})
 	}
 
-	// The webhook-style header also carries user tokens.
-	if rec := getWith(t, s, "/api/v1/projects/home/hosts", map[string]string{"X-Strangle-Token": raw}); rec.Code != http.StatusOK {
-		t.Errorf("GET home hosts with X-Strangle-Token = %d, want %d", rec.Code, http.StatusOK)
-	}
+	It("accepts the webhook-style X-Strangle-Token header", func() {
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/hosts",
+			map[string]string{"X-Strangle-Token": raw}).Code).To(Equal(http.StatusOK))
+	})
 
-	// /me remains session-only: a bearer token is not a UI login.
-	if rec := getWith(t, s, "/api/v1/me", h); rec.Code != http.StatusUnauthorized {
-		t.Errorf("GET /me with bearer = %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
+	It("keeps /me session-only: a bearer token is not a UI login", func() {
+		Expect(getWith(GinkgoT(), s, "/api/v1/me", h).Code).To(Equal(http.StatusUnauthorized))
+	})
 
-	// Wrong and revoked values do not authenticate.
-	if rec := getWith(t, s, "/api/v1/projects", map[string]string{"Authorization": "Bearer wrong"}); rec.Code != http.StatusUnauthorized {
-		t.Errorf("GET projects with wrong bearer = %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
-	if err := d.Tokens().Remove(context.Background(), "alice", "home", "cli"); err != nil {
-		t.Fatalf("Remove() error: %v", err)
-	}
-	if rec := getWith(t, s, "/api/v1/projects/home/hosts", h); rec.Code != http.StatusUnauthorized {
-		t.Errorf("GET home hosts with revoked bearer = %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
-}
+	It("rejects a wrong bearer value", func() {
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects",
+			map[string]string{"Authorization": "Bearer wrong"}).Code).To(Equal(http.StatusUnauthorized))
+	})
 
-func TestStaticTokenCannotManageTokens(t *testing.T) {
-	d := testutil.OpenDB(t, "server")
-	defer d.Close()
-	seedUser(t, d.Users(), "alice", "s3cret")
-	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
-	s := api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "sekrit", zap.NewNop())
+	It("rejects a revoked bearer value", func() {
+		Expect(d.Tokens().Remove(context.Background(), "alice", "home", "cli")).To(Succeed())
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/hosts", h).Code).To(Equal(http.StatusUnauthorized))
+	})
+})
 
-	path := "/api/v1/projects/home/tokens"
-	for _, h := range []map[string]string{
-		{"X-Strangle-Token": "sekrit"},
-		{"Authorization": "Bearer sekrit"},
+var _ = Describe("Static Token Token Management", func() {
+	var s *api.Server
+
+	BeforeEach(func() {
+		d := testutil.OpenDB(GinkgoT(), "server")
+		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
+		apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
+		s = api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "sekrit", zap.NewNop())
+	})
+
+	const path = "/api/v1/projects/home/tokens"
+	for _, tc := range []struct {
+		name string
+		h    map[string]string
+	}{
+		{"X-Strangle-Token header", map[string]string{"X-Strangle-Token": "sekrit"}},
+		{"Authorization header", map[string]string{"Authorization": "Bearer sekrit"}},
 	} {
-		if rec := getWith(t, s, path, h); rec.Code != http.StatusUnauthorized {
-			t.Errorf("GET tokens with static token = %d, want %d", rec.Code, http.StatusUnauthorized)
-		}
-		if rec := postJSON(t, s, path, `{"name":"x"}`, h); rec.Code != http.StatusUnauthorized {
-			t.Errorf("POST tokens with static token = %d, want %d", rec.Code, http.StatusUnauthorized)
-		}
+		It("rejects the static token via its "+tc.name, func() {
+			Expect(getWith(GinkgoT(), s, path, tc.h).Code).To(Equal(http.StatusUnauthorized))
+			Expect(postJSON(GinkgoT(), s, path, `{"name":"x"}`, tc.h).Code).To(Equal(http.StatusUnauthorized))
+		})
 	}
-}
+})
 
-func TestTokensNoUserIdentity(t *testing.T) {
-	// No users (auth off) but a token store exists: token management works
-	// with an ownerless token instead of requiring a user account.
-	d := testutil.OpenDB(t, "server")
-	defer d.Close()
-	s := newTokenTestServer(t, d)
-	path := "/api/v1/projects/home/tokens"
+var _ = Describe("Token Management Without User Identity", func() {
+	It("manages ownerless tokens when no users are configured", func() {
+		// No users (auth off) but a token store exists: token management works
+		// with an ownerless token instead of requiring a user account.
+		d := testutil.OpenDB(GinkgoT(), "server")
+		s := newTokenTestServer(GinkgoT(), d)
+		path := "/api/v1/projects/home/tokens"
 
-	if rec := getWith(t, s, path, nil); rec.Code != http.StatusOK {
-		t.Errorf("GET tokens anonymous = %d, want %d", rec.Code, http.StatusOK)
-	}
-	if rec := postJSON(t, s, path, `{"name":"x"}`, nil); rec.Code != http.StatusCreated {
-		t.Errorf("POST tokens anonymous = %d, want %d", rec.Code, http.StatusCreated)
-	}
-	if rec := deleteWith(t, s, path+"/x", nil); rec.Code != http.StatusNoContent {
-		t.Errorf("DELETE token anonymous = %d, want %d", rec.Code, http.StatusNoContent)
-	}
-}
+		Expect(getWith(GinkgoT(), s, path, nil).Code).To(Equal(http.StatusOK))
+		Expect(postJSON(GinkgoT(), s, path, `{"name":"x"}`, nil).Code).To(Equal(http.StatusCreated))
+		Expect(deleteWith(GinkgoT(), s, path+"/x", nil).Code).To(Equal(http.StatusNoContent))
+	})
+})
 
-func TestTokensWithAuthDisabled(t *testing.T) {
-	// auth_disable keeps the API open even with accounts present, so token
-	// management no longer needs a session or user token.
-	d := testutil.OpenDB(t, "auth-disabled")
-	defer d.Close()
-	seedUser(t, d.Users(), "alice", "s3cret")
-	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
-	s := api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "", zap.NewNop(),
-		api.WithAuthDisabled())
+var _ = Describe("Token Management With Auth Disabled", func() {
+	It("manages tokens anonymously under auth_disable", func() {
+		// auth_disable keeps the API open even with accounts present, so token
+		// management no longer needs a session or user token.
+		d := testutil.OpenDB(GinkgoT(), "auth-disabled")
+		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
+		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
+		s := api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "", zap.NewNop(),
+			api.WithAuthDisabled())
 
-	path := "/api/v1/projects/home/tokens"
-	if rec := doGet(t, s, "/api/v1/me"); rec.Code != http.StatusOK {
-		t.Errorf("GET me with auth disabled = %d, want %d", rec.Code, http.StatusOK)
-	}
-	if rec := postJSON(t, s, path, `{"name":"ci"}`, nil); rec.Code != http.StatusCreated {
-		t.Fatalf("POST tokens with auth disabled = %d, want %d (body %s)",
-			rec.Code, http.StatusCreated, rec.Body.String())
-	}
-	rec := getWith(t, s, path, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET tokens with auth disabled = %d, want %d", rec.Code, http.StatusOK)
-	}
-	list, _ := decodeList[*auth.Token](t, rec.Body.Bytes())
-	if len(list) != 1 || list[0].Name != "ci" {
-		t.Fatalf("list = %+v, want one token named ci", list)
-	}
-	if rec := deleteWith(t, s, path+"/ci", nil); rec.Code != http.StatusNoContent {
-		t.Errorf("DELETE token with auth disabled = %d, want %d", rec.Code, http.StatusNoContent)
-	}
-}
+		Expect(doGet(GinkgoT(), s, "/api/v1/me").Code).To(Equal(http.StatusOK))
+		path := "/api/v1/projects/home/tokens"
+		Expect(postJSON(GinkgoT(), s, path, `{"name":"ci"}`, nil).Code).To(Equal(http.StatusCreated))
+		rec := getWith(GinkgoT(), s, path, nil)
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		list, _ := decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
+		Expect(list).To(HaveLen(1))
+		Expect(list[0].Name).To(Equal("ci"))
+		Expect(deleteWith(GinkgoT(), s, path+"/ci", nil).Code).To(Equal(http.StatusNoContent))
+	})
+})
 
-func TestTokensWithoutStore(t *testing.T) {
-	// No users, no tokens: auth is off, the endpoints report that token
-	// storage is unavailable instead of panicking.
-	s := newTestServer(t)
-	path := "/api/v1/projects/home/tokens"
+var _ = Describe("Token Management Without Store", func() {
+	It("reports token storage as unavailable instead of panicking", func() {
+		// No users, no tokens: auth is off, the endpoints report that token
+		// storage is unavailable instead of panicking.
+		s := newTestServer(GinkgoT())
+		path := "/api/v1/projects/home/tokens"
 
-	if rec := getWith(t, s, path, nil); rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("GET tokens without store = %d, want %d", rec.Code, http.StatusServiceUnavailable)
-	}
-	if rec := postJSON(t, s, path, `{"name":"x"}`, nil); rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("POST tokens without store = %d, want %d", rec.Code, http.StatusServiceUnavailable)
-	}
-	if rec := deleteWith(t, s, path+"/x", nil); rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("DELETE token without store = %d, want %d", rec.Code, http.StatusServiceUnavailable)
-	}
-}
+		Expect(getWith(GinkgoT(), s, path, nil).Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(postJSON(GinkgoT(), s, path, `{"name":"x"}`, nil).Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(deleteWith(GinkgoT(), s, path+"/x", nil).Code).To(Equal(http.StatusServiceUnavailable))
+	})
+})

@@ -156,11 +156,11 @@ func (c *LDAPClient) bindService(ctx context.Context, conn *ldap.Conn) error {
 func (c *LDAPClient) findUser(ctx context.Context, conn *ldap.Conn, username string) (string, error) {
 	filter := strings.ReplaceAll(c.cfg.UserFilter, "%s", ldap.EscapeFilter(username))
 	req := &ldap.SearchRequest{
-		BaseDN:       c.cfg.BaseDN,
-		Scope:        ldap.ScopeWholeSubtree,
-		Filter:       filter,
-		Attributes:   []string{"dn"},
-		SizeLimit:    1,
+		BaseDN:     c.cfg.BaseDN,
+		Scope:      ldap.ScopeWholeSubtree,
+		Filter:     filter,
+		Attributes: []string{"dn"},
+		SizeLimit:  1,
 	}
 	res, err := c.search(ctx, conn, req)
 	if err != nil {
@@ -178,10 +178,10 @@ func (c *LDAPClient) groupsFor(ctx context.Context, conn *ldap.Conn, userDN stri
 	}
 	filter := fmt.Sprintf("(%s=%s)", c.cfg.GroupUserAttr, ldap.EscapeFilter(userDN))
 	req := &ldap.SearchRequest{
-		BaseDN:       c.cfg.GroupBaseDN,
-		Scope:        ldap.ScopeWholeSubtree,
-		Filter:       filter,
-		Attributes:   []string{"cn"},
+		BaseDN:     c.cfg.GroupBaseDN,
+		Scope:      ldap.ScopeWholeSubtree,
+		Filter:     filter,
+		Attributes: []string{"cn"},
 	}
 	res, err := c.search(ctx, conn, req)
 	if err != nil {

@@ -3,12 +3,13 @@ package testutil
 import (
 	"encoding/json"
 	"reflect"
-	"testing"
+
+	"github.com/onsi/ginkgo/v2"
 )
 
 // AssertJSONEqual reports to t a failure when got and want are not
 // semantically equal as JSON documents.
-func AssertJSONEqual(t *testing.T, got, want []byte) {
+func AssertJSONEqual(t ginkgo.GinkgoTInterface, got, want []byte) {
 	t.Helper()
 	if !JSONEqual(got, want) {
 		t.Errorf("JSON documents differ\ngot:  %s\nwant: %s", got, want)

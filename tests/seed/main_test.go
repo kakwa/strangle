@@ -4,13 +4,20 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 
 	"github.com/kakwa/strangle/common/auth"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
+
+func TestSeed(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Seed Suite")
+}
 
 type datasetCounts struct {
 	projects int
@@ -78,145 +85,115 @@ func testOptions() options {
 	}
 }
 
-func TestPlanShapeAndDeterminism(t *testing.T) {
-	o := testOptions()
-	if err := o.validate(); err != nil {
-		t.Fatalf("validate: %v", err)
-	}
-	specs := plan(o)
-	if got := len(specs); got < o.ProjectsMin || got > o.ProjectsMax {
-		t.Fatalf("projects = %d, want between %d and %d", got, o.ProjectsMin, o.ProjectsMax)
-	}
-	seen := map[string]struct{}{}
-	for _, coll := range specs {
-		if _, dup := seen[coll.Name]; dup {
-			t.Fatalf("duplicate project name %q in plan", coll.Name)
-		}
-		seen[coll.Name] = struct{}{}
-		if len(coll.Playbooks) < o.PlaybooksMin || len(coll.Playbooks) > o.PlaybooksMax {
-			t.Errorf("%s playbooks = %d, want [%d,%d]", coll.Name, len(coll.Playbooks), o.PlaybooksMin, o.PlaybooksMax)
-		}
-		if len(coll.Hosts) < o.HostsMin || len(coll.Hosts) > o.HostsMax {
-			t.Errorf("%s hosts = %d, want [%d,%d]", coll.Name, len(coll.Hosts), o.HostsMin, o.HostsMax)
-		}
-	}
-	if got := len(specs[0].Hosts); got != o.HostsMin {
-		t.Errorf("smallest project hosts = %d, want %d", got, o.HostsMin)
-	}
-	if got := len(specs[len(specs)-1].Hosts); got != o.HostsMax {
-		t.Errorf("largest project hosts = %d, want %d", got, o.HostsMax)
-	}
-	if again := plan(o); !reflect.DeepEqual(specs, again) {
-		t.Error("plan is not reproducible with the same seed")
-	}
-	o2 := o
-	o2.Seed++
-	if other := plan(o2); reflect.DeepEqual(specs, other) {
-		t.Error("different seeds produced the same plan")
-	}
-}
+var _ = Describe("Plan", func() {
+	It("keeps the number of projects within the requested range", func() {
+		o := testOptions()
+		Expect(o.validate()).To(Succeed())
+		specs := plan(o)
+		Expect(len(specs)).To(BeNumerically(">=", o.ProjectsMin))
+		Expect(len(specs)).To(BeNumerically("<=", o.ProjectsMax))
+	})
 
-func TestSeedEmitsLoadableConfig(t *testing.T) {
-	ctx := context.Background()
-	o := testOptions()
-	o.DSN = filepath.Join(t.TempDir(), "seed.db")
-	o.ConfigDir = filepath.Join(t.TempDir(), "config")
-	o.ProjectsMin, o.ProjectsMax = 2, 2
-	o.PlaybooksMin, o.PlaybooksMax = 2, 2
-	o.HostsMin, o.HostsMax = 5, 5
-	o.RunsMin, o.RunsMax = 1, 1
-
-	if err := seed(ctx, o); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	conf, err := cfg.Load(filepath.Join(o.ConfigDir, "server.yml"), filepath.Join(o.ConfigDir, "project.yml"))
-	if err != nil {
-		t.Fatalf("load generated config: %v", err)
-	}
-	if conf.Server.Database.DSN != o.DSN {
-		t.Errorf("server DSN = %q, want %q", conf.Server.Database.DSN, o.DSN)
-	}
-	if conf.Server.Schedule != "@every 87600h" {
-		t.Errorf("server schedule = %q, want the no-op schedule", conf.Server.Schedule)
-	}
-
-	specs := plan(o)
-	if len(conf.Projects) != len(specs) {
-		t.Fatalf("projects = %d, want %d", len(conf.Projects), len(specs))
-	}
-	byName := make(map[string]projectSpec, len(specs))
-	for _, s := range specs {
-		byName[s.Name] = s
-	}
-	for _, got := range conf.Projects {
-		want, ok := byName[got.Name]
-		if !ok {
-			t.Errorf("unexpected project %q", got.Name)
-			continue
+	It("generates unique project names with playbooks and hosts in range", func() {
+		o := testOptions()
+		Expect(o.validate()).To(Succeed())
+		specs := plan(o)
+		seen := map[string]struct{}{}
+		for _, coll := range specs {
+			Expect(seen).NotTo(HaveKey(coll.Name), "duplicate project name %q in plan", coll.Name)
+			seen[coll.Name] = struct{}{}
+			Expect(len(coll.Playbooks)).To(BeNumerically(">=", o.PlaybooksMin))
+			Expect(len(coll.Playbooks)).To(BeNumerically("<=", o.PlaybooksMax))
+			Expect(len(coll.Hosts)).To(BeNumerically(">=", o.HostsMin))
+			Expect(len(coll.Hosts)).To(BeNumerically("<=", o.HostsMax))
 		}
-		if len(got.Playbooks) != len(want.Playbooks) {
-			t.Errorf("project %q playbooks = %d, want %d", got.Name, len(got.Playbooks), len(want.Playbooks))
-			continue
+	})
+
+	It("keeps both ends of the host range in every plan", func() {
+		o := testOptions()
+		Expect(o.validate()).To(Succeed())
+		specs := plan(o)
+		Expect(len(specs[0].Hosts)).To(Equal(o.HostsMin))
+		Expect(len(specs[len(specs)-1].Hosts)).To(Equal(o.HostsMax))
+	})
+
+	It("is reproducible for a fixed seed and different for another seed", func() {
+		o := testOptions()
+		Expect(o.validate()).To(Succeed())
+		specs := plan(o)
+		Expect(plan(o)).To(Equal(specs))
+		o.Seed++
+		Expect(plan(o)).ToNot(Equal(specs))
+	})
+})
+
+var _ = Describe("Seed", func() {
+	It("writes a loadable server and project config that mirrors the plan", func() {
+		ctx := context.Background()
+		o := testOptions()
+		o.DSN = filepath.Join(GinkgoT().TempDir(), "seed.db")
+		o.ConfigDir = filepath.Join(GinkgoT().TempDir(), "config")
+		o.ProjectsMin, o.ProjectsMax = 2, 2
+		o.PlaybooksMin, o.PlaybooksMax = 2, 2
+		o.HostsMin, o.HostsMax = 5, 5
+		o.RunsMin, o.RunsMax = 1, 1
+
+		Expect(seed(ctx, o)).To(Succeed())
+		conf, err := cfg.Load(filepath.Join(o.ConfigDir, "server.yml"), filepath.Join(o.ConfigDir, "project.yml"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(conf.Server.Database.DSN).To(Equal(o.DSN))
+		Expect(conf.Server.Schedule).To(Equal("@every 87600h"))
+
+		specs := plan(o)
+		Expect(conf.Projects).To(HaveLen(len(specs)))
+		byName := make(map[string]projectSpec, len(specs))
+		for _, s := range specs {
+			byName[s.Name] = s
 		}
-		for i, pb := range got.Playbooks {
-			if pb.Name != want.Playbooks[i].Name {
-				t.Errorf("project %q playbook %d = %q, want %q", got.Name, i, pb.Name, want.Playbooks[i].Name)
+		for _, got := range conf.Projects {
+			want, ok := byName[got.Name]
+			Expect(ok).To(BeTrue(), "unexpected project %q", got.Name)
+			Expect(got.Playbooks).To(HaveLen(len(want.Playbooks)), "project %q", got.Name)
+			for i, pb := range got.Playbooks {
+				Expect(pb.Name).To(Equal(want.Playbooks[i].Name), "project %q playbook %d", got.Name, i)
+				Expect(pb.Schedule).To(Equal("@every 87600h"), "project %q playbook %q", got.Name, pb.Name)
 			}
-			if pb.Schedule != "@every 87600h" {
-				t.Errorf("project %q playbook %q schedule = %q, want the no-op schedule", got.Name, pb.Name, pb.Schedule)
+			for _, pb := range got.Playbooks {
+				_, statErr := os.Stat(filepath.Join(got.Path, pb.Playbook))
+				Expect(statErr).NotTo(HaveOccurred(), "generated playbook %s/%s", got.Name, pb.Playbook)
 			}
 		}
-		for _, pb := range got.Playbooks {
-			if _, err := os.Stat(filepath.Join(got.Path, pb.Playbook)); err != nil {
-				t.Errorf("generated playbook %s/%s: %v", got.Name, pb.Playbook, err)
-			}
+	})
+
+	It("populates the store with the planned dataset, runs and users", func() {
+		ctx := context.Background()
+		o := testOptions()
+		o.DSN = filepath.Join(GinkgoT().TempDir(), "seed.db")
+		o.ProjectsMin, o.ProjectsMax = 5, 5
+		o.PlaybooksMin, o.PlaybooksMax = 1, 1
+		o.HostsMin, o.HostsMax = 5, 5
+		o.RunsMin, o.RunsMax = 2, 2
+		o.FailureRate = 0 // only the forced first failure should fail
+
+		Expect(seed(ctx, o)).To(Succeed())
+
+		data, err := openAndList(ctx, o.DSN)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(data.projects).To(Equal(5))
+		Expect(data.hosts).To(Equal(25))
+		Expect(data.runs).To(Equal(10))
+		Expect(data.failed).To(BeNumerically(">=", 1))
+		Expect(data.failed).To(BeNumerically("<", data.runs))
+
+		Expect(data.grants).To(HaveLen(3))
+		for _, name := range []string{"admin", "one", "two"} {
+			Expect(data.passwords[name]).To(BeTrue(), "user %q password is not its login", name)
 		}
-	}
-}
-
-func TestSeedPopulatesStore(t *testing.T) {
-	ctx := context.Background()
-	o := testOptions()
-	o.DSN = filepath.Join(t.TempDir(), "seed.db")
-	o.ProjectsMin, o.ProjectsMax = 5, 5
-	o.PlaybooksMin, o.PlaybooksMax = 1, 1
-	o.HostsMin, o.HostsMax = 5, 5
-	o.RunsMin, o.RunsMax = 2, 2
-	o.FailureRate = 0 // only the forced first failure should fail
-
-	if err := seed(ctx, o); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-
-	data, err := openAndList(ctx, o.DSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if data.projects != 5 || data.hosts != 25 {
-		t.Errorf("dataset = %+v, want 5 projects, 25 hosts", data)
-	}
-	if data.runs != 10 || data.failed < 1 {
-		t.Errorf("dataset = %+v, want 10 runs with at least 1 failure", data)
-	}
-	if data.failed >= data.runs {
-		t.Errorf("dataset = %+v, want some successful runs too", data)
-	}
-
-	if len(data.grants) != 3 {
-		t.Fatalf("users = %d, want 3 (%v)", len(data.grants), data.grants)
-	}
-	for _, name := range []string{"admin", "one", "two"} {
-		if !data.passwords[name] {
-			t.Errorf("user %q password is not its login", name)
+		checkGrants := func(user string, want map[string]int) {
+			Expect(data.grants[user]).To(Equal(want), "user %q grants", user)
 		}
-	}
-	checkGrants := func(user string, want map[string]int) {
-		t.Helper()
-		if got := data.grants[user]; !reflect.DeepEqual(got, want) {
-			t.Errorf("user %q grants = %v, want %v", user, got, want)
-		}
-	}
-	checkGrants("admin", map[string]int{"c01": 1, "c02": 1, "c03": 1, "c04": 1, "c05": 1})
-	checkGrants("one", map[string]int{"c01": 1})
-	checkGrants("two", map[string]int{"c01": 1, "c02": 1})
-}
+		checkGrants("admin", map[string]int{"c01": 1, "c02": 1, "c03": 1, "c04": 1, "c05": 1})
+		checkGrants("one", map[string]int{"c01": 1})
+		checkGrants("two", map[string]int{"c01": 1, "c02": 1})
+	})
+})

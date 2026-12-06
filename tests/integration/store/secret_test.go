@@ -4,350 +4,244 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"strconv"
-	"testing"
 	"time"
 
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 // seedProject makes one project row and returns its ID.
-func seedProject(t *testing.T, d *store.DB, name string) uint64 {
+func seedProject(t GinkgoTInterface, d *store.DB, name string) uint64 {
 	t.Helper()
-	if err := d.SyncProjects(context.Background(), []cfg.ProjectConfig{{
+	Expect(d.SyncProjects(context.Background(), []cfg.ProjectConfig{{
 		Name: name, Path: "/tmp/" + name,
-	}}); err != nil {
-		t.Fatalf("SyncProjects: %v", err)
-	}
+	}})).To(Succeed())
 	id, err := d.ProjectID(context.Background(), name)
-	if err != nil {
-		t.Fatalf("ProjectID: %v", err)
-	}
+	Expect(err).ToNot(HaveOccurred())
 	return id
 }
 
-func TestSecretCRUD(t *testing.T) {
-	ctx := context.Background()
-	d, _ := openTestDB(t)
-	defer d.Close()
+var _ = Describe("Secrets", func() {
+	It("adds, reads, updates and deletes a secret", func() {
+		ctx := context.Background()
+		d, _ := openTestDB(GinkgoT())
+		defer d.Close()
 
-	home := seedProject(t, d, "home")
+		home := seedProject(GinkgoT(), d, "home")
 
-	// Empty at first.
-	list, err := d.ListSecrets(ctx, home)
-	if err != nil {
-		t.Fatalf("ListSecrets() error: %v", err)
-	}
-	if len(list) != 0 {
-		t.Fatalf("ListSecrets() = %+v, want empty", list)
-	}
+		// Empty at first.
+		list, err := d.ListSecrets(ctx, home)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(list).To(BeEmpty())
 
-	// Add stores the value and fills the timestamps.
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_creds", Value: "hunter2"}); err != nil {
-		t.Fatalf("AddSecret() error: %v", err)
-	}
-	secret, err := d.Secret(ctx, home, "db_creds")
-	if err != nil {
-		t.Fatalf("Secret() error: %v", err)
-	}
-	if secret.Value != "hunter2" || secret.UpdatedAt.IsZero() {
-		t.Errorf("Secret() = %+v", secret)
-	}
+		// Add stores the value and fills the timestamps.
+		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_creds", Value: "hunter2"})).To(Succeed())
+		secret, err := d.Secret(ctx, home, "db_creds")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(secret.Value).To(Equal("hunter2"))
+		Expect(secret.UpdatedAt).ToNot(BeZero())
 
-	// A duplicate name within the same project fails; validation rejects a
-	// missing project or value.
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_creds", Value: "other"}); !errors.Is(err, store.ErrSecretExists) {
-		t.Errorf("AddSecret(duplicate) error = %v, want store.ErrSecretExists", err)
-	}
-	if err := d.AddSecret(ctx, store.SecretRecord{Name: "x", Value: "v"}); err == nil {
-		t.Error("AddSecret() without a project must fail")
-	}
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "x", Value: ""}); err == nil {
-		t.Error("AddSecret() with an empty value must fail")
-	}
+		// A duplicate name within the same project fails; validation rejects a
+		// missing project or value.
+		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_creds", Value: "other"})).
+			To(MatchError(errors.Is, store.ErrSecretExists))
+		Expect(d.AddSecret(ctx, store.SecretRecord{Name: "x", Value: "v"})).To(HaveOccurred())
+		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "x", Value: ""})).To(HaveOccurred())
 
-	// Unknown secrets are ErrNotFound.
-	if _, err := d.Secret(ctx, home, "nope"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("Secret(unknown) error = %v, want store.ErrNotFound", err)
-	}
-	if _, err := d.UpdateSecret(ctx, home, "nope", "v"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("UpdateSecret(unknown) error = %v, want store.ErrNotFound", err)
-	}
-	if err := d.DeleteSecret(ctx, home, "nope"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("DeleteSecret(unknown) error = %v, want store.ErrNotFound", err)
-	}
+		// Unknown secrets are ErrNotFound.
+		_, err = d.Secret(ctx, home, "nope")
+		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		_, err = d.UpdateSecret(ctx, home, "nope", "v")
+		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(d.DeleteSecret(ctx, home, "nope")).To(MatchError(errors.Is, store.ErrNotFound))
 
-	// Update replaces the value and refreshes the timestamp.
-	rotated, err := d.UpdateSecret(ctx, home, "db_creds", "s3cr3t-v2")
-	if err != nil {
-		t.Fatalf("UpdateSecret() error: %v", err)
-	}
-	if rotated.Value != "s3cr3t-v2" || rotated.ID != secret.ID {
-		t.Errorf("UpdateSecret() = %+v, want the same row with the new value", rotated)
-	}
-	if _, err := d.UpdateSecret(ctx, home, "db_creds", ""); err == nil {
-		t.Error("UpdateSecret() with an empty value must fail")
-	}
+		// Update replaces the value and refreshes the timestamp.
+		rotated, err := d.UpdateSecret(ctx, home, "db_creds", "s3cr3t-v2")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rotated.Value).To(Equal("s3cr3t-v2"))
+		Expect(rotated.ID).To(Equal(secret.ID))
+		Expect(d.UpdateSecret(ctx, home, "db_creds", "")).To(HaveOccurred())
 
-	// Delete removes the row.
-	if err := d.DeleteSecret(ctx, home, "db_creds"); err != nil {
-		t.Fatalf("DeleteSecret() error: %v", err)
-	}
-	if err := d.DeleteSecret(ctx, home, "db_creds"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("DeleteSecret() twice error = %v, want store.ErrNotFound", err)
-	}
-	if list, err := d.ListSecrets(ctx, home); err != nil || len(list) != 0 {
-		t.Errorf("ListSecrets() after delete = %+v, %v; want empty", list, err)
-	}
-}
+		// Delete removes the row.
+		Expect(d.DeleteSecret(ctx, home, "db_creds")).To(Succeed())
+		Expect(d.DeleteSecret(ctx, home, "db_creds")).To(MatchError(errors.Is, store.ErrNotFound))
+		list, err = d.ListSecrets(ctx, home)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(list).To(BeEmpty())
+	})
 
-// TestSecretScoping checks that the project is part of a secret's identity:
-// names may be reused across projects, and lookups only see their own
-// project's secrets.
-func TestSecretScoping(t *testing.T) {
-	ctx := context.Background()
-	d, _ := openTestDB(t)
-	defer d.Close()
+	// TestSecretScoping checks that the project is part of a secret's identity:
+	// names may be reused across projects, and lookups only see their own
+	// project's secrets.
+	It("scopes secrets by project", func() {
+		ctx := context.Background()
+		d, _ := openTestDB(GinkgoT())
+		defer d.Close()
 
-	// SyncProjects replaces the projects table, so both projects go in one call.
-	if err := d.SyncProjects(ctx, []cfg.ProjectConfig{
-		{Name: "home", Path: "/tmp/home"},
-		{Name: "edge", Path: "/tmp/edge"},
-	}); err != nil {
-		t.Fatalf("SyncProjects: %v", err)
-	}
-	home, err := d.ProjectID(ctx, "home")
-	if err != nil {
-		t.Fatalf("ProjectID(home): %v", err)
-	}
-	edge, err := d.ProjectID(ctx, "edge")
-	if err != nil {
-		t.Fatalf("ProjectID(edge): %v", err)
-	}
+		// SyncProjects replaces the projects table, so both projects go in one call.
+		Expect(d.SyncProjects(ctx, []cfg.ProjectConfig{
+			{Name: "home", Path: "/tmp/home"},
+			{Name: "edge", Path: "/tmp/edge"},
+		})).To(Succeed())
+		home, err := d.ProjectID(ctx, "home")
+		Expect(err).ToNot(HaveOccurred())
+		edge, err := d.ProjectID(ctx, "edge")
+		Expect(err).ToNot(HaveOccurred())
 
-	for _, project := range []uint64{home, edge} {
-		if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: project, Name: "db_creds", Value: "shared-name"}); err != nil {
-			t.Fatalf("AddSecret(%d) error: %v", project, err)
+		for _, project := range []uint64{home, edge} {
+			Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: project, Name: "db_creds", Value: "shared-name"})).To(Succeed())
 		}
-	}
 
-	// Each project sees exactly its own secret, with its own value.
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_creds", Value: "dup"}); !errors.Is(err, store.ErrSecretExists) {
-		t.Errorf("AddSecret(duplicate in home) error = %v, want store.ErrSecretExists", err)
-	}
-	if _, err := d.Secret(ctx, home, "edge_only"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("Secret(edge_only in home) error = %v, want store.ErrNotFound", err)
-	}
+		// Each project sees exactly its own secret, with its own value.
+		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_creds", Value: "dup"})).
+			To(MatchError(errors.Is, store.ErrSecretExists))
+		_, err = d.Secret(ctx, home, "edge_only")
+		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
 
-	if err := d.DeleteSecret(ctx, home, "db_creds"); err != nil {
-		t.Fatalf("DeleteSecret(home) error: %v", err)
-	}
-	if _, err := d.Secret(ctx, edge, "db_creds"); err != nil {
-		t.Errorf("edge secret must survive removing home's: %v", err)
-	}
+		Expect(d.DeleteSecret(ctx, home, "db_creds")).To(Succeed())
+		_, err = d.Secret(ctx, edge, "db_creds")
+		Expect(err).ToNot(HaveOccurred())
 
-	// List orders by name within the project.
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: edge, Name: "aaa", Value: "1"}); err != nil {
-		t.Fatalf("AddSecret(aaa) error: %v", err)
-	}
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: edge, Name: "zzz", Value: "2"}); err != nil {
-		t.Fatalf("AddSecret(zzz) error: %v", err)
-	}
-	list, err := d.ListSecrets(ctx, edge)
-	if err != nil {
-		t.Fatalf("ListSecrets(edge) error: %v", err)
-	}
-	if len(list) != 3 || list[0].Name != "aaa" || list[2].Name != "zzz" {
-		t.Errorf("ListSecrets(edge) = %+v, want aaa, db_creds, zzz in name order", list)
-	}
-}
+		// List orders by name within the project.
+		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: edge, Name: "aaa", Value: "1"})).To(Succeed())
+		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: edge, Name: "zzz", Value: "2"})).To(Succeed())
+		list, err := d.ListSecrets(ctx, edge)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(list).To(HaveLen(3))
+		Expect(list[0].Name).To(Equal("aaa"))
+		Expect(list[2].Name).To(Equal("zzz"))
+	})
 
-// TestSecretOldValueHistory checks the __old_values__ companion: every
-// rotation pushes the previous value, the history keeps the last
-// store.MaxOldValues entries (oldest evicted), and the companion is store-
-// internal: not listed, not manageable, and removed with the secret.
-func TestSecretOldValueHistory(t *testing.T) {
-	ctx := context.Background()
-	d, _ := openTestDB(t)
-	defer d.Close()
+	// TestSecretOldValueHistory checks the __old_values__ companion: every
+	// rotation pushes the previous value, the history keeps the last
+	// store.MaxOldValues entries (oldest evicted), and the companion is store-
+	// internal: not listed, not manageable, and removed with the secret.
+	It("keeps a bounded history of old values in an internal companion", func() {
+		ctx := context.Background()
+		d, _ := openTestDB(GinkgoT())
+		defer d.Close()
 
-	home := seedProject(t, d, "home")
-	companion := store.OldValuesName("db_password")
+		home := seedProject(GinkgoT(), d, "home")
+		companion := store.OldValuesName("db_password")
 
-	readHistory := func() []string {
-		t.Helper()
-		secret, err := d.Secret(ctx, home, companion)
-		if err != nil {
-			t.Fatalf("Secret(%s) error: %v", companion, err)
+		readHistory := func() []string {
+			GinkgoT().Helper()
+			secret, err := d.Secret(ctx, home, companion)
+			Expect(err).ToNot(HaveOccurred())
+			var values []string
+			Expect(json.Unmarshal([]byte(secret.Value), &values)).To(Succeed())
+			return values
 		}
-		var values []string
-		if err := json.Unmarshal([]byte(secret.Value), &values); err != nil {
-			t.Fatalf("companion value %q is not a JSON array: %v", secret.Value, err)
+
+		// No history until the first rotation.
+		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_password", Value: "oldpwd"})).To(Succeed())
+		_, err := d.Secret(ctx, home, companion)
+		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+
+		// Each rotation pushes the previous value, oldest evicted first.
+		_, err = d.UpdateSecret(ctx, home, "db_password", "new_password")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(readHistory()).To(Equal([]string{"oldpwd"}))
+		for i := 2; i <= 13; i++ {
+			_, err := d.UpdateSecret(ctx, home, "db_password", "v"+strconv.Itoa(i))
+			Expect(err).ToNot(HaveOccurred())
 		}
-		return values
-	}
-
-	// No history until the first rotation.
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_password", Value: "oldpwd"}); err != nil {
-		t.Fatalf("AddSecret() error: %v", err)
-	}
-	if _, err := d.Secret(ctx, home, companion); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("companion before rotation: want ErrNotFound, got %v", err)
-	}
-
-	// Each rotation pushes the previous value, oldest evicted first.
-	if _, err := d.UpdateSecret(ctx, home, "db_password", "new_password"); err != nil {
-		t.Fatalf("UpdateSecret() error: %v", err)
-	}
-	if got := readHistory(); !reflect.DeepEqual(got, []string{"oldpwd"}) {
-		t.Errorf("history after first rotation = %v, want [oldpwd]", got)
-	}
-	for i := 2; i <= 13; i++ {
-		if _, err := d.UpdateSecret(ctx, home, "db_password", "v"+strconv.Itoa(i)); err != nil {
-			t.Fatalf("UpdateSecret(v%d) error: %v", i, err)
+		want := []string{}
+		for i := 3; i <= 12; i++ {
+			want = append(want, "v"+strconv.Itoa(i))
 		}
-	}
-	want := []string{}
-	for i := 3; i <= 12; i++ {
-		want = append(want, "v"+strconv.Itoa(i))
-	}
-	if got := readHistory(); !reflect.DeepEqual(got, want) {
-		t.Errorf("history after 13 rotations = %v, want %v (last %d, oldest evicted)", got, want, store.MaxOldValues)
-	}
-	if secret, err := d.Secret(ctx, home, "db_password"); err != nil || secret.Value != "v13" {
-		t.Errorf("Secret(db_password) = %+v, %v; want value v13", secret, err)
-	}
+		Expect(readHistory()).To(Equal(want))
+		secret, err := d.Secret(ctx, home, "db_password")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(secret.Value).To(Equal("v13"))
 
-	// Rotating to the same value does not add a history entry.
-	if _, err := d.UpdateSecret(ctx, home, "db_password", "v13"); err != nil {
-		t.Fatalf("UpdateSecret(same value) error: %v", err)
-	}
-	if got := readHistory(); !reflect.DeepEqual(got, want) {
-		t.Errorf("history after a no-op rotation = %v, want unchanged %v", got, want)
-	}
+		// Rotating to the same value does not add a history entry.
+		_, err = d.UpdateSecret(ctx, home, "db_password", "v13")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(readHistory()).To(Equal(want))
 
-	// The companion is store-internal: not listed, not manageable.
-	list, err := d.ListSecrets(ctx, home)
-	if err != nil {
-		t.Fatalf("ListSecrets() error: %v", err)
-	}
-	for _, s := range list {
-		if s.Name == companion {
-			t.Errorf("ListSecrets() exposes the history companion %q", companion)
+		// The companion is store-internal: not listed, not manageable.
+		list, err := d.ListSecrets(ctx, home)
+		Expect(err).ToNot(HaveOccurred())
+		for _, s := range list {
+			Expect(s.Name).ToNot(Equal(companion))
 		}
-	}
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: companion, Value: "x"}); !errors.Is(err, store.ErrReservedSecretName) {
-		t.Errorf("AddSecret(companion) error = %v, want store.ErrReservedSecretName", err)
-	}
-	if _, err := d.UpdateSecret(ctx, home, companion, "x"); !errors.Is(err, store.ErrReservedSecretName) {
-		t.Errorf("UpdateSecret(companion) error = %v, want store.ErrReservedSecretName", err)
-	}
-	if err := d.DeleteSecret(ctx, home, companion); !errors.Is(err, store.ErrReservedSecretName) {
-		t.Errorf("DeleteSecret(companion) error = %v, want store.ErrReservedSecretName", err)
-	}
+		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: companion, Value: "x"})).
+			To(MatchError(errors.Is, store.ErrReservedSecretName))
+		_, err = d.UpdateSecret(ctx, home, companion, "x")
+		Expect(err).To(MatchError(errors.Is, store.ErrReservedSecretName))
+		Expect(d.DeleteSecret(ctx, home, companion)).To(MatchError(errors.Is, store.ErrReservedSecretName))
 
-	// Deleting the secret removes its history, so no old value outlives it.
-	if err := d.DeleteSecret(ctx, home, "db_password"); err != nil {
-		t.Fatalf("DeleteSecret() error: %v", err)
-	}
-	if _, err := d.Secret(ctx, home, companion); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("companion after delete: want ErrNotFound, got %v", err)
-	}
-}
+		// Deleting the secret removes its history, so no old value outlives it.
+		Expect(d.DeleteSecret(ctx, home, "db_password")).To(Succeed())
+		_, err = d.Secret(ctx, home, companion)
+		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+	})
 
-// TestVaultSecretStore checks the vault secret type: a vault secret stores
-// only its KV path (never a value), the path is its only updatable field, and
-// the value-management APIs reject it because Vault is externally managed.
-func TestVaultSecretStore(t *testing.T) {
-	ctx := context.Background()
-	d, _ := openTestDB(t)
-	defer d.Close()
+	// TestVaultSecretStore checks the vault secret type: a vault secret stores
+	// only its KV path (never a value), the path is its only updatable field, and
+	// the value-management APIs reject it because Vault is externally managed.
+	It("stores vault secrets as KV paths only", func() {
+		ctx := context.Background()
+		d, _ := openTestDB(GinkgoT())
+		defer d.Close()
 
-	home := seedProject(t, d, "home")
+		home := seedProject(GinkgoT(), d, "home")
 
-	// AddSecret validates the type: internal (default) needs a value, vault
-	// needs a path and must not carry a value, anything else is an error.
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "plain", Value: "v"}); err != nil {
-		t.Fatalf("AddSecret(plain) error: %v", err)
-	}
-	plain, err := d.Secret(ctx, home, "plain")
-	if err != nil {
-		t.Fatalf("Secret(plain) error: %v", err)
-	}
-	if plain.Type != store.SecretTypeInternal {
-		t.Errorf("Secret(plain).Type = %q, want %q", plain.Type, store.SecretTypeInternal)
-	}
-	if err := d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "v1", Type: store.SecretTypeVault}); err == nil {
-		t.Error("AddSecret(vault) without a path must fail")
-	}
-	if err := d.AddSecret(ctx, store.SecretRecord{
-		ProjectID: home, Name: "v2", Type: store.SecretTypeVault, Path: "projects/x", Value: "leak",
-	}); err == nil {
-		t.Error("AddSecret(vault) with a stored value must fail")
-	}
-	if err := d.AddSecret(ctx, store.SecretRecord{
-		ProjectID: home, Name: "v3", Type: "other", Value: "v",
-	}); err == nil {
-		t.Error("AddSecret with an unknown type must fail")
-	}
-	if err := d.AddSecret(ctx, store.SecretRecord{
-		ProjectID: home, Name: "db", Type: store.SecretTypeVault, Path: "projects/home/db",
-	}); err != nil {
-		t.Fatalf("AddSecret(vault) error: %v", err)
-	}
-	db, err := d.Secret(ctx, home, "db")
-	if err != nil {
-		t.Fatalf("Secret(db) error: %v", err)
-	}
-	if db.Type != store.SecretTypeVault || db.Path != "projects/home/db" || db.Value != "" {
-		t.Errorf("Secret(db) = %+v, want vault type, its path and an empty value", db)
-	}
+		// AddSecret validates the type: internal (default) needs a value, vault
+		// needs a path and must not carry a value, anything else is an error.
+		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "plain", Value: "v"})).To(Succeed())
+		plain, err := d.Secret(ctx, home, "plain")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(plain.Type).To(Equal(store.SecretTypeInternal))
+		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "v1", Type: store.SecretTypeVault})).
+			To(HaveOccurred())
+		Expect(d.AddSecret(ctx, store.SecretRecord{
+			ProjectID: home, Name: "v2", Type: store.SecretTypeVault, Path: "projects/x", Value: "leak",
+		})).To(HaveOccurred())
+		Expect(d.AddSecret(ctx, store.SecretRecord{
+			ProjectID: home, Name: "v3", Type: "other", Value: "v",
+		})).To(HaveOccurred())
+		Expect(d.AddSecret(ctx, store.SecretRecord{
+			ProjectID: home, Name: "db", Type: store.SecretTypeVault, Path: "projects/home/db",
+		})).To(Succeed())
+		db, err := d.Secret(ctx, home, "db")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(db.Type).To(Equal(store.SecretTypeVault))
+		Expect(db.Path).To(Equal("projects/home/db"))
+		Expect(db.Value).To(BeEmpty())
 
-	// UpdateSecretPath is the only way to change a vault secret.
-	updated, err := d.UpdateSecretPath(ctx, home, "db", "projects/home/db2")
-	if err != nil {
-		t.Fatalf("UpdateSecretPath() error: %v", err)
-	}
-	if updated.Path != "projects/home/db2" {
-		t.Errorf("UpdateSecretPath() = %+v, want the new path", updated)
-	}
-	if _, err := d.UpdateSecretPath(ctx, home, "plain", "p"); !errors.Is(err, store.ErrVaultSecretManagedExternally) {
-		t.Errorf("UpdateSecretPath(internal) error = %v, want store.ErrVaultSecretManagedExternally", err)
-	}
-	if _, err := d.UpdateSecretPath(ctx, home, "nope", "p"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("UpdateSecretPath(unknown) error = %v, want store.ErrNotFound", err)
-	}
-	if _, err := d.UpdateSecretPath(ctx, home, "db", ""); err == nil {
-		t.Error("UpdateSecretPath() with an empty path must fail")
-	}
+		// UpdateSecretPath is the only way to change a vault secret.
+		updated, err := d.UpdateSecretPath(ctx, home, "db", "projects/home/db2")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(updated.Path).To(Equal("projects/home/db2"))
+		_, err = d.UpdateSecretPath(ctx, home, "plain", "p")
+		Expect(err).To(MatchError(errors.Is, store.ErrVaultSecretManagedExternally))
+		_, err = d.UpdateSecretPath(ctx, home, "nope", "p")
+		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(d.UpdateSecretPath(ctx, home, "db", "")).To(HaveOccurred())
 
-	// The value-management APIs reject vault secrets: the value lives in
-	// Vault, not in the store, and there is no version state to touch.
-	if _, err := d.UpdateSecret(ctx, home, "db", "x"); !errors.Is(err, store.ErrVaultSecretManagedExternally) {
-		t.Errorf("UpdateSecret(vault) error = %v, want store.ErrVaultSecretManagedExternally", err)
-	}
-	if _, _, err := d.ReadSecret(ctx, home, "db"); !errors.Is(err, store.ErrVaultSecretManagedExternally) {
-		t.Errorf("ReadSecret(vault) error = %v, want store.ErrVaultSecretManagedExternally", err)
-	}
-	if err := d.SetSecretSetting(ctx, home, "db", store.Setting{
-		Type:      "secret",
-		Generator: store.Generator{Kind: "random", Length: 16},
-		Rotation:  store.RotationPolicy{Period: store.Duration(30 * 24 * time.Hour)},
-	}); !errors.Is(err, store.ErrVaultSecretManagedExternally) {
-		t.Errorf("SetSecretSetting(vault) error = %v, want store.ErrVaultSecretManagedExternally", err)
-	}
+		// The value-management APIs reject vault secrets: the value lives in
+		// Vault, not in the store, and there is no version state to touch.
+		_, err = d.UpdateSecret(ctx, home, "db", "x")
+		Expect(err).To(MatchError(errors.Is, store.ErrVaultSecretManagedExternally))
+		_, _, err = d.ReadSecret(ctx, home, "db")
+		Expect(err).To(MatchError(errors.Is, store.ErrVaultSecretManagedExternally))
+		Expect(d.SetSecretSetting(ctx, home, "db", store.Setting{
+			Type:      "secret",
+			Generator: store.Generator{Kind: "random", Length: 16},
+			Rotation:  store.RotationPolicy{Period: store.Duration(30 * 24 * time.Hour)},
+		})).To(MatchError(errors.Is, store.ErrVaultSecretManagedExternally))
 
-	// Rotation of an internal secret is untouched by the vault type.
-	if _, err := d.UpdateSecret(ctx, home, "plain", "v2"); err != nil {
-		t.Fatalf("UpdateSecret(plain) error: %v", err)
-	}
-	// Delete removes the vault secret like any other.
-	if err := d.DeleteSecret(ctx, home, "db"); err != nil {
-		t.Fatalf("DeleteSecret(db) error: %v", err)
-	}
-	if _, err := d.Secret(ctx, home, "db"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("Secret(db) after delete: want ErrNotFound, got %v", err)
-	}
-}
+		// Rotation of an internal secret is untouched by the vault type.
+		_, err = d.UpdateSecret(ctx, home, "plain", "v2")
+		Expect(err).ToNot(HaveOccurred())
+		// Delete removes the vault secret like any other.
+		Expect(d.DeleteSecret(ctx, home, "db")).To(Succeed())
+		_, err = d.Secret(ctx, home, "db")
+		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+	})
+})

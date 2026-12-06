@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +14,14 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/kakwa/strangle/config"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
+
+func TestProjectManager(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "ProjectManager Suite")
+}
 
 var testSig = &object.Signature{
 	Name:  "strangle-test",
@@ -39,7 +45,7 @@ playbooks:
 )
 
 // writeFixtureFile writes a file into the origin worktree.
-func writeFixtureFile(t *testing.T, dir, name, content string) {
+func writeFixtureFile(t GinkgoTInterface, dir, name, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
 		t.Fatalf("mkdir %s: %v", name, err)
@@ -57,7 +63,7 @@ func writeFixtureFile(t *testing.T, dir, name, content string) {
 //
 // and returns the repository path and the branch heads. HEAD is left on
 // main.
-func newOrigin(t *testing.T) (string, map[string]string) {
+func newOrigin(t GinkgoTInterface) (string, map[string]string) {
 	t.Helper()
 	origin := filepath.Join(t.TempDir(), "origin")
 	repo, err := gogit.PlainInit(origin, false, gogit.WithDefaultBranch(plumbing.ReferenceName("refs/heads/main")))
@@ -113,7 +119,7 @@ func newOrigin(t *testing.T) (string, map[string]string) {
 // newFixture builds the origin plus a Manager for a git-backed project "one"
 // checked out next to the origin. It returns the manager, the origin path
 // and the branch heads.
-func newFixture(t *testing.T) (*Manager, string, map[string]string) {
+func newFixture(t GinkgoTInterface) (*Manager, string, map[string]string) {
 	t.Helper()
 	origin, revs := newOrigin(t)
 	checkoutDir := filepath.Join(t.TempDir(), "checkout")
@@ -127,188 +133,156 @@ func newFixture(t *testing.T) (*Manager, string, map[string]string) {
 	return m, origin, revs
 }
 
-func TestNewAndTargets(t *testing.T) {
-	m := New([]cfg.ProjectConfig{
-		{Name: "b", Path: "/b"},
-		{Name: "a", Path: "/a", Git: cfg.GitConfig{URL: "https://example.com/a.git"}},
-	}, zap.NewNop())
+var _ = Describe("New", func() {
+	It("reports HasGit, sorted projects and lookups for git-backed projects", func() {
+		m := New([]cfg.ProjectConfig{
+			{Name: "b", Path: "/b"},
+			{Name: "a", Path: "/a", Git: cfg.GitConfig{URL: "https://example.com/a.git"}},
+		}, zap.NewNop())
 
-	if !m.HasGit() {
-		t.Error("HasGit() = false, want true")
-	}
-	got := m.Projects()
-	if len(got) != 2 || got[0].Name != "a" || got[1].Name != "b" {
-		t.Errorf("Projects() = %+v, want sorted [a b]", got)
-	}
-	if _, ok := m.Project("b"); !ok {
-		t.Error("Project(b) = not found")
-	}
-	if _, ok := m.Project("nope"); ok {
-		t.Error("Project(nope) = found, want not found")
-	}
+		Expect(m.HasGit()).To(BeTrue())
+		got := m.Projects()
+		Expect(got).To(HaveLen(2))
+		Expect(got[0].Name).To(Equal("a"))
+		Expect(got[1].Name).To(Equal("b"))
+		_, ok := m.Project("b")
+		Expect(ok).To(BeTrue())
+		_, ok = m.Project("nope")
+		Expect(ok).To(BeFalse())
+	})
 
-	plain := New([]cfg.ProjectConfig{{Name: "a", Path: "/a"}}, zap.NewNop())
-	if plain.HasGit() {
-		t.Error("HasGit() = true for a non-git project")
-	}
-}
+	It("reports HasGit as false when no project has a git upstream", func() {
+		plain := New([]cfg.ProjectConfig{{Name: "a", Path: "/a"}}, zap.NewNop())
+		Expect(plain.HasGit()).To(BeFalse())
+	})
+})
 
-func TestInitialSync(t *testing.T) {
-	m, origin, revs := newFixture(t)
-	// A second git project whose repository does not exist.
-	extra := []cfg.ProjectConfig{
-		{Name: "bad", Path: filepath.Join(t.TempDir(), "checkout"), Git: cfg.GitConfig{URL: filepath.Join(t.TempDir(), "missing.git"), Branch: "main"}, WorkingDir: t.TempDir()},
-	}
-	m = New(append(m.Projects(), extra...), zap.NewNop())
+var _ = Describe("InitialSync", func() {
+	It("syncs the good projects even when one fails and reports the failing project", func() {
+		m, origin, revs := newFixture(GinkgoT())
+		// A second git project whose repository does not exist.
+		extra := []cfg.ProjectConfig{
+			{Name: "bad", Path: filepath.Join(GinkgoT().TempDir(), "checkout"), Git: cfg.GitConfig{URL: filepath.Join(GinkgoT().TempDir(), "missing.git"), Branch: "main"}, WorkingDir: GinkgoT().TempDir()},
+		}
+		m = New(append(m.Projects(), extra...), zap.NewNop())
 
-	err := m.InitialSync(context.Background())
-	if err == nil {
-		t.Fatal("InitialSync() error = nil, want the bad project's failure")
-	}
-	if !strings.Contains(err.Error(), "bad") {
-		t.Errorf("InitialSync() error = %v, want it to name the failing project", err)
-	}
+		err := m.InitialSync(context.Background())
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("bad"))
 
-	// The good project was loaded despite the other failing.
-	tgt, ok := m.Project("one")
-	if !ok {
-		t.Fatal("Project(one) = not found")
-	}
-	if len(tgt.Playbooks) != 1 || tgt.Playbooks[0].Name != "site" {
-		t.Errorf("good project playbooks = %+v, want [site]", tgt.Playbooks)
-	}
+		// The good project was loaded despite the other failing.
+		tgt, ok := m.Project("one")
+		Expect(ok).To(BeTrue())
+		Expect(tgt.Playbooks).To(HaveLen(1))
+		Expect(tgt.Playbooks[0].Name).To(Equal("site"))
 
-	st, ok := m.GitStatus("one")
-	if !ok || st.Rev != revs["main"] || st.Ref != "main" || !st.Cloned || st.URL != origin {
-		t.Errorf("GitStatus(one) = %+v, want cloned main at %s", st, revs["main"])
-	}
-}
+		st, ok := m.GitStatus("one")
+		Expect(ok).To(BeTrue())
+		Expect(st.Rev).To(Equal(revs["main"]))
+		Expect(st.Ref).To(Equal("main"))
+		Expect(st.Cloned).To(BeTrue())
+		Expect(st.URL).To(Equal(origin))
+	})
+})
 
-func TestSyncUnknownAndNotGit(t *testing.T) {
-	m, _, _ := newFixture(t)
-	plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: t.TempDir()}), zap.NewNop())
+var _ = Describe("Sync", func() {
+	It("returns ErrUnknownTarget for an unknown project", func() {
+		m, _, _ := newFixture(GinkgoT())
+		plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: GinkgoT().TempDir()}), zap.NewNop())
 
-	_, _, err := plain.Sync(context.Background(), "ghost", "")
-	if !errors.Is(err, ErrUnknownTarget) {
-		t.Errorf("Sync(ghost) error = %v, want ErrUnknownTarget", err)
-	}
-	_, _, err = plain.Sync(context.Background(), "local", "")
-	if !errors.Is(err, ErrNotGit) {
-		t.Errorf("Sync(local) error = %v, want ErrNotGit", err)
-	}
-}
+		_, _, err := plain.Sync(context.Background(), "ghost", "")
+		Expect(errors.Is(err, ErrUnknownTarget)).To(BeTrue())
+	})
 
-func TestSyncBranchSwitch(t *testing.T) {
-	m, _, revs := newFixture(t)
-	if err := m.InitialSync(context.Background()); err != nil {
-		t.Fatalf("InitialSync() error: %v", err)
-	}
+	It("returns ErrNotGit for a project without git", func() {
+		m, _, _ := newFixture(GinkgoT())
+		plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: GinkgoT().TempDir()}), zap.NewNop())
 
-	ctx := context.Background()
-	rev, changed, err := m.Sync(ctx, "one", "feature")
-	if err != nil {
-		t.Fatalf("Sync(feature) error: %v", err)
-	}
-	if rev != revs["feature"] || !changed {
-		t.Errorf("Sync(feature) = %q %v, want %q true", rev, changed, revs["feature"])
-	}
+		_, _, err := plain.Sync(context.Background(), "local", "")
+		Expect(errors.Is(err, ErrNotGit)).To(BeTrue())
+	})
 
-	tgt, _ := m.Project("one")
-	if len(tgt.Playbooks) != 1 || tgt.Playbooks[0].Name != "feature" {
-		t.Fatalf("playbooks after switch = %+v, want [feature]", tgt.Playbooks)
-	}
-	// The branch ref is substituted into the templated inventory.
-	if got, want := tgt.Playbooks[0].Inventory, "inventories/feature.ini"; got != want {
-		t.Errorf("templated inventory = %q, want %q", got, want)
-	}
+	It("switches to a new branch, reloads with branch templating and keeps the ref on re-sync", func() {
+		m, _, revs := newFixture(GinkgoT())
+		err := m.InitialSync(context.Background())
+		Expect(err).ToNot(HaveOccurred())
 
-	// A second sync without new commits reports no change, but the ref is
-	// kept.
-	rev, changed, err = m.Sync(ctx, "one", "")
-	if err != nil {
-		t.Fatalf("Sync(no branch) error: %v", err)
-	}
-	if changed || rev != revs["feature"] {
-		t.Errorf("Sync(no branch) = %q %v, want %q false", rev, changed, revs["feature"])
-	}
+		ctx := context.Background()
+		rev, changed, err := m.Sync(ctx, "one", "feature")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rev).To(Equal(revs["feature"]))
+		Expect(changed).To(BeTrue())
 
-	st, _ := m.GitStatus("one")
-	if st.Ref != "feature" || st.Rev != revs["feature"] {
-		t.Errorf("GitStatus(one) = %+v, want ref feature at %s", st, revs["feature"])
-	}
-}
+		tgt, _ := m.Project("one")
+		Expect(tgt.Playbooks).To(HaveLen(1))
+		Expect(tgt.Playbooks[0].Name).To(Equal("feature"))
+		// The branch ref is substituted into the templated inventory.
+		Expect(tgt.Playbooks[0].Inventory).To(Equal("inventories/feature.ini"))
 
-func TestSyncReloadFailureKeepsOldPlaybooks(t *testing.T) {
-	m, origin, _ := newFixture(t)
-	if err := m.InitialSync(context.Background()); err != nil {
-		t.Fatalf("InitialSync() error: %v", err)
-	}
+		// A second sync without new commits reports no change, but the ref is
+		// kept.
+		rev, changed, err = m.Sync(ctx, "one", "")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(changed).To(BeFalse())
+		Expect(rev).To(Equal(revs["feature"]))
 
-	// Add a "broken" branch upstream: a strangle.yml without playbooks.
-	orepo, err := gogit.PlainOpen(origin)
-	if err != nil {
-		t.Fatalf("open origin: %v", err)
-	}
-	mainRef, err := orepo.Reference(plumbing.ReferenceName("refs/heads/main"), true)
-	if err != nil {
-		t.Fatalf("resolve main: %v", err)
-	}
-	if err := orepo.Storer.SetReference(
-		plumbing.NewHashReference(plumbing.NewBranchReferenceName("broken"), mainRef.Hash())); err != nil {
-		t.Fatalf("create broken: %v", err)
-	}
-	if err := orepo.Storer.SetReference(
-		plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName("broken"))); err != nil {
-		t.Fatalf("switch HEAD to broken: %v", err)
-	}
-	wt, err := orepo.Worktree()
-	if err != nil {
-		t.Fatalf("worktree: %v", err)
-	}
-	writeFixtureFile(t, origin, "strangle.yml", "working_dir: x\n")
-	if _, err := wt.Add("strangle.yml"); err != nil {
-		t.Fatalf("add: %v", err)
-	}
-	if _, err := wt.Commit("broken", &gogit.CommitOptions{Author: testSig}); err != nil {
-		t.Fatalf("commit broken: %v", err)
-	}
-	if err := orepo.Storer.SetReference(plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName("main"))); err != nil {
-		t.Fatalf("restore HEAD: %v", err)
-	}
-	orepo.Close()
+		st, _ := m.GitStatus("one")
+		Expect(st.Ref).To(Equal("feature"))
+		Expect(st.Rev).To(Equal(revs["feature"]))
+	})
 
-	if _, _, err := m.Sync(context.Background(), "one", "broken"); err == nil {
-		t.Fatal("Sync(broken) error = nil, want the strangle.yml load failure")
-	}
+	It("keeps the old playbooks when the strangle.yml reload fails after a sync", func() {
+		m, origin, _ := newFixture(GinkgoT())
+		err := m.InitialSync(context.Background())
+		Expect(err).ToNot(HaveOccurred())
 
-	tgt, _ := m.Project("one")
-	if len(tgt.Playbooks) != 1 || tgt.Playbooks[0].Name != "site" {
-		t.Errorf("playbooks after failed reload = %+v, want the old [site]", tgt.Playbooks)
-	}
-}
+		// Add a "broken" branch upstream: a strangle.yml without playbooks.
+		orepo, err := gogit.PlainOpen(origin)
+		Expect(err).ToNot(HaveOccurred())
+		mainRef, err := orepo.Reference(plumbing.ReferenceName("refs/heads/main"), true)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(orepo.Storer.SetReference(
+			plumbing.NewHashReference(plumbing.NewBranchReferenceName("broken"), mainRef.Hash()))).To(Succeed())
+		Expect(orepo.Storer.SetReference(
+			plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName("broken")))).To(Succeed())
+		wt, err := orepo.Worktree()
+		Expect(err).ToNot(HaveOccurred())
+		writeFixtureFile(GinkgoT(), origin, "strangle.yml", "working_dir: x\n")
+		_, err = wt.Add("strangle.yml")
+		Expect(err).ToNot(HaveOccurred())
+		_, err = wt.Commit("broken", &gogit.CommitOptions{Author: testSig})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(orepo.Storer.SetReference(plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName("main")))).To(Succeed())
+		orepo.Close()
 
-func TestSyncGitFailure(t *testing.T) {
-	m, _, _ := newFixture(t)
-	if err := m.InitialSync(context.Background()); err != nil {
-		t.Fatalf("InitialSync() error: %v", err)
-	}
+		_, _, err = m.Sync(context.Background(), "one", "broken")
+		Expect(err).To(HaveOccurred())
 
-	// A ref that does not exist upstream fails the sync.
-	_, _, err := m.Sync(context.Background(), "one", "no-such-branch")
-	if err == nil {
-		t.Fatal("Sync(no-such-branch) error = nil, want a fetch failure")
-	}
-}
+		tgt, _ := m.Project("one")
+		Expect(tgt.Playbooks).To(HaveLen(1))
+		Expect(tgt.Playbooks[0].Name).To(Equal("site"))
+	})
 
-func TestReload(t *testing.T) {
-	m, _, _ := newFixture(t)
-	if err := m.InitialSync(context.Background()); err != nil {
-		t.Fatalf("InitialSync() error: %v", err)
-	}
+	It("fails when the requested ref does not exist upstream", func() {
+		m, _, _ := newFixture(GinkgoT())
+		err := m.InitialSync(context.Background())
+		Expect(err).ToNot(HaveOccurred())
 
-	// Simulate the master having updated the checkout: the worker re-reads
-	// the strangle.yml without touching git.
-	alt := `
+		// A ref that does not exist upstream fails the sync.
+		_, _, err = m.Sync(context.Background(), "one", "no-such-branch")
+		Expect(err).To(HaveOccurred())
+	})
+})
+
+var _ = Describe("Reload", func() {
+	It("re-reads the strangle.yml from the checkout", func() {
+		m, _, _ := newFixture(GinkgoT())
+		err := m.InitialSync(context.Background())
+		Expect(err).ToNot(HaveOccurred())
+
+		// Simulate the master having updated the checkout: the worker re-reads
+		// the strangle.yml without touching git.
+		alt := `
 playbooks:
   - name: site
     playbook: site.yml
@@ -317,34 +291,26 @@ playbooks:
     playbook: extra.yml
     inventory: inventory.ini
 `
-	tgt, _ := m.Project("one")
-	if err := os.WriteFile(filepath.Join(tgt.Path, "strangle.yml"), []byte(alt), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Reload(); err != nil {
-		t.Fatalf("Reload() error: %v", err)
-	}
-	tgt, _ = m.Project("one")
-	if len(tgt.Playbooks) != 2 || tgt.Playbooks[1].Name != "extra" {
-		t.Errorf("playbooks after reload = %+v, want [site extra]", tgt.Playbooks)
-	}
-}
+		tgt, _ := m.Project("one")
+		Expect(os.WriteFile(filepath.Join(tgt.Path, "strangle.yml"), []byte(alt), 0o644)).To(Succeed())
+		err = m.Reload()
+		Expect(err).ToNot(HaveOccurred())
+		tgt, _ = m.Project("one")
+		Expect(tgt.Playbooks).To(HaveLen(2))
+		Expect(tgt.Playbooks[1].Name).To(Equal("extra"))
+	})
 
-func TestReloadFailureKeepsOldPlaybooks(t *testing.T) {
-	m, _, _ := newFixture(t)
-	if err := m.InitialSync(context.Background()); err != nil {
-		t.Fatalf("InitialSync() error: %v", err)
-	}
+	It("keeps the old playbooks when the strangle.yml fails to load", func() {
+		m, _, _ := newFixture(GinkgoT())
+		err := m.InitialSync(context.Background())
+		Expect(err).ToNot(HaveOccurred())
 
-	tgt, _ := m.Project("one")
-	if err := os.WriteFile(filepath.Join(tgt.Path, "strangle.yml"), []byte("working_dir: x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Reload(); err == nil {
-		t.Fatal("Reload() error = nil, want the load failure")
-	}
-	tgt, _ = m.Project("one")
-	if len(tgt.Playbooks) != 1 || tgt.Playbooks[0].Name != "site" {
-		t.Errorf("playbooks after failed reload = %+v, want the old [site]", tgt.Playbooks)
-	}
-}
+		tgt, _ := m.Project("one")
+		Expect(os.WriteFile(filepath.Join(tgt.Path, "strangle.yml"), []byte("working_dir: x\n"), 0o644)).To(Succeed())
+		err = m.Reload()
+		Expect(err).To(HaveOccurred())
+		tgt, _ = m.Project("one")
+		Expect(tgt.Playbooks).To(HaveLen(1))
+		Expect(tgt.Playbooks[0].Name).To(Equal("site"))
+	})
+})

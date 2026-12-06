@@ -4,9 +4,9 @@ import (
 	"context"
 	"os"
 	"strings"
-	"testing"
 	"time"
 
+	"github.com/onsi/ginkgo/v2"
 	"github.com/openbao/openbao/api/v2"
 
 	"github.com/kakwa/strangle/common/vault"
@@ -27,7 +27,7 @@ import (
 //
 // make start-deps prints both IDs; in CI they are derived from the root
 // token of the dev Vault before the test step runs.
-func VaultClient(t *testing.T) *vault.Client {
+func VaultClient(t ginkgo.GinkgoTInterface) *vault.Client {
 	t.Helper()
 	addr := os.Getenv("STRANGLE_TEST_VAULT_ADDR")
 	roleID := os.Getenv("STRANGLE_TEST_VAULT_ROLE_ID")
@@ -53,7 +53,7 @@ func VaultClient(t *testing.T) *vault.Client {
 // never writes, so this seeds directly over the wire with the same AppRole
 // credentials. Gated on the same STRANGLE_TEST_VAULT_* variables as
 // VaultClient; skip the test if they are not set.
-func SeedKV(t *testing.T, path string, values map[string]string) {
+func SeedKV(t ginkgo.GinkgoTInterface, path string, values map[string]string) {
 	t.Helper()
 	addr := os.Getenv("STRANGLE_TEST_VAULT_ADDR")
 	roleID := os.Getenv("STRANGLE_TEST_VAULT_ROLE_ID")
