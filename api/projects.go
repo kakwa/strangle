@@ -93,6 +93,12 @@ func (a *API) GetProject(c *echo.Context) error {
 	return c.JSON(http.StatusOK, projectDetailResponse{
 		Name:      t.Name,
 		Playbooks: playbookInfos(t.Playbooks),
-		Links:     projectLinks(t.Name),
+		Links: map[string]string{
+			"hosts":     "/api/v1/projects/" + t.Name + "/hosts",
+			"playbooks": "/api/v1/projects/" + t.Name + "/playbooks",
+			"tokens":    "/api/v1/projects/" + t.Name + "/tokens",
+			"secrets":   "/api/v1/projects/" + t.Name + "/secrets",
+			"hook":      "/api/v1/projects/" + t.Name + "/hook",
+		},
 	})
 }

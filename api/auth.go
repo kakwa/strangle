@@ -45,19 +45,13 @@ func projectAccessMiddleware(api *API) echo.MiddlewareFunc {
 	}
 }
 
-// requireRole returns route-level middleware that admits the request only
-// when the resolved identity's role is at least min. The static machine
-// token bypasses the gate: it is a configured machine credential with
-// operator standing, the same as before roles existed.
-func requireRole(min auth.Role) func(*API) echo.MiddlewareFunc {
-	return requireRoleAny(min)
-}
-
-// requireRoleAny is requireRole with an admission set: the request passes
-// when the role is at least min, or exactly one of the extra roles. The
-// extras exist for roles outside the rank order that a single route should
-// admit on top of a tier — the sync hook accepts the machine role, which
-// sits below user and must not reach the other user-gated routes.
+// requireRoleAny returns route-level middleware that admits the request when
+// the resolved identity's role is at least min, or exactly one of the extra
+// roles. The static machine token bypasses the gate: it is a configured
+// machine credential with operator standing, the same as before roles existed.
+// The extras exist for roles outside the rank order that a single route should
+// admit on top of a tier — the sync hook accepts the machine role, which sits
+// below user and must not reach the other user-gated routes.
 func requireRoleAny(min auth.Role, extra ...auth.Role) func(*API) echo.MiddlewareFunc {
 	return func(api *API) echo.MiddlewareFunc {
 		return func(next echo.HandlerFunc) echo.HandlerFunc {

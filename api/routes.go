@@ -45,9 +45,9 @@ func (s *Server) api() *API {
 func (s *Server) registerAPIRoutes(e *echo.Echo, api *API) {
 	// Role gates for the mutating routes. Read routes stay open to every
 	// authenticated role; these are the minimum roles for the writes.
-	asAdmin := requireRole(auth.RoleAdmin)
-	asUser := requireRole(auth.RoleUser)
-	asSecretManager := requireRole(auth.RoleSecretManager)
+	asAdmin := requireRoleAny(auth.RoleAdmin)
+	asUser := requireRoleAny(auth.RoleUser)
+	asSecretManager := requireRoleAny(auth.RoleSecretManager)
 	// The sync hook also admits the machine role, which ranks below user
 	// and must not reach the other user-gated routes.
 	asHook := requireRoleAny(auth.RoleUser, auth.RoleMachine)

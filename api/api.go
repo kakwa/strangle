@@ -178,21 +178,15 @@ func New(addr string, apr *ansible_playbook_wrapper.Ansible, st store.Store, ssh
 }
 
 // Routes builds the HTTP handler: the /api/v1 endpoints, the API docs and
-// the embedded web UI.
+// the embedded web UI, registered on an Echo instance (which implements
+// http.Handler, so tests and the net/http server can use it directly).
 //
 // UI authentication is enforced when a user store is configured and holds at
 // least one user: every /api/* request then needs a valid session or user
 // token, except the login endpoints, GET /api/v1/health (liveness), the docs
 // and GET /api/v1/openapi.json. Without users the server runs open and logs a
 // warning pointing at `strangle-server user add`.
-func (s *Server) Routes() http.Handler {
-	return s.buildRoutes()
-}
-
-// buildRoutes registers every route on an Echo instance and returns it. Echo
-// implements http.Handler, so tests and the net/http server can use it
-// directly.
-func (s *Server) buildRoutes() *echo.Echo {
+func (s *Server) Routes() *echo.Echo {
 	s.initAuth()
 
 	e := echo.New()
@@ -707,17 +701,4 @@ func playbookInfos(configs []cfg.PlaybookConfig) []playbookInfo {
 		})
 	}
 	return pbs
-}
-
-// projectLinks builds the sub-resource URLs advertised by the project
-// detail endpoint. Removed endpoints are no longer advertised.
-func projectLinks(project string) map[string]string {
-	base := "/api/v1/projects/" + project
-	return map[string]string{
-		"hosts":     base + "/hosts",
-		"playbooks": base + "/playbooks",
-		"tokens":    base + "/tokens",
-		"secrets":   base + "/secrets",
-		"hook":      base + "/hook",
-	}
 }

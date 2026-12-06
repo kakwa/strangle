@@ -97,7 +97,7 @@ func generatedSpec(t GinkgoTInterface) openAPIDoc {
 var _ = Describe("Generated OpenAPI spec", func() {
 	It("documents every versioned route and nothing else", func() {
 		s := newOpenAPITestServer(nil)
-		e := s.buildRoutes()
+		e := s.Routes()
 		spec := generatedSpec(GinkgoT())
 
 		Expect(spec.OpenAPI).To(HavePrefix("3.1"), "openapi = %q, want 3.1.x", spec.OpenAPI)
