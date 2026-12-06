@@ -40,6 +40,7 @@ jobs:
           printf 'path \"secret/data/projects/*\" { capabilities = [\"create\", \"read\", \"update\"] }'
           > /tmp/strangle.hcl;
           vault policy write strangle /tmp/strangle.hcl;
+          vault auth enable approle;
           vault write -f auth/approle/role/strangle
           token_ttl=1h token_max_ttl=2h token_policies=strangle;
           wait"
