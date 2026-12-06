@@ -19,10 +19,10 @@ import (
 )
 
 // newTokenTestServer builds a server with DB-backed user and token stores.
-func newTokenTestServer(t GinkgoTInterface, d *store.DB) *api.Server {
+func newTokenTestServer(t GinkgoTInterface, d *store.DB, serverCfg *cfg.ServerConfig) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
-	return api.New(&cfg.ServerConfig{},
+	return api.New(serverCfg,
 		&controller.Controller{Applier: apr, Store: d},
 		&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
 }
@@ -31,7 +31,7 @@ var _ = Describe("Token CRUD With Session", func() {
 	It("creates, scopes, and revokes tokens while keeping the raw value out of listings", func() {
 		d := testutil.OpenDB(GinkgoT(), "server")
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
-		s := newTokenTestServer(GinkgoT(), d)
+		s := newTokenTestServer(GinkgoT(), d, &cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}})
 
 		c := loginCookie(GinkgoT(), s, "alice", "s3cret")
 		h := map[string]string{"Cookie": c.String()}
@@ -95,7 +95,7 @@ var _ = Describe("Token User Requirement", func() {
 	It("rejects anonymous requests and accepts a session", func() {
 		d := testutil.OpenDB(GinkgoT(), "server")
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
-		s := newTokenTestServer(GinkgoT(), d)
+		s := newTokenTestServer(GinkgoT(), d, &cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}})
 		path := "/api/v1/projects/home/tokens"
 
 		// With users configured, unauthenticated requests are rejected by the
@@ -119,7 +119,7 @@ var _ = Describe("Token Bearer Project Scope", func() {
 		d = testutil.OpenDB(GinkgoT(), "server")
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
 		seedRunAt(GinkgoT(), d, "home", "site", "web1", time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC))
-		s = newTokenTestServer(GinkgoT(), d)
+		s = newTokenTestServer(GinkgoT(), d, &cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}})
 
 		var err error
 		var tok *auth.Token
@@ -176,7 +176,7 @@ var _ = Describe("Static Token Token Management", func() {
 		d := testutil.OpenDB(GinkgoT(), "server")
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
 		apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
-		s = api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Token: "sekrit"}},
+		s = api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Token: "sekrit", Local: cfg.LocalAuthConfig{Enabled: true}}},
 			&controller.Controller{Applier: apr, Store: d},
 			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
 	})
@@ -198,10 +198,11 @@ var _ = Describe("Static Token Token Management", func() {
 
 var _ = Describe("Token Management Without User Identity", func() {
 	It("manages ownerless tokens when no users are configured", func() {
-		// No users (auth off) but a token store exists: token management works
-		// with an ownerless token instead of requiring a user account.
+		// No users and auth disabled, but a token store exists: token
+		// management works with an ownerless token instead of requiring a
+		// user account.
 		d := testutil.OpenDB(GinkgoT(), "server")
-		s := newTokenTestServer(GinkgoT(), d)
+		s := newTokenTestServer(GinkgoT(), d, &cfg.ServerConfig{AuthDisable: true})
 		path := "/api/v1/projects/home/tokens"
 
 		Expect(getWith(GinkgoT(), s, path, nil).Code).To(Equal(http.StatusOK))

@@ -34,7 +34,7 @@ func newRolesTestServer(t GinkgoTInterface, rs *auth.RoleSettings) *api.Server {
 	seedUser(t, st.Users(), "dave", "s3cret")
 	seedUser(t, st.Users(), "bot", "s3cret")
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	return api.New(&cfg.ServerConfig{},
+	return api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 		&controller.Controller{Applier: apr, Store: st},
 		&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Roles: rs}, zap.NewNop())
 }
@@ -207,7 +207,7 @@ var _ = Describe("Roles Not Configured", func() {
 		GinkgoT().Cleanup(func() { _ = st.Close() })
 		seedUser(GinkgoT(), st.Users(), "carol", "s3cret")
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-		s := api.New(&cfg.ServerConfig{},
+		s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 			&controller.Controller{Applier: apr, Store: st},
 			&api.Authenticator{Users: st.Users(), Tokens: st.Tokens()}, zap.NewNop())
 
@@ -221,7 +221,7 @@ var _ = Describe("Roles Not Configured", func() {
 
 var _ = Describe("Open Mode", func() {
 	It("runs admin when auth is off and roles are configured", func() {
-		// With no users the server runs open and every request is admin, so
+		// auth_disable runs the server open and every request is admin, so
 		// the role gates never restrict an open deployment.
 		st := testutil.OpenDB(GinkgoT(), "roles")
 		Expect(st.SyncProjects(context.Background(), testProjects)).To(Succeed())
@@ -229,7 +229,7 @@ var _ = Describe("Open Mode", func() {
 		rs, err := auth.NewRoleSettings("viewer", nil, nil)
 		Expect(err).ToNot(HaveOccurred())
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-		s := api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: st},
+		s := api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st},
 			&api.Authenticator{Roles: rs}, zap.NewNop())
 
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
@@ -246,15 +246,15 @@ var _ = Describe("Bearer Token Role Resolution", func() {
 		st := testutil.OpenDB(GinkgoT(), "roles")
 		Expect(st.SyncProjects(context.Background(), testProjects)).To(Succeed())
 		GinkgoT().Cleanup(func() { _ = st.Close() })
-		// Seed bob as a user so the server turns authentication on (with an
-		// empty user store it runs open and forces every identity to admin).
+		// Seed bob as a user: local login is enabled, so the token resolves
+		// against the user store and role settings.
 		seedUser(GinkgoT(), st.Users(), "bob", "s3cret")
 		// Seed bob's token directly: creating one through the API needs the
 		// admin role, which is exactly the gate under test.
 		raw, _, err := st.Tokens().Create(context.Background(), "bob", "home", "bob-ci", time.Hour)
 		Expect(err).ToNot(HaveOccurred())
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-		s := api.New(&cfg.ServerConfig{},
+		s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 			&controller.Controller{Applier: apr, Store: st},
 			&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Roles: rs}, zap.NewNop())
 

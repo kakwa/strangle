@@ -28,13 +28,55 @@ type Authenticator struct {
 	OAuth2 *auth.OAuth2Client
 }
 
-// initAuth sets up the session table and decides, once, whether UI
-// authentication is enforced: a user store must hold at least one user, or
-// an LDAP or OAuth2 login backend must be configured. Without any of that
-// the API runs open (dev mode, fresh install). It is idempotent, so
-// Routes() can be called repeatedly.
+// Auth is the identity resolved for one request by the server's auth
+// middleware. TokenScopes narrows a bearer token's access to the projects
+// it was created for; an empty slice means an unscoped (CLI) token. Role
+// is the permission level enforced by the role-gated routes; it is admin
+// when roles are not in effect.
+type Auth struct {
+	User        string
+	SessionUser string
+	StaticToken bool
+	TokenScopes []TokenScope
+	Role        auth.Role
+}
+
+// TokenScope names one project a bearer token may access.
+type TokenScope struct {
+	Project string
+}
+
+type authKey struct{}
+
+// WithAuth attaches the resolved identity to a request context.
+func WithAuth(ctx context.Context, a Auth) context.Context {
+	return context.WithValue(ctx, authKey{}, a)
+}
+
+// FromRequest returns the identity attached by the auth middleware. The zero
+// value is returned when the middleware did not run (unit tests calling a
+// handler directly).
+func FromRequest(r *http.Request) Auth {
+	if a, ok := r.Context().Value(authKey{}).(Auth); ok {
+		return a
+	}
+	return Auth{}
+}
+
+// UserFrom returns the authenticated user (session or bearer token owner).
+func UserFrom(r *http.Request) (string, bool) {
+	a := FromRequest(r)
+	return a.User, a.User != ""
+}
+
+// initAuth sets up the session table and decides, once, whether
+// authentication is enforced. When auth_disable is set the API runs open
+// (dev mode). Otherwise at least one login backend must be enabled in the
+// configuration (auth.local, auth.ldap or auth.oauth2); without one the
+// process is fatal at startup. It is idempotent, so Routes() can be called
+// repeatedly.
 func (s *Server) initAuth() {
-	if s.authDisabled {
+	if s.cfg.AuthDisable {
 		s.authOn = false
 		return
 	}
@@ -42,21 +84,25 @@ func (s *Server) initAuth() {
 		return
 	}
 	s.sessions = auth.NewSessions()
-	var n int
-	if s.authn.Users != nil {
-		n, _ = s.authn.Users.Count(context.Background()) //nolint:errcheck // store errors degrade to the open-mode warning below
-	}
-	if n == 0 && s.authn.LDAP == nil && s.authn.OAuth2 == nil {
-		s.authOn = false
-		s.authLogger.Warnw("no users configured; the API is open. Create the first account with: strangle-server user add <name> --password <pw>")
-		return
+	local := s.cfg.Auth.Local.Enabled
+	if !local && !s.cfg.Auth.LDAP.Enabled && !s.cfg.Auth.OAuth2.Enabled {
+		s.authLogger.Fatalw("no authentication backend enabled",
+			"hint", "set auth.local.enabled, auth.ldap.enabled or auth.oauth2.enabled to true, or auth_disable: true to run the API open")
 	}
 	s.authOn = true
-	if n == 0 {
-		s.authLogger.Infow("UI authentication enabled via external login backends")
-		return
+	var n int
+	if s.authn.Users != nil {
+		n, _ = s.authn.Users.Count(context.Background()) //nolint:errcheck // store errors only affect the log line below
 	}
-	s.authLogger.Infow("UI authentication enabled", "users", n)
+	switch {
+	case n > 0:
+		s.authLogger.Infow("UI authentication enabled", "users", n)
+	case local:
+		s.authLogger.Warnw("local login enabled but no users are configured yet",
+			"hint", "create the first account with: strangle-server user add <name> --password <pw>")
+	default:
+		s.authLogger.Infow("UI authentication enabled via external login backends")
+	}
 }
 
 // resolveAuth checks the credentials carried by r. A session wins over a

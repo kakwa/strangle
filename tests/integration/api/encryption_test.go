@@ -50,7 +50,7 @@ func encryptedServer(t GinkgoTInterface, st *store.DB) *api.Server {
 		t.Fatalf("SyncProjects: %v", err)
 	}
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	return api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
+	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 
 var _ = Describe("Secrets Encrypted At Rest", func() {

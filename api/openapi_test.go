@@ -64,7 +64,7 @@ func (openAPIExecutor) RunPlaybook(context.Context, string, string, string, []st
 
 // newOpenAPITestServer builds a server with no store: the documentation
 // routes under test never read one.
-func newOpenAPITestServer(users auth.UserStore) *Server {
+func newOpenAPITestServer(users auth.UserStore, serverCfg *cfg.ServerConfig) *Server {
 	projects := []cfg.ProjectConfig{{
 		Name: "home",
 		Playbooks: []cfg.PlaybookConfig{
@@ -72,7 +72,7 @@ func newOpenAPITestServer(users auth.UserStore) *Server {
 		},
 	}}
 	apr := ansible_playbook_wrapper.NewAnsible(projects, openAPIExecutor{}, nil, zap.NewNop())
-	return New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr}, &Authenticator{Users: users}, zap.NewNop())
+	return New(serverCfg, &controller.Controller{Applier: apr}, &Authenticator{Users: users}, zap.NewNop())
 }
 
 func openAPIGet(t GinkgoTInterface, s *Server, path string) *httptest.ResponseRecorder {
@@ -97,7 +97,7 @@ func generatedSpec(t GinkgoTInterface) openAPIDoc {
 
 var _ = Describe("Generated OpenAPI spec", func() {
 	It("documents every versioned route and nothing else", func() {
-		s := newOpenAPITestServer(nil)
+		s := newOpenAPITestServer(nil, &cfg.ServerConfig{AuthDisable: true})
 		e := s.Routes()
 		spec := generatedSpec(GinkgoT())
 
@@ -166,7 +166,7 @@ var _ = Describe("Generated OpenAPI spec", func() {
 
 var _ = Describe("OpenAPI endpoints", func() {
 	It("serves the JSON spec at /api/v1/openapi.json", func() {
-		s := newOpenAPITestServer(nil)
+		s := newOpenAPITestServer(nil, &cfg.ServerConfig{AuthDisable: true})
 
 		rec := openAPIGet(GinkgoT(), s, "/api/v1/openapi.json")
 		Expect(rec.Code).To(Equal(http.StatusOK), "spec status, body %s", rec.Body.String())
@@ -177,7 +177,7 @@ var _ = Describe("OpenAPI endpoints", func() {
 	})
 
 	It("serves the Swagger UI page at /api/docs", func() {
-		s := newOpenAPITestServer(nil)
+		s := newOpenAPITestServer(nil, &cfg.ServerConfig{AuthDisable: true})
 
 		rec := openAPIGet(GinkgoT(), s, "/api/docs")
 		Expect(rec.Code).To(Equal(http.StatusOK))
@@ -196,7 +196,7 @@ var _ = Describe("OpenAPI docs", func() {
 		hash, err := auth.HashPassword("s3cret")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(users.CreateUser(context.Background(), "alice", hash)).To(Succeed())
-		s := newOpenAPITestServer(users)
+		s := newOpenAPITestServer(users, &cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}})
 
 		for _, path := range []string{"/api/docs", "/api/docs/swagger-ui.css", "/api/v1/openapi.json"} {
 			Expect(openAPIGet(GinkgoT(), s, path).Code).To(Equal(http.StatusOK), "%s without a session", path)

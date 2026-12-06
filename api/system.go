@@ -78,13 +78,13 @@ func (s *Server) Login(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return apiStatus(http.StatusBadRequest, err)
 	}
-	if s.authDisabled {
+	if s.cfg.AuthDisable {
 		return apiStatus(http.StatusUnauthorized,
 			errors.New("authentication is disabled by auth_disable"))
 	}
-	if !s.authOn || s.authn.Users == nil {
+	if !s.cfg.Auth.Local.Enabled || s.authn.Users == nil {
 		return apiStatus(http.StatusUnauthorized,
-			errors.New("authentication is not enabled: no users are configured (strangle-server user add <name> --password <pw>)"))
+			errors.New("local login is not enabled: set auth.local.enabled to true and create the first account with strangle-server user add <name> --password <pw>"))
 	}
 	user, err := s.authn.Users.GetUser(c.Request().Context(), req.Username)
 	if err != nil || !auth.VerifyPassword(user.Hash, req.Password) {
@@ -121,7 +121,7 @@ func (s *Server) LoginLDAP(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return apiStatus(http.StatusBadRequest, err)
 	}
-	if s.authDisabled {
+	if s.cfg.AuthDisable {
 		return apiStatus(http.StatusUnauthorized,
 			errors.New("authentication is disabled by auth_disable"))
 	}
@@ -156,7 +156,7 @@ func (s *Server) LoginLDAP(c *echo.Context) error {
 // @Failure 401 {object} apiError "OAuth2 not configured"
 // @Router  /api/v1/login/oauth2 [get]
 func (s *Server) LoginOAuth2(c *echo.Context) error {
-	if s.authDisabled {
+	if s.cfg.AuthDisable {
 		return apiStatus(http.StatusUnauthorized,
 			errors.New("authentication is disabled by auth_disable"))
 	}
@@ -181,7 +181,7 @@ func (s *Server) LoginOAuth2(c *echo.Context) error {
 // @Failure 302 {string} string "Redirect to the UI with ?login_error on failure"
 // @Router  /api/v1/login/oauth2/callback [get]
 func (s *Server) LoginOAuth2Callback(c *echo.Context) error {
-	if s.authDisabled || s.authn.OAuth2 == nil {
+	if s.cfg.AuthDisable || s.authn.OAuth2 == nil {
 		return apiStatus(http.StatusUnauthorized, errors.New("OAuth2 login is not configured"))
 	}
 	q := c.Request().URL.Query()

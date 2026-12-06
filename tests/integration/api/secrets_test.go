@@ -28,7 +28,7 @@ func newSecretsTestServer(t GinkgoTInterface) *api.Server {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	return api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
+	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 
 var _ = Describe("Secret CRUD", func() {
@@ -142,7 +142,7 @@ var _ = Describe("Secret Session Requirement", func() {
 		Expect(d.SyncProjects(context.Background(), testProjects)).To(Succeed())
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
-		s := api.New(&cfg.ServerConfig{},
+		s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 			&controller.Controller{Applier: apr, Store: d},
 			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
 		GinkgoT().Cleanup(func() { _ = d.Close() })

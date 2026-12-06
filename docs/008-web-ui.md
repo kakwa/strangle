@@ -1,6 +1,6 @@
 # 008. Web UI
 
-React + Mantine single-page app, polled every 10 seconds. When authentication is on, unauthenticated visits show a login screen. `auth_disable: true` forces it off.
+React + Mantine single-page app, polled every 10 seconds. Authentication is on unless `auth_disable: true` forces it off; without it, at least one login backend must be enabled or the server refuses to start. When it is on, unauthenticated visits show the local login screen.
 
 | Route           | View                                     |
 | --------------- | ---------------------------------------- |

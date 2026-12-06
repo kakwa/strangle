@@ -271,9 +271,11 @@ func run(cmd *cobra.Command, args []string) error {
 		Syncer:   syncer,
 	}
 	// The authenticator macro groups the login and authorization
-	// dependencies. The optional auth sub-blocks configure role resolution
-	// and the LDAP and OAuth2 login backends; each absent block leaves the
-	// corresponding feature off.
+	// dependencies. The auth sub-blocks configure role resolution and the
+	// login backends: local user login is gated by auth.local.enabled (the
+	// user store is always wired in, for login and role resolution), while
+	// the LDAP and OAuth2 clients are only built when their blocks are
+	// enabled.
 	authn := &api.Authenticator{
 		Users:  users,
 		Tokens: tokens,
@@ -287,7 +289,7 @@ func run(cmd *cobra.Command, args []string) error {
 		}
 		authn.Roles = rs
 	}
-	if conf.Server.Auth.LDAP.Enabled() {
+	if conf.Server.Auth.LDAP.Enabled {
 		l, lerr := auth.NewLDAPClient(auth.LDAPConfig{
 			URL:           conf.Server.Auth.LDAP.URL,
 			BaseDN:        conf.Server.Auth.LDAP.BaseDN,
@@ -303,7 +305,7 @@ func run(cmd *cobra.Command, args []string) error {
 		}
 		authn.LDAP = l
 	}
-	if conf.Server.Auth.OAuth2.Enabled() {
+	if conf.Server.Auth.OAuth2.Enabled {
 		o, oerr := auth.NewOAuth2Client(auth.OAuth2Config{
 			ClientID:      conf.Server.Auth.OAuth2.ClientID,
 			ClientSecret:  conf.Server.Auth.OAuth2.ClientSecret,

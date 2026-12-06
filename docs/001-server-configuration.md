@@ -25,20 +25,23 @@ Project files are described in [Projects and playbooks](003-projects.md).
 | `database.dsn`                   | —                             | **Required.** `postgres://`/`postgresql://` selects PostgreSQL; anything else selects SQLite.   |
 | `workers`                        | `1`                           | Worker processes per project.                                                                   |
 | `workdir`                        | `workdir` beside `server.yml` | Worker sockets, sandbox scratch and runtime files. Relative paths resolve against `server.yml`. |
-| `auth_disable`                   | `false`                       | Force authentication off even when accounts exist.                                              |
+| `auth_disable`                   | `false`                       | Run the API open. Unless set, at least one login backend must be enabled or the server refuses to start. |
 | `auth.token`                     | —                             | Static token accepted only on project `hook` routes.                                            |
 | `auth.cli_token`                 | —                             | User API token for out-of-band API clients; ignored by the server.                              |
+| `auth.local.enabled`             | `false`                       | Enable local user login (accounts from `strangle-server user add`).                             |
 | `auth.roles.default`             | `viewer`                      | Role for identities without a more specific mapping.                                            |
 | `auth.roles.users`               | —                             | `username: role` map; `viewer`, `machine`, `user`, `secret-manager` or `admin`.                 |
 | `auth.roles.groups`              | —                             | `group: role` map applied to groups from the login backend.                                     |
-| `auth.ldap.url`                  | —                             | LDAP/LDAPS URL; enables LDAP login when set.                                                    |
+| `auth.ldap.enabled`              | `false`                       | Enable LDAP login; `auth.ldap.url` and `base_dn` become required.                               |
+| `auth.ldap.url`                  | —                             | LDAP/LDAPS URL (required when `auth.ldap.enabled`).                                             |
 | `auth.ldap.base_dn`              | —                             | Base DN for user searches (required with `auth.ldap.url`).                                      |
 | `auth.ldap.user_filter`          | `(uid=%s)`                    | Search filter; `%s` is replaced with the escaped username.                                      |
 | `auth.ldap.bind_dn` / `bind_password` | —                         | Service account used before searching (directories without anonymous reads).                    |
 | `auth.ldap.group_base_dn`        | —                             | Base DN for group searches; empty disables group (and group-role) resolution.                   |
 | `auth.ldap.group_user_attr`      | `member`                      | Group attribute that lists member DNs.                                                          |
 | `auth.ldap.skip_verify`          | `false`                       | Disable TLS certificate verification.                                                           |
-| `auth.oauth2.client_id` / `client_secret` | —                    | Registered OAuth2 client credentials; enables OAuth2 login when both are set.                   |
+| `auth.oauth2.enabled`            | `false`                       | Enable OAuth2/OIDC login; the client credentials and provider endpoints become required.        |
+| `auth.oauth2.client_id` / `client_secret` | —                    | Registered OAuth2 client credentials (required when `auth.oauth2.enabled`).                    |
 | `auth.oauth2.auth_url` / `token_url` / `user_info_url` | —          | Provider endpoints.                                                                             |
 | `auth.oauth2.scopes`             | `openid profile email`        | Requested scopes.                                                                               |
 | `auth.oauth2.redirect_url`       | —                             | Must point at this server's `/api/v1/login/oauth2/callback`.                                    |

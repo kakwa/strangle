@@ -32,7 +32,7 @@ func newVaultSecretsTestServer(t GinkgoTInterface) (*api.Server, *store.DB) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	s := api.New(&cfg.ServerConfig{},
+	s := api.New(&cfg.ServerConfig{AuthDisable: true},
 		&controller.Controller{Applier: apr, Store: st},
 		&api.Authenticator{Vault: vc}, zap.NewNop())
 	return s, st

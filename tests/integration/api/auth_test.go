@@ -20,12 +20,12 @@ import (
 	"go.uber.org/zap"
 )
 
-// newAuthTestServer builds a server with DB-backed users but no token store.
-// An empty users table keeps the API open.
-func newAuthTestServer(t GinkgoTInterface, d *store.DB) *api.Server {
+// newAuthTestServer builds a server with DB-backed users but no token store,
+// using the given server configuration.
+func newAuthTestServer(t GinkgoTInterface, d *store.DB, serverCfg *cfg.ServerConfig) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
-	return api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: d}, &api.Authenticator{Users: d.Users()}, zap.NewNop())
+	return api.New(serverCfg, &controller.Controller{Applier: apr, Store: d}, &api.Authenticator{Users: d.Users()}, zap.NewNop())
 }
 
 func seedUser(t GinkgoTInterface, users auth.UserStore, name, pw string) {
@@ -82,10 +82,10 @@ var _ = Describe("Me Endpoint Without Auth", func() {
 	})
 })
 
-var _ = Describe("Me Endpoint With Empty User Store", func() {
+var _ = Describe("Me Endpoint With Auth Disabled", func() {
 	It("reports unauthenticated and rejects login without hanging", func() {
 		d := testutil.OpenDB(GinkgoT(), "server")
-		s := newAuthTestServer(GinkgoT(), d) // store, but no users
+		s := newAuthTestServer(GinkgoT(), d, &cfg.ServerConfig{AuthDisable: true})
 
 		rec := doGet(GinkgoT(), s, "/api/v1/me")
 		Expect(rec.Code).To(Equal(http.StatusOK))
@@ -93,7 +93,7 @@ var _ = Describe("Me Endpoint With Empty User Store", func() {
 		Expect(json.NewDecoder(rec.Body).Decode(&me)).To(Succeed())
 		Expect(me.Authenticated).To(BeFalse())
 
-		// No users: login must fail clearly, not hang the UI.
+		// Auth disabled: login must fail clearly, not hang the UI.
 		Expect(postJSON(GinkgoT(), s, "/api/v1/login", `{"username":"a","password":"b"}`, nil).Code).
 			To(Equal(http.StatusUnauthorized))
 		Expect(doGet(GinkgoT(), s, "/api/v1/projects").Code).To(Equal(http.StatusOK))
@@ -104,7 +104,7 @@ var _ = Describe("Login Flow", func() {
 	It("gates the API, issues a session, and closes it on logout", func() {
 		d := testutil.OpenDB(GinkgoT(), "server")
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
-		s := newAuthTestServer(GinkgoT(), d)
+		s := newAuthTestServer(GinkgoT(), d, &cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}})
 
 		// Gated without a session.
 		Expect(doGet(GinkgoT(), s, "/api/v1/projects").Code).To(Equal(http.StatusUnauthorized))
@@ -152,7 +152,7 @@ var _ = Describe("Login Flow", func() {
 func newHookAuthTestServer(t GinkgoTInterface, d *store.DB, syncer project_manager.Syncer, token string) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
-	return api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Token: token}},
+	return api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Token: token, Local: cfg.LocalAuthConfig{Enabled: true}}},
 		&controller.Controller{Applier: apr, Store: d, Syncer: syncer},
 		&api.Authenticator{Users: d.Users()}, zap.NewNop())
 }

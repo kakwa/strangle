@@ -100,7 +100,7 @@ func (e *recordingEnqueuer) EnqueueRun(_ context.Context, project, playbook stri
 func newRunTestServer(t GinkgoTInterface, st store.Store, enq jobqueue.RunEnqueuer) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	return api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: st, Enqueuer: enq}, nil, zap.NewNop())
+	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st, Enqueuer: enq}, nil, zap.NewNop())
 }
 
 const siteRunsPath = "/api/v1/projects/home/playbooks/site/runs"

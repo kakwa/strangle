@@ -4,7 +4,9 @@ Strangle has local accounts, browser sessions, project-scoped API tokens, and op
 
 ## When authentication is on
 
-Authentication is enabled as soon as one local account exists **or** a login backend (`auth.ldap` or `auth.oauth2`) is configured. With neither, the server is open. `auth_disable: true` forces it off even when accounts exist; use only on trusted development setups.
+Authentication is on unless `auth_disable: true` forces it off; with it set the server runs open, so use it only on trusted development setups. Without `auth_disable`, at least one login backend must be enabled — `auth.local.enabled`, `auth.ldap.enabled` or `auth.oauth2.enabled` — or the server refuses to start.
+
+Local user login is switched on with `auth.local.enabled: true`; the LDAP and OAuth2 logins with `auth.ldap.enabled: true` and `auth.oauth2.enabled: true`, which then require the directory settings and client credentials respectively. An enabled local login with no accounts yet still starts the server; login attempts simply fail with 401 until `strangle-server user add` creates the first one.
 
 When authentication is on, every `/api/v1` request needs a session or user token except `GET /health`, the `POST /login*` and `GET /login/oauth2*` endpoints, `POST /logout`, `GET /me` and the OpenAPI/Swagger endpoints. Project `hook` routes also accept `auth.token`.
 
@@ -17,6 +19,8 @@ strangle-server user remove <name>
 ```
 
 Passwords are hashed with argon2id. The command reads the database DSN from `server.yml`; pass `-s` when it is not `config/server.yml`.
+
+Local login is off by default and switched on with `auth.local.enabled: true`; accounts exist only in the database, so the flag and the accounts are independent.
 
 ## Browser sessions
 
@@ -94,11 +98,12 @@ Route gates: `user` or better is required to trigger runs and to patch/accept ho
 
 ## LDAP login
 
-With an `auth.ldap` block, identities authenticate against a directory through `POST /api/v1/login/ldap` (username and password in the body, same shape as the local login):
+With `auth.ldap.enabled: true`, identities authenticate against a directory through `POST /api/v1/login/ldap` (username and password in the body, same shape as the local login). Enabling it makes `url` and `base_dn` required:
 
 ```yaml
 auth:
   ldap:
+    enabled: true
     url: ldap://ldap.example.com:389
     base_dn: dc=example,dc=com
     bind_dn: cn=admin,dc=example,dc=com   # service account, when anonymous reads are off
@@ -110,11 +115,12 @@ auth:
 
 ## OAuth2 login
 
-With an `auth.oauth2` block, the UI logs in through an OAuth2/OIDC provider (e.g. Keycloak) via the authorization-code flow:
+With `auth.oauth2.enabled: true`, the UI logs in through an OAuth2/OIDC provider (e.g. Keycloak) via the authorization-code flow. Enabling it makes the client credentials and the provider endpoints required:
 
 ```yaml
 auth:
   oauth2:
+    enabled: true
     client_id: strangle
     client_secret: ...
     auth_url: https://keycloak.example.com/realms/master/protocol/openid-connect/auth

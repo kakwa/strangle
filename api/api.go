@@ -1,6 +1,3 @@
-// Package api implements the versioned Strangle HTTP API: the handlers and
-// their swaggo annotations, the route table, and the transport wiring
-// (authentication middleware, docs, static UI) around them.
 package api
 
 import (
@@ -23,36 +20,20 @@ import (
 	swag "github.com/swaggo/swag/v2"
 	"go.uber.org/zap"
 
-	// Register the swag-generated OpenAPI document via its init().
-	_ "github.com/kakwa/strangle/api/docs"
+	_ "github.com/kakwa/strangle/api/docs" // swag-generated OpenAPI module
 )
 
-// Server is the strangle HTTP server: the echo handler, its configuration,
-// and the controller and authentication macros it talks to.
 type Server struct {
-	cfg   *cfg.ServerConfig
-	ctl   *controller.Controller
-	authn *Authenticator
-	e     *echo.Echo
-	// Derived once by initAuth from the authenticator and the configuration.
+	cfg          *cfg.ServerConfig
+	ctl          *controller.Controller
+	authn        *Authenticator
+	e            *echo.Echo
 	sessions     *auth.Sessions
 	authOn       bool
-	authDisabled bool
 	authToken    string
 	logger       *zap.SugaredLogger
 	authLogger   *zap.SugaredLogger
 }
-
-// uiFS is the built web UI, embedded in the binary at compile time
-// (see package ui), rooted at ui/dist.
-var uiFS = func() fs.FS {
-	ui, err := fs.Sub(ui.FS, "dist")
-	if err != nil {
-		// dist is embedded at compile time and always present.
-		panic(err)
-	}
-	return ui
-}()
 
 // New returns a Server. The web UI is embedded in the binary; build it with
 // `make ui` (or `make build`) before compiling. The listen address, TLS
@@ -70,7 +51,6 @@ func New(serverCfg *cfg.ServerConfig, ctl *controller.Controller, authn *Authent
 		cfg:          serverCfg,
 		ctl:          ctl,
 		authn:        authn,
-		authDisabled: serverCfg.AuthDisable,
 		authToken:    serverCfg.Auth.Token,
 		logger:       logging.WithComponent(logger, logging.ComponentAPI),
 		authLogger:   logging.WithComponent(logger, logging.ComponentAuth),
@@ -81,11 +61,12 @@ func New(serverCfg *cfg.ServerConfig, ctl *controller.Controller, authn *Authent
 // the embedded web UI, registered on an Echo instance (which implements
 // http.Handler, so tests and the net/http server can use it directly).
 //
-// UI authentication is enforced when a user store is configured and holds at
-// least one user: every /api/* request then needs a valid session or user
-// token, except the login endpoints, GET /api/v1/health (liveness), the docs
-// and GET /api/v1/openapi.json. Without users the server runs open and logs a
-// warning pointing at `strangle-server user add`.
+// UI authentication is enforced unless auth_disable is set, which runs the
+// API open. Otherwise at least one login backend (local, LDAP or OAuth2)
+// must be enabled in the configuration; the process is fatal at startup
+// without one. With authentication on, every /api/* request needs a valid
+// session or user token, except the login endpoints, GET /api/v1/health
+// (liveness), the docs and GET /api/v1/openapi.json.
 func (s *Server) Routes() *echo.Echo {
 	s.initAuth()
 
@@ -165,6 +146,17 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	return err
 }
 
+// uiFS is the built web UI, embedded in the binary at compile time
+// (see package ui), rooted at ui/dist.
+var uiFS = func() fs.FS {
+	ui, err := fs.Sub(ui.FS, "dist")
+	if err != nil {
+		// dist is embedded at compile time and always present.
+		panic(err)
+	}
+	return ui
+}()
+
 // spaHandler serves static files from fsys, falling back to index.html
 // so client-side routing works.
 func spaHandler(fsys fs.FS) http.Handler {
@@ -183,80 +175,6 @@ func spaHandler(fsys fs.FS) http.Handler {
 		}
 		http.ServeFileFS(w, r, fsys, "index.html")
 	})
-}
-
-// Auth is the identity resolved for one request by the server's auth
-// middleware. TokenScopes narrows a bearer token's access to the projects
-// it was created for; an empty slice means an unscoped (CLI) token. Role
-// is the permission level enforced by the role-gated routes; it is admin
-// when roles are not in effect.
-type Auth struct {
-	User        string
-	SessionUser string
-	StaticToken bool
-	TokenScopes []TokenScope
-	Role        auth.Role
-}
-
-// TokenScope names one project a bearer token may access.
-type TokenScope struct {
-	Project string
-}
-
-type authKey struct{}
-
-// WithAuth attaches the resolved identity to a request context.
-func WithAuth(ctx context.Context, a Auth) context.Context {
-	return context.WithValue(ctx, authKey{}, a)
-}
-
-// FromRequest returns the identity attached by the auth middleware. The zero
-// value is returned when the middleware did not run (unit tests calling a
-// handler directly).
-func FromRequest(r *http.Request) Auth {
-	if a, ok := r.Context().Value(authKey{}).(Auth); ok {
-		return a
-	}
-	return Auth{}
-}
-
-// UserFrom returns the authenticated user (session or bearer token owner).
-func UserFrom(r *http.Request) (string, bool) {
-	a := FromRequest(r)
-	return a.User, a.User != ""
-}
-
-// apiError is the uniform error body of the versioned API.
-type apiError struct {
-	Error string `json:"error"`
-}
-
-// statusError pairs an HTTP status with the error to report. Handlers return
-// it; the server's error handler writes the uniform error body.
-type statusError struct {
-	code int
-	err  error
-}
-
-func (e *statusError) Error() string { return e.err.Error() }
-
-func (e *statusError) Unwrap() error { return e.err }
-
-func apiStatus(code int, err error) *statusError {
-	return &statusError{code: code, err: err}
-}
-
-// apiErrorHandler writes the uniform error body for a statusError (or an
-// Echo HTTPError), with a 500 fallback for anything else.
-func apiErrorHandler(c *echo.Context, err error) {
-	code := http.StatusInternalServerError
-	var se *statusError
-	if errors.As(err, &se) {
-		code = se.code
-	} else if he, ok := err.(*echo.HTTPError); ok {
-		code = he.Code
-	}
-	_ = c.JSON(code, apiError{Error: err.Error()})
 }
 
 // projectIn resolves a project by its globally unique name.

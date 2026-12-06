@@ -21,7 +21,7 @@ import (
 // server-global test projects and the supplied membership store.
 func newAccessTestServer(st store.Store, users auth.UserStore, tokens auth.TokenStore, access auth.ProjectAccess) *api.Server {
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	return api.New(&cfg.ServerConfig{},
+	return api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 		&controller.Controller{Applier: apr, Store: st},
 		&api.Authenticator{Users: users, Tokens: tokens, Access: access}, zap.NewNop())
 }

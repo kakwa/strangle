@@ -61,9 +61,11 @@ type ServerConfig struct {
 	// configuration file's directory. Defaults to "workdir" next to
 	// server.yml.
 	Workdir string `yaml:"workdir,omitempty"`
-	// AuthDisable forces UI authentication off even when accounts exist. It
-	// is opt-in (false by default) for local/dev setups where the UI should
-	// stay open to anonymous visitors.
+	// AuthDisable forces UI authentication off, running the API open. Unless
+	// it is set, at least one login backend (auth.local.enabled,
+	// auth.ldap.enabled or auth.oauth2.enabled) must be enabled; without
+	// one the server refuses to start. It is for local/dev setups where the
+	// UI should stay open to anonymous visitors.
 	AuthDisable bool `yaml:"auth_disable,omitempty"`
 	// Auth configures API authentication. Token is the static sync token;
 	// CLIToken is a user bearer token used by the CLI subcommands.
@@ -265,16 +267,29 @@ type AuthConfig struct {
 	// as scripts and dashboards. The server ignores it: it is a client-side
 	// setting only.
 	CLIToken string `yaml:"cli_token,omitempty"`
+	// Local configures local (database-backed) user login.
+	Local LocalAuthConfig `yaml:"local,omitempty"`
 	// Roles maps identities (users and directory groups) to permission
 	// roles. Optional: when the block is absent every authenticated
 	// identity is an admin, the behaviour before roles existed.
 	Roles RolesConfig `yaml:"roles,omitempty"`
-	// LDAP configures LDAP-backed login. Optional; an absent block leaves
-	// LDAP login disabled.
+	// LDAP configures LDAP-backed login. Login is off unless Enabled is
+	// true; then URL and BaseDN are required.
 	LDAP LDAPServerConfig `yaml:"ldap,omitempty"`
-	// OAuth2 configures OAuth2/OIDC-backed login (e.g. Keycloak).
-	// Optional; an absent block leaves OAuth2 login disabled.
+	// OAuth2 configures OAuth2/OIDC-backed login (e.g. Keycloak). Login is
+	// off unless Enabled is true; then the client credentials and provider
+	// endpoints are required.
 	OAuth2 OAuth2ServerConfig `yaml:"oauth2,omitempty"`
+}
+
+// LocalAuthConfig is the auth.local block of server.yml: local,
+// database-backed user login — the accounts created with
+// `strangle-server user add`.
+type LocalAuthConfig struct {
+	// Enabled turns local user login on. When true, accounts created with
+	// `strangle-server user add` may log in through POST /login; when false
+	// (the default) local login is off even if accounts exist.
+	Enabled bool `yaml:"enabled,omitempty"`
 }
 
 // RolesConfig maps identities to permission roles. Resolution takes the
@@ -299,8 +314,12 @@ func (r RolesConfig) Enabled() bool {
 // LDAPServerConfig is the auth.ldap block of server.yml: an LDAP directory
 // to authenticate users against, with optional group resolution.
 type LDAPServerConfig struct {
+	// Enabled turns LDAP login on. When true, URL and BaseDN are required
+	// and validated at startup; when false (the default) the block is
+	// ignored and LDAP login is off.
+	Enabled bool `yaml:"enabled,omitempty"`
 	// URL of the LDAP server, e.g. ldap://127.0.0.1:389 or
-	// ldaps://127.0.0.1:636.
+	// ldaps://127.0.0.1:636. Required when Enabled.
 	URL string `yaml:"url,omitempty"`
 	// BaseDN is the search base for user lookups.
 	BaseDN string `yaml:"base_dn,omitempty"`
@@ -321,16 +340,15 @@ type LDAPServerConfig struct {
 	SkipVerify bool `yaml:"skip_verify,omitempty"`
 }
 
-// Enabled reports whether an LDAP block is configured.
-func (l LDAPServerConfig) Enabled() bool {
-	return l.URL != "" && l.BaseDN != ""
-}
-
 // OAuth2ServerConfig is the auth.oauth2 block of server.yml: an
 // OAuth2/OIDC provider (e.g. Keycloak) to log in through.
 type OAuth2ServerConfig struct {
+	// Enabled turns OAuth2 login on. When true, the client credentials and
+	// the provider endpoints are required and validated at startup; when
+	// false (the default) the block is ignored and OAuth2 login is off.
+	Enabled bool `yaml:"enabled,omitempty"`
 	// ClientID and ClientSecret are the registered OAuth2 client
-	// credentials.
+	// credentials. Required when Enabled.
 	ClientID     string `yaml:"client_id,omitempty"`
 	ClientSecret string `yaml:"client_secret,omitempty"`
 	// AuthURL, TokenURL and UserInfoURL are the provider endpoints.
@@ -353,11 +371,6 @@ type OAuth2ServerConfig struct {
 	GroupsClaim string `yaml:"groups_claim,omitempty"`
 	// SkipVerify disables TLS certificate verification.
 	SkipVerify bool `yaml:"skip_verify,omitempty"`
-}
-
-// Enabled reports whether an OAuth2 block is configured.
-func (o OAuth2ServerConfig) Enabled() bool {
-	return o.ClientID != "" && o.ClientSecret != ""
 }
 
 // EncryptionConfig is the top-level encryption block of server.yml. It
@@ -506,8 +519,11 @@ func (s *ServerConfig) validateVault() error {
 	return nil
 }
 
-// validateAuth checks the auth block: the role map and the external login
-// backends. Each part is independent and optional.
+// validateAuth checks the auth block: the role map and the explicitly
+// enabled login backends. Each part is independent and optional; a backend
+// that is enabled but incomplete fails here, and the requirement that at
+// least one backend is enabled (unless auth_disable is set) is enforced by
+// the server at startup.
 func (s *ServerConfig) validateAuth() error {
 	a := &s.Auth
 	if a.Roles.Enabled() {
@@ -515,7 +531,7 @@ func (s *ServerConfig) validateAuth() error {
 			return fmt.Errorf("server: auth.roles: %w", err)
 		}
 	}
-	if a.LDAP.Enabled() {
+	if a.LDAP.Enabled {
 		if _, err := auth.NewLDAPClient(auth.LDAPConfig{
 			URL:           a.LDAP.URL,
 			BaseDN:        a.LDAP.BaseDN,
@@ -529,7 +545,7 @@ func (s *ServerConfig) validateAuth() error {
 			return fmt.Errorf("server: auth.ldap: %w", err)
 		}
 	}
-	if a.OAuth2.Enabled() {
+	if a.OAuth2.Enabled {
 		if _, err := auth.NewOAuth2Client(auth.OAuth2Config{
 			ClientID:      a.OAuth2.ClientID,
 			ClientSecret:  a.OAuth2.ClientSecret,
