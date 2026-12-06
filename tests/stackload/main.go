@@ -3,7 +3,9 @@
 // secrets of tests/project.yml) and loads the shared Ed25519 SSH key of
 // docker-compose/ssh/ into every project. It goes through the real store
 // APIs (the same ones the server uses at startup), so the generated rows are
-// exactly what the server, API and UI read.
+// exactly what the server, API and UI read. Secrets and SSH keys are stored
+// encrypted with the encryption.key from the server configuration file, the
+// same way the server writes them.
 //
 // It works for both SQLite and PostgreSQL: a bare file path (or a sqlite://,
 // sqlite3:// or file: URI) opens SQLite, a postgres:// or postgresql:// URI
@@ -45,6 +47,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/kakwa/strangle/common/cipher"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
 )
@@ -176,7 +179,13 @@ func runDataset(o options) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	d, err := store.Open(ctx, o.DSN)
+	// The server opens the store with the cipher from server.yml, so the
+	// seeded rows must be written encrypted the same way.
+	c, err := cipher.NewFromBase64(conf.Server.Encryption.Key)
+	if err != nil {
+		return fmt.Errorf("parse encryption key: %w", err)
+	}
+	d, err := store.Open(ctx, o.DSN, store.WithCipher(c))
 	if err != nil {
 		return fmt.Errorf("open store: %w", err)
 	}
@@ -250,7 +259,11 @@ func runKeys(o options) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	d, err := store.Open(ctx, o.DSN)
+	c, err := cipher.NewFromBase64(conf.Server.Encryption.Key)
+	if err != nil {
+		return fmt.Errorf("parse encryption key: %w", err)
+	}
+	d, err := store.Open(ctx, o.DSN, store.WithCipher(c))
 	if err != nil {
 		return fmt.Errorf("open store: %w", err)
 	}

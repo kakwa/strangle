@@ -1,10 +1,10 @@
 // Package cipher provides the symmetric at-rest encryption strangle uses to
 // protect secret values and SSH private keys stored in the database.
 //
-// Values are encrypted with AES-GCM using a key from server.yml. Encrypted
-// values carry a "strangle:" prefix; values without the prefix are treated
-// as plaintext and pass through unchanged, so rows written before
-// encryption was enabled keep working.
+// Values are encrypted with AES-GCM using a key from server.yml. Every
+// non-empty encrypted value carries a "strangle:" prefix; Decrypt rejects
+// values without it, since strangle never stores sensitive material in
+// clear.
 package cipher
 
 import (
@@ -21,9 +21,15 @@ import (
 // prefix marks an encrypted value. Plain values never carry it.
 const prefix = "strangle:"
 
-// ErrNotEncrypted is returned when a value with the encrypted prefix cannot
-// be decrypted, for example because the key changed.
-var ErrNotEncrypted = errors.New("cipher: value is encrypted but could not be decrypted")
+// ErrNotEncrypted is returned by Decrypt for a non-empty value without the
+// encrypted prefix. strangle never stores sensitive values in clear, so such
+// a value is not something this server wrote (for example a row from a
+// database created before encryption was enabled).
+var ErrNotEncrypted = errors.New(`cipher: value is not encrypted (missing "strangle:" prefix)`)
+
+// ErrDecrypt is returned when a value with the encrypted prefix cannot be
+// decrypted, for example because the key changed or the row is corrupt.
+var ErrDecrypt = errors.New("cipher: value is encrypted but could not be decrypted")
 
 // Cipher encrypts and decrypts values with AES-GCM.
 type Cipher struct {
@@ -65,27 +71,30 @@ func (c *Cipher) Encrypt(v string) (string, error) {
 	return prefix + base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(v), nil)), nil
 }
 
-// Decrypt restores a value produced by Encrypt. Values without the encrypted
-// prefix are returned as-is so plaintext rows written before encryption was
-// enabled keep working.
+// Decrypt restores a value produced by Encrypt. Empty values are returned
+// unchanged; a non-empty value without the encrypted prefix is an error,
+// since strangle never stores sensitive values in clear.
 func (c *Cipher) Decrypt(v string) (string, error) {
-	if v == "" || !strings.HasPrefix(v, prefix) {
-		return v, nil
+	if v == "" {
+		return "", nil
+	}
+	if !strings.HasPrefix(v, prefix) {
+		return "", ErrNotEncrypted
 	}
 	raw, err := base64.StdEncoding.DecodeString(v[len(prefix):])
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrNotEncrypted, err)
+		return "", fmt.Errorf("%w: %v", ErrDecrypt, err)
 	}
 	gcm, err := cipher.NewGCM(c.block)
 	if err != nil {
 		return "", fmt.Errorf("cipher: new GCM: %w", err)
 	}
 	if len(raw) < gcm.NonceSize() {
-		return "", ErrNotEncrypted
+		return "", ErrDecrypt
 	}
 	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], nil)
 	if err != nil {
-		return "", ErrNotEncrypted
+		return "", ErrDecrypt
 	}
 	return string(plain), nil
 }

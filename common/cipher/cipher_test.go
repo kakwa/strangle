@@ -93,12 +93,18 @@ var _ = Describe("Encrypt", func() {
 })
 
 var _ = Describe("Decrypt", func() {
-	It("passes legacy plaintext through unchanged", func() {
+	It("passes empty values through unchanged", func() {
 		c := newTestCipher(GinkgoT())
-		got, err := c.Decrypt("legacy-plaintext")
+		got, err := c.Decrypt("")
 		Expect(err).ToNot(HaveOccurred())
-		Expect(got).To(Equal("legacy-plaintext"))
-		Expect(c.Encrypted("legacy-plaintext")).To(BeFalse())
+		Expect(got).To(BeEmpty())
+	})
+
+	It("rejects a value without the encrypted prefix", func() {
+		c := newTestCipher(GinkgoT())
+		_, err := c.Decrypt("plaintext")
+		Expect(err).To(MatchError(ErrNotEncrypted))
+		Expect(c.Encrypted("plaintext")).To(BeFalse())
 	})
 
 	It("fails with the wrong key", func() {
@@ -107,6 +113,6 @@ var _ = Describe("Decrypt", func() {
 		Expect(err).ToNot(HaveOccurred())
 		other := newTestCipher(GinkgoT())
 		_, err = other.Decrypt(enc)
-		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(ErrDecrypt))
 	})
 })

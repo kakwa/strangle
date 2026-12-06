@@ -50,6 +50,12 @@ workers: 2
 # directory the default configuration uses.
 workdir: workdir/
 
+# Symmetric key for encrypting secret values and SSH private keys at rest.
+# Required: the server refuses to start without it. This is a fixed test key
+# for the local test stack, not a secret. See docs/009-encryption-at-rest.md.
+encryption:
+  key: RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw=
+
 # Disable UI authentication explicitly (local/dev test setup).
 auth_disable: true
 

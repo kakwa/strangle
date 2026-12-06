@@ -31,11 +31,17 @@ func writeFile(path, content string) error {
 	return nil
 }
 
+// testEncKey is a valid base64-encoded 32-byte AES key for tests.
+const testEncKey = "RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw="
+
 // writeTree writes server.yml, project.yml and the project's strangle.yml
 // under a fresh temp dir and returns the server and project paths.
 func writeTree(server, project, strangle string) (string, string, error) {
 	if !strings.Contains(server, "dsn:") {
 		server = "database:\n  dsn: postgres://postgres@localhost/strangle\n" + server
+	}
+	if !strings.Contains(server, "encryption:") {
+		server = "encryption:\n  key: " + testEncKey + "\n" + server
 	}
 	dir := GinkgoT().TempDir()
 	serverPath := filepath.Join(dir, "server.yml")
@@ -274,6 +280,42 @@ tls:
 		_, err = Load(serverPath, projectPath)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("tls.cert_file"))
+	})
+})
+
+var _ = Describe("TestLoadEncryption", func() {
+	It("loads a valid key", func() {
+		serverPath, _, err := writeTree("encryption:\n  key: "+testEncKey+"\n", "projects: []\n", strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := LoadServer(serverPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Encryption.Key).To(Equal(testEncKey))
+	})
+
+	It("rejects a missing key", func() {
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "server.yml")
+		Expect(writeFile(path, "database:\n  dsn: postgres://postgres@localhost/strangle\n")).To(Succeed())
+		_, err := LoadServer(path)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("encryption.key is required"))
+	})
+
+	It("rejects a key that is not base64", func() {
+		serverPath, _, err := writeTree("encryption:\n  key: '!!!'\n", "projects: []\n", strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = LoadServer(serverPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("not valid base64"))
+	})
+
+	It("rejects a key of the wrong length", func() {
+		// base64 of ten zero bytes: decodes to 10 bytes, not 16/24/32.
+		serverPath, _, err := writeTree("encryption:\n  key: AAAAAAAAAAAAAA==\n", "projects: []\n", strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = LoadServer(serverPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("16, 24 or 32 bytes"))
 	})
 })
 

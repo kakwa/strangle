@@ -27,6 +27,14 @@ schedule: "@every 1m"
 database:
   dsn: postgres://postgres@127.0.0.1:5432/strangle
 
+# Symmetric key for encrypting secret values and SSH private keys at rest
+# in the database. Required: the server refuses to start without it. The
+# value below is a development placeholder — generate your own with
+# `openssl rand -base64 32` and keep it secret. See
+# docs/009-encryption-at-rest.md.
+encryption:
+  key: RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw=
+
 # How many worker child processes to spawn per project for running
 # playbooks. Each worker is pinned to one project and owns one embedded
 # Ansible interpreter; runs on one worker are serialized, so more workers

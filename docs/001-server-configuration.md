@@ -45,7 +45,7 @@ Project files are described in [Projects and playbooks](003-projects.md).
 | `auth.oauth2.username_claim`     | `preferred_username`          | Userinfo claim carrying the username (falls back to `sub`).                                     |
 | `auth.oauth2.groups_claim`       | —                             | Userinfo claim carrying group names (list or comma string); empty disables group-role mapping.  |
 | `auth.oauth2.skip_verify`        | `false`                       | Disable TLS certificate verification.                                                           |
-| `encryption.key`                 | —                             | Base64 AES key (16/24/32 bytes); when set, secret values and SSH private keys are encrypted at rest in the database. See [Encryption at rest](010-encryption-at-rest.md). |
+| `encryption.key`                 | —                             | **Required.** Base64 AES key (16/24/32 bytes); secret values and SSH private keys are always encrypted at rest in the database. The server refuses to start without it. See [Encryption at rest](009-encryption-at-rest.md). |
 | `sandbox.enabled`                | `false`                       | Enable Landlock worker isolation.                                                               |
 | `sandbox.read_only`              | —                             | Extra readable paths.                                                                           |
 | `sandbox.writable`               | —                             | Extra writable paths.                                                                           |
@@ -70,6 +70,8 @@ schedule: "@every 15m"
 workers: 2
 database:
   dsn: postgres://postgres@127.0.0.1:5432/strangle
+encryption:
+  key: <openssl rand -base64 32>
 ```
 
 ## Database

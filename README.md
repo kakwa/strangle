@@ -65,4 +65,33 @@ workers. River's SQLite driver is experimental; use PostgreSQL for production.
 
 ## Develop
 
-TODO
+Use `make` rather than plain `go build`/`go test` — the Makefile exports the `PKG_CONFIG` wrapper that `cpy/v3` needs to find the embedded CPython.
+
+```sh
+make build        # OpenAPI + UI + both binaries into bin/
+make test         # unit and integration tests (SQLite)
+make coverage     # coverage profile + summary
+make vet lint     # static analysis (go vet + golangci-lint)
+make vulncheck    # dependency vulnerability scan (needs network)
+make swag         # regenerate the OpenAPI document
+make swag-check   # fail if the checked-in OpenAPI is stale
+```
+
+### Web UI
+
+`make ui` builds the production UI into `ui/dist`, which is embedded into the
+server binary at compile time. For development:
+
+```sh
+make ui-dev   # Vite on :5173, proxying /api to :8080
+```
+
+See [docs/008-web-ui.md](docs/008-web-ui.md) for the screens.
+
+### Integration stack
+
+`make start-deps` brings up Vault, PostgreSQL, LDAP, Keycloak and four SSH
+nodes, and prints the Vault AppRole credentials. `make stop-deps` tears it down.
+The `tests/` directory has a self-contained stack that runs real playbook runs
+against the simulated nodes — see [tests/README.md](tests/README.md) and
+[docker-compose/README.md](docker-compose/README.md).

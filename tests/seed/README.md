@@ -20,8 +20,9 @@ go run ./tests/seed \
 ```
 
 `-config-dir` writes `server.yml`, `project.yml` and a `projects/` tree;
-the generated `server.yml` already contains the DSN. The same seed value
-reproduces the same dataset. With the defaults: 16 projects, 51
+the generated `server.yml` already contains the DSN and a development-only
+`encryption.key` (the dataset holds no secrets). Replace the key if you load
+real data. The same seed value reproduces the same dataset. With the defaults: 16 projects, 51
 playbooks, 3,961 hosts, 165 past runs (41 failed) and 3 accounts.
 
 | Login / password      | Access                 |

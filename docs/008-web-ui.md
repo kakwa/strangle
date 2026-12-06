@@ -1,4 +1,4 @@
-# 009. Web UI
+# 008. Web UI
 
 React + Mantine single-page app, polled every 10 seconds. When authentication is on, unauthenticated visits show a login screen. `auth_disable: true` forces it off.
 

@@ -16,6 +16,7 @@ controller/
 common/
   anonymizer/   secret masking
   auth/         accounts, sessions, tokens, access
+  cipher/       AES-GCM at-rest encryption (`strangle:`-prefixed values)
   jobprotocol/  master/worker RPC types
   logging/      zap logger
   sandboxing/   Landlock
@@ -35,6 +36,7 @@ Responsibilities:
 - **`project_manager`** performs git operations with go-git and reloads project config.
 - **`ssh`** builds one manager per playbook scope with certificate and host-key providers.
 - **`model`** is the only database layer; **`common/vault`** is shared by vault secrets and SSH certificates.
+- **`common/cipher`** encrypts secret values and SSH key material at rest (AES-GCM, `strangle:`-prefixed); **`model`** applies it on read and write. The key is required in `server.yml`.
 - **`config`** loads and validates YAML and resolves relative paths.
 
 See [architecture](001-architecture.md), [database schema](003-database-schema.md) and [API pagination](004-api-pagination.md).

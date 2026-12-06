@@ -552,6 +552,11 @@ func writeConfig(o options, specs []projectSpec) error {
 	server.WriteString("workers: 1\n")
 	server.WriteString("database:\n")
 	fmt.Fprintf(&server, "  dsn: %s\n", strconv.Quote(o.DSN))
+	// encryption.key is required in server.yml; the seeded data holds no
+	// secrets or SSH keys, so a fixed development key is enough to make the
+	// generated config loadable.
+	server.WriteString("encryption:\n")
+	server.WriteString("  key: RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw=\n")
 	if err := writeFile(filepath.Join(o.ConfigDir, "server.yml"), server.String()); err != nil {
 		return err
 	}

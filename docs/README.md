@@ -11,15 +11,15 @@ Start with the task you want to accomplish.
 - [005. Secrets](005-secrets.md) — declaring, storing, masking, rotating.
 - [006. Vault secrets](006-secrets-vault.md) — Vault/OpenBao KV v2 backend.
 - [007. Facts](007-facts.md) — stored per-host facts, cross-host `external_facts` and limitations.
-- [009. Web UI](009-web-ui.md) — screens and development.
-- [010. Encryption at rest](010-encryption-at-rest.md) — symmetric encryption of stored secrets and SSH keys.
+- [008. Web UI](008-web-ui.md) — screens and development.
+- [009. Encryption at rest](009-encryption-at-rest.md) — symmetric encryption of stored secrets and SSH keys.
 
 ## Internal documentation
 
 - [001. Architecture](internal/001-architecture.md) — processes, jobs, secrets, shutdown.
 - [002. Code layout](internal/002-code-layout.md) — package map.
 - [003. Database schema](internal/003-database-schema.md) — tables and relationships.
-- [004. API pagination](internal/004-api-pagination.md) — list envelope and cursors.
+- [004. List responses and pagination](internal/004-api-pagination.md) — list envelope and cursors.
 - [005. Secret rotation](internal/005-secret-rotation.md) — companions and lifecycle.
 
 ## HTTP API

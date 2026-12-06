@@ -355,15 +355,10 @@ func (o OAuth2ServerConfig) Enabled() bool {
 // holds the symmetric key with which secret values and SSH private keys
 // are encrypted at rest in the database.
 type EncryptionConfig struct {
-	// Key is the base64-encoded AES key of 16, 24 or 32 bytes. When set,
-	// secret values and SSH private keys are stored encrypted; without it
-	// they are stored in clear, the legacy behaviour.
-	Key string `yaml:"key,omitempty"`
-}
-
-// Enabled reports whether at-rest encryption is configured.
-func (e EncryptionConfig) Enabled() bool {
-	return strings.TrimSpace(e.Key) != ""
+	// Key is the base64-encoded AES key of 16, 24 or 32 bytes. It is
+	// required: secret values and SSH private keys are always encrypted
+	// at rest, and the server refuses to start without it.
+	Key string `yaml:"key"`
 }
 
 // DatabaseConfig configures the database that stores run history.
@@ -544,12 +539,13 @@ func (s *ServerConfig) validateAuth() error {
 	return nil
 }
 
-// validateEncryption checks the top-level encryption block. An absent key
-// is valid (no at-rest encryption); a present key must decode to 16, 24 or
-// 32 bytes of AES key material.
+// validateEncryption checks the top-level encryption block. The key is
+// required: secret values and SSH private keys are always encrypted at
+// rest. It must be base64 and decode to 16, 24 or 32 bytes of AES key
+// material.
 func (s *ServerConfig) validateEncryption() error {
-	if !s.Encryption.Enabled() {
-		return nil
+	if strings.TrimSpace(s.Encryption.Key) == "" {
+		return errors.New("server: encryption.key is required (base64-encoded AES key of 16, 24 or 32 bytes; generate one with `openssl rand -base64 32`)")
 	}
 	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s.Encryption.Key))
 	if err != nil {

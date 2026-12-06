@@ -112,25 +112,23 @@ var _ = Describe("SSH Keys Encrypted At Rest", func() {
 	})
 })
 
-var _ = Describe("Legacy Plaintext Secret Rows", func() {
-	// Rows written before encryption was enabled carry no prefix and must
-	// keep reading back as-is, unmodified.
-	It("reads unprefixed rows through unchanged", func() {
-		st, db := newEncryptedStore(GinkgoT(), "enc-legacy")
+var _ = Describe("Unencrypted Secret Rows", func() {
+	// strangle never stores sensitive values in clear: a row without the
+	// encrypted prefix (for example one from a database created before
+	// encryption) is rejected on read instead of returned as-is.
+	It("rejects an unprefixed row on read", func() {
+		st, db := newEncryptedStore(GinkgoT(), "enc-unencrypted")
 		s := encryptedServer(GinkgoT(), st)
 
 		id, err := st.ProjectID(context.Background(), "home")
 		Expect(err).ToNot(HaveOccurred())
-		const value = "old-plaintext"
 		_, err = db.Exec("INSERT INTO secrets (project_id, name, type, value) VALUES ($1, $2, 'internal', $3)",
-			id, "legacy", value)
+			id, "unencrypted", "old-plaintext")
 		Expect(err).ToNot(HaveOccurred())
 
-		rec := doGet(GinkgoT(), s, "/api/v1/projects/home/secrets/legacy")
-		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
-		var got secretValue
-		Expect(json.NewDecoder(rec.Body).Decode(&got)).To(Succeed())
-		Expect(got.Value).To(Equal(value))
+		rec := doGet(GinkgoT(), s, "/api/v1/projects/home/secrets/unencrypted")
+		Expect(rec.Code).To(Equal(http.StatusInternalServerError), "body %s", rec.Body.String())
+		Expect(rec.Body.String()).To(ContainSubstring("not encrypted"))
 	})
 })
 
