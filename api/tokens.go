@@ -20,10 +20,15 @@ type tokenCreateResponse struct {
 	Token auth.Token `json:"token"`
 }
 
+type tokenListResponse struct {
+	Data  []*auth.Token `json:"data"`
+	Links listLinks     `json:"_links"`
+}
+
 // tokenScope resolves and validates the project of a token route. Tokens
 // are managed only through a project URL.
-func (a *API) tokenScope(c *echo.Context) (string, error) {
-	if _, err := a.requireProject(c); err != nil {
+func (s *Server) tokenScope(c *echo.Context) (string, error) {
+	if _, err := s.requireProject(c); err != nil {
 		return "", err
 	}
 	return c.Param("project"), nil
@@ -55,17 +60,17 @@ func tokenOwner(r *http.Request) string {
 // @Failure 404 {object} apiError "unknown project"
 // @Failure 503 {object} apiError "token storage is not configured"
 // @Router  /api/v1/projects/{project}/tokens [get]
-func (a *API) ListTokens(c *echo.Context) error {
-	if a.Tokens == nil {
+func (s *Server) ListTokens(c *echo.Context) error {
+	if s.authn.Tokens == nil {
 		return apiStatus(http.StatusServiceUnavailable, errors.New("token storage is not configured"))
 	}
 	r := c.Request()
-	project, err := a.tokenScope(c)
+	project, err := s.tokenScope(c)
 	if err != nil {
 		return err
 	}
 	owner := tokenOwner(r)
-	tokens, err := a.Tokens.List(r.Context(), owner, project)
+	tokens, err := s.authn.Tokens.List(r.Context(), owner, project)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
@@ -95,12 +100,12 @@ func (a *API) ListTokens(c *echo.Context) error {
 // @Failure 409 {object} apiError "token already exists"
 // @Failure 503 {object} apiError "token storage is not configured"
 // @Router  /api/v1/projects/{project}/tokens [post]
-func (a *API) CreateToken(c *echo.Context) error {
-	if a.Tokens == nil {
+func (s *Server) CreateToken(c *echo.Context) error {
+	if s.authn.Tokens == nil {
 		return apiStatus(http.StatusServiceUnavailable, errors.New("token storage is not configured"))
 	}
 	r := c.Request()
-	project, err := a.tokenScope(c)
+	project, err := s.tokenScope(c)
 	if err != nil {
 		return err
 	}
@@ -109,15 +114,15 @@ func (a *API) CreateToken(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return apiStatus(http.StatusBadRequest, err)
 	}
-	raw, tok, err := a.Tokens.Create(r.Context(), owner, project, req.Name, durationHours(req.TTLHours))
+	raw, tok, err := s.authn.Tokens.Create(r.Context(), owner, project, req.Name, durationHours(req.TTLHours))
 	if err != nil {
 		if strings.Contains(err.Error(), "already exists") {
 			return apiStatus(http.StatusConflict, err)
 		}
 		return apiStatus(http.StatusBadRequest, err)
 	}
-	if a.AuthLogger != nil {
-		a.AuthLogger.Infow("API token created",
+	if s.authLogger != nil {
+		s.authLogger.Infow("API token created",
 			"username", owner, "token", tok.Name, "project", project)
 	}
 	return c.JSON(http.StatusCreated, tokenCreateResponse{Raw: raw, Token: *tok})
@@ -139,17 +144,17 @@ func (a *API) CreateToken(c *echo.Context) error {
 // @Failure 404 {object} apiError "unknown project or token"
 // @Failure 503 {object} apiError "token storage is not configured"
 // @Router  /api/v1/projects/{project}/tokens/{name} [delete]
-func (a *API) DeleteToken(c *echo.Context) error {
-	if a.Tokens == nil {
+func (s *Server) DeleteToken(c *echo.Context) error {
+	if s.authn.Tokens == nil {
 		return apiStatus(http.StatusServiceUnavailable, errors.New("token storage is not configured"))
 	}
 	r := c.Request()
-	project, err := a.tokenScope(c)
+	project, err := s.tokenScope(c)
 	if err != nil {
 		return err
 	}
 	owner := tokenOwner(r)
-	if err := a.Tokens.Remove(r.Context(), owner, project, c.Param("name")); err != nil {
+	if err := s.authn.Tokens.Remove(r.Context(), owner, project, c.Param("name")); err != nil {
 		if errors.Is(err, auth.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}

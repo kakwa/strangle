@@ -85,20 +85,20 @@ func validateKVPath(path string) (string, error) {
 // matching the shape the worker expects at run time. On failure it returns
 // the HTTP status to answer with: 503 when the server has no vault block,
 // 404 when the KV secret or key is missing, 502 for any other Vault error.
-func (a *API) vaultValue(ctx context.Context, s store.SecretRecord) (string, int, error) {
-	if a.Vault == nil {
+func (s *Server) vaultValue(ctx context.Context, rec store.SecretRecord) (string, int, error) {
+	if s.authn.Vault == nil {
 		return "", http.StatusServiceUnavailable, errors.New("vault is not configured (server: vault block)")
 	}
-	data, err := a.Vault.ReadKV(ctx, s.Path)
+	data, err := s.authn.Vault.ReadKV(ctx, rec.Path)
 	if err != nil {
 		if errors.Is(err, vault.ErrNotFound) {
-			return "", http.StatusNotFound, fmt.Errorf("no secrets stored at vault path %q", s.Path)
+			return "", http.StatusNotFound, fmt.Errorf("no secrets stored at vault path %q", rec.Path)
 		}
 		return "", http.StatusBadGateway, err
 	}
-	value, ok := data[s.Name]
+	value, ok := data[rec.Name]
 	if !ok {
-		return "", http.StatusNotFound, fmt.Errorf("vault secret %q: no key %q at path %q", s.Name, s.Name, s.Path)
+		return "", http.StatusNotFound, fmt.Errorf("vault secret %q: no key %q at path %q", rec.Name, rec.Name, rec.Path)
 	}
 	return value, 0, nil
 }
@@ -127,19 +127,19 @@ type secretExportResponse struct {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project"
 // @Router  /api/v1/projects/{project}/secrets [get]
-func (a *API) ListSecrets(c *echo.Context) error {
+func (s *Server) ListSecrets(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireProject(c); err != nil {
+	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
-	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	secrets, err := a.Store.ListSecrets(r.Context(), id)
+	secrets, err := s.ctl.Store.ListSecrets(r.Context(), id)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
@@ -174,12 +174,12 @@ func (a *API) ListSecrets(c *echo.Context) error {
 // @Failure 502 {object} apiError "Vault error (vault type)"
 // @Failure 503 {object} apiError "vault is not configured (vault type)"
 // @Router  /api/v1/projects/{project}/secrets/{name} [get]
-func (a *API) GetSecret(c *echo.Context) error {
+func (s *Server) GetSecret(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireProject(c); err != nil {
+	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
-	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -194,7 +194,7 @@ func (a *API) GetSecret(c *echo.Context) error {
 	}
 	// A vault-type secret has no stored value and no version metadata: its
 	// value is read from the configured Vault KV store at its path.
-	secret, err := a.Store.Secret(r.Context(), id, name)
+	secret, err := s.ctl.Store.Secret(r.Context(), id, name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -205,17 +205,17 @@ func (a *API) GetSecret(c *echo.Context) error {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
 	if secret.Type == store.SecretTypeVault {
-		value, status, err := a.vaultValue(r.Context(), secret)
+		value, status, err := s.vaultValue(r.Context(), secret)
 		if err != nil {
 			return apiStatus(status, err)
 		}
-		if a.AuthLogger != nil {
-			a.AuthLogger.Infow("secret read",
+		if s.authLogger != nil {
+			s.authLogger.Infow("secret read",
 				"project", c.Param("project"), "secret", name, "type", "vault")
 		}
 		return c.JSON(http.StatusOK, secretValueResponse{Name: name, Value: value})
 	}
-	value, versionUUID, err := a.Store.ReadSecret(r.Context(), id, name)
+	value, versionUUID, err := s.ctl.Store.ReadSecret(r.Context(), id, name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -225,8 +225,8 @@ func (a *API) GetSecret(c *echo.Context) error {
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	if a.AuthLogger != nil {
-		a.AuthLogger.Infow("secret read",
+	if s.authLogger != nil {
+		s.authLogger.Infow("secret read",
 			"project", c.Param("project"), "secret", c.Param("name"))
 	}
 	return c.JSON(http.StatusOK, secretValueResponse{
@@ -251,9 +251,9 @@ func (a *API) GetSecret(c *echo.Context) error {
 // @Failure 404 {object} apiError "unknown project"
 // @Failure 409 {object} apiError "secret name already exists"
 // @Router  /api/v1/projects/{project}/secrets [post]
-func (a *API) CreateSecret(c *echo.Context) error {
+func (s *Server) CreateSecret(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireProject(c); err != nil {
+	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
 	var req secretCreateRequest
@@ -274,7 +274,7 @@ func (a *API) CreateSecret(c *echo.Context) error {
 	default:
 		return apiStatus(http.StatusBadRequest, fmt.Errorf("unknown secret type %q (use %q or %q)", req.Type, store.SecretTypeInternal, store.SecretTypeVault))
 	}
-	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -295,7 +295,7 @@ func (a *API) CreateSecret(c *echo.Context) error {
 			return apiStatus(http.StatusBadRequest, perr)
 		}
 		secret := store.SecretRecord{ProjectID: id, Name: req.Name, Type: secretType, Path: path}
-		if err := a.Store.AddSecret(r.Context(), secret); err != nil {
+		if err := s.ctl.Store.AddSecret(r.Context(), secret); err != nil {
 			if errors.Is(err, store.ErrSecretExists) {
 				return apiStatus(http.StatusConflict, err)
 			}
@@ -304,8 +304,8 @@ func (a *API) CreateSecret(c *echo.Context) error {
 			}
 			return apiStatus(http.StatusInternalServerError, err)
 		}
-		if a.AuthLogger != nil {
-			a.AuthLogger.Infow("secret stored",
+		if s.authLogger != nil {
+			s.authLogger.Infow("secret stored",
 				"project", c.Param("project"), "secret", req.Name, "type", "vault")
 		}
 		return c.JSON(http.StatusCreated, secretValueResponse{Name: req.Name, Path: path})
@@ -323,7 +323,7 @@ func (a *API) CreateSecret(c *echo.Context) error {
 		return apiStatus(http.StatusBadRequest, errors.New("value is required (or a setting that generates one)"))
 	}
 	secret := store.SecretRecord{ProjectID: id, Name: req.Name, Value: value}
-	if err := a.Store.AddSecret(r.Context(), secret); err != nil {
+	if err := s.ctl.Store.AddSecret(r.Context(), secret); err != nil {
 		if errors.Is(err, store.ErrSecretExists) {
 			return apiStatus(http.StatusConflict, err)
 		}
@@ -335,18 +335,18 @@ func (a *API) CreateSecret(c *echo.Context) error {
 	if req.Setting != nil {
 		// Version-manage the freshly stored secret; on failure the secret
 		// itself stays usable, it is simply left manually managed.
-		if err := a.Store.SetSecretSetting(r.Context(), id, req.Name, *req.Setting); err != nil {
-			if a.Logger != nil {
-				a.Logger.Errorw("event", "secret.setting_failed",
+		if err := s.ctl.Store.SetSecretSetting(r.Context(), id, req.Name, *req.Setting); err != nil {
+			if s.logger != nil {
+				s.logger.Errorw("event", "secret.setting_failed",
 					"project", c.Param("project"), "secret", req.Name, "error", err)
 			}
 		}
 	}
-	if a.AuthLogger != nil {
-		a.AuthLogger.Infow("secret stored",
+	if s.authLogger != nil {
+		s.authLogger.Infow("secret stored",
 			"project", c.Param("project"), "secret", req.Name)
 	}
-	_, versionUUID, _ := a.Store.ReadSecret(r.Context(), id, req.Name)
+	_, versionUUID, _ := s.ctl.Store.ReadSecret(r.Context(), id, req.Name)
 	return c.JSON(http.StatusCreated, secretValueResponse{Name: req.Name, Value: value, UUID: versionUUID})
 }
 
@@ -367,9 +367,9 @@ func (a *API) CreateSecret(c *echo.Context) error {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project or secret"
 // @Router  /api/v1/projects/{project}/secrets/{name} [put]
-func (a *API) UpdateSecret(c *echo.Context) error {
+func (s *Server) UpdateSecret(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireProject(c); err != nil {
+	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
 	var req secretCreateRequest
@@ -379,7 +379,7 @@ func (a *API) UpdateSecret(c *echo.Context) error {
 	if req.Value == "" && req.Path == "" {
 		return apiStatus(http.StatusBadRequest, errors.New("value (internal type) or path (vault type) is required"))
 	}
-	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -395,7 +395,7 @@ func (a *API) UpdateSecret(c *echo.Context) error {
 	// The stored type decides what the update may change: a vault secret is
 	// externally managed in Vault, so only its path can change; an internal
 	// secret only its value.
-	secret, err := a.Store.Secret(r.Context(), id, name)
+	secret, err := s.ctl.Store.Secret(r.Context(), id, name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -416,15 +416,15 @@ func (a *API) UpdateSecret(c *echo.Context) error {
 		if perr != nil {
 			return apiStatus(http.StatusBadRequest, perr)
 		}
-		updated, uerr := a.Store.UpdateSecretPath(r.Context(), id, name, path)
+		updated, uerr := s.ctl.Store.UpdateSecretPath(r.Context(), id, name, path)
 		if uerr != nil {
 			if errors.Is(uerr, store.ErrNotFound) {
 				return apiStatus(http.StatusNotFound, uerr)
 			}
 			return apiStatus(http.StatusInternalServerError, uerr)
 		}
-		if a.AuthLogger != nil {
-			a.AuthLogger.Infow("secret path updated",
+		if s.authLogger != nil {
+			s.authLogger.Infow("secret path updated",
 				"project", c.Param("project"), "secret", name)
 		}
 		return c.JSON(http.StatusOK, secretValueResponse{Name: name, Path: updated.Path})
@@ -436,7 +436,7 @@ func (a *API) UpdateSecret(c *echo.Context) error {
 	// value replaces the current one, the old value becomes a previous
 	// version, and the metadata and index are updated. An explicit PUT is an
 	// admin action and always wins over the defer check.
-	_, found, err := a.Store.SecretSetting(r.Context(), id, name)
+	_, found, err := s.ctl.Store.SecretSetting(r.Context(), id, name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -444,7 +444,7 @@ func (a *API) UpdateSecret(c *echo.Context) error {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
 	if found {
-		res, err := a.Store.RotateSecret(r.Context(), id, name, store.RotateOptions{
+		res, err := s.ctl.Store.RotateSecret(r.Context(), id, name, store.RotateOptions{
 			Value: req.Value, SkipDefer: true,
 		})
 		if err != nil {
@@ -453,8 +453,8 @@ func (a *API) UpdateSecret(c *echo.Context) error {
 			}
 			return apiStatus(http.StatusInternalServerError, err)
 		}
-		if a.AuthLogger != nil {
-			a.AuthLogger.Infow("secret rotated",
+		if s.authLogger != nil {
+			s.authLogger.Infow("secret rotated",
 				"project", c.Param("project"), "secret", name)
 		}
 		return c.JSON(http.StatusOK, secretValueResponse{
@@ -463,14 +463,14 @@ func (a *API) UpdateSecret(c *echo.Context) error {
 	}
 	// Legacy path: the secret has no rotation setting and stays manually
 	// managed — the value is simply replaced.
-	if _, err := a.Store.UpdateSecret(r.Context(), id, name, req.Value); err != nil {
+	if _, err := s.ctl.Store.UpdateSecret(r.Context(), id, name, req.Value); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	if a.AuthLogger != nil {
-		a.AuthLogger.Infow("secret rotated",
+	if s.authLogger != nil {
+		s.authLogger.Infow("secret rotated",
 			"project", c.Param("project"), "secret", name)
 	}
 	return c.JSON(http.StatusOK, secretValueResponse{Name: name, Value: req.Value})
@@ -500,9 +500,9 @@ type RotateSecretRequest struct {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project or secret"
 // @Router  /api/v1/projects/{project}/secrets/{name}/rotate [post]
-func (a *API) RotateSecret(c *echo.Context) error {
+func (s *Server) RotateSecret(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireProject(c); err != nil {
+	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
 	var req RotateSecretRequest
@@ -510,7 +510,7 @@ func (a *API) RotateSecret(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil && !errors.Is(err, io.EOF) {
 		return apiStatus(http.StatusBadRequest, err)
 	}
-	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -518,7 +518,7 @@ func (a *API) RotateSecret(c *echo.Context) error {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
 	// A rotation setting is required for generation-based rotation.
-	if _, found, err := a.Store.SecretSetting(r.Context(), id, c.Param("name")); err != nil {
+	if _, found, err := s.ctl.Store.SecretSetting(r.Context(), id, c.Param("name")); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}
@@ -529,7 +529,7 @@ func (a *API) RotateSecret(c *echo.Context) error {
 	} else if !found {
 		return apiStatus(http.StatusBadRequest, store.ErrNoRotationSetting)
 	}
-	res, err := a.Store.RotateSecret(r.Context(), id, c.Param("name"), store.RotateOptions{
+	res, err := s.ctl.Store.RotateSecret(r.Context(), id, c.Param("name"), store.RotateOptions{
 		Value:     req.Value,
 		SkipDefer: true,
 	})
@@ -539,8 +539,8 @@ func (a *API) RotateSecret(c *echo.Context) error {
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	if a.AuthLogger != nil {
-		a.AuthLogger.Infow("secret rotated",
+	if s.authLogger != nil {
+		s.authLogger.Infow("secret rotated",
 			"project", c.Param("project"), "secret", c.Param("name"), "forced", res.Forced)
 	}
 	return c.JSON(http.StatusOK, secretValueResponse{
@@ -563,19 +563,19 @@ func (a *API) RotateSecret(c *echo.Context) error {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project or secret"
 // @Router  /api/v1/projects/{project}/secrets/{name} [delete]
-func (a *API) DeleteSecret(c *echo.Context) error {
+func (s *Server) DeleteSecret(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireProject(c); err != nil {
+	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
-	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	if err := a.Store.DeleteSecret(r.Context(), id, c.Param("name")); err != nil {
+	if err := s.ctl.Store.DeleteSecret(r.Context(), id, c.Param("name")); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}
@@ -584,8 +584,8 @@ func (a *API) DeleteSecret(c *echo.Context) error {
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	if a.AuthLogger != nil {
-		a.AuthLogger.Infow("secret removed",
+	if s.authLogger != nil {
+		s.authLogger.Infow("secret removed",
 			"project", c.Param("project"), "secret", c.Param("name"))
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -607,38 +607,38 @@ func (a *API) DeleteSecret(c *echo.Context) error {
 // @Failure 502 {object} apiError "Vault error (vault type)"
 // @Failure 503 {object} apiError "vault is not configured (vault type)"
 // @Router  /api/v1/projects/{project}/secrets/export [get]
-func (a *API) ExportSecrets(c *echo.Context) error {
+func (s *Server) ExportSecrets(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireProject(c); err != nil {
+	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
-	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	secrets, err := a.Store.ListSecrets(r.Context(), id)
+	secrets, err := s.ctl.Store.ListSecrets(r.Context(), id)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
 	values := make(map[string]string, len(secrets))
-	for _, s := range secrets {
-		if s.Type == store.SecretTypeVault {
+	for _, rec := range secrets {
+		if rec.Type == store.SecretTypeVault {
 			// A vault secret's value is read from the configured Vault KV
 			// store, not from the row.
-			value, status, verr := a.vaultValue(r.Context(), s)
+			value, status, verr := s.vaultValue(r.Context(), rec)
 			if verr != nil {
 				return apiStatus(status, verr)
 			}
-			values[s.Name] = value
+			values[rec.Name] = value
 			continue
 		}
-		values[s.Name] = s.Value
+		values[rec.Name] = rec.Value
 	}
-	if a.AuthLogger != nil {
-		a.AuthLogger.Infow("secrets exported",
+	if s.authLogger != nil {
+		s.authLogger.Infow("secrets exported",
 			"project", c.Param("project"), "count", len(secrets))
 	}
 	return c.JSON(http.StatusOK, secretExportResponse{

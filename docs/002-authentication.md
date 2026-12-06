@@ -85,12 +85,12 @@ The roles, most to least privileged:
 - `admin` manages projects, users and API tokens, on top of secret-manager.
 - `secret-manager` manages secrets (create, update, rotate, delete) and SSH keys, on top of user.
 - `user` triggers runs (playbook and host), accepts host keys, patches hosts and calls the project sync hook, on top of viewer.
-- `machine` is a machine-to-machine identity: on top of viewer reads it may call the secret version ticker (`POST /ticker/{uuid}`) and the project sync hook (`POST /projects/{project}/hook`), and nothing else. Assign it to service accounts that report secret usage or trigger re-syncs from a CI system.
+- `machine` is a machine-to-machine identity: on top of viewer reads it may call the secret version ticker (`POST /projects/{project}/secret-tickers/{uuid}`) and the project sync hook (`POST /projects/{project}/hook`), and nothing else. Assign it to service accounts that report secret usage or trigger re-syncs from a CI system.
 - `viewer` reads projects, hosts, runs and artifacts.
 
 An identity's role is the **highest** of its default, its `users` entry and its groups' entries; a mapping never downgrades an identity. `machine` ranks just above `viewer` so that an explicit machine mapping survives the resolution against a viewer default. Roles apply to sessions (frozen at login, re-evaluated at the next login) and to bearer tokens (resolved from the token owner on every request; tokens carry no groups). When `auth.roles` is absent, every authenticated identity is admin, i.e. roles are not in effect.
 
-Route gates: `user` or better is required to trigger runs and to patch/accept host keys; `secret-manager` or better is required to manage secrets and SSH keys; `admin` is required to manage API tokens; the sync hook admits `user` or better **or** `machine`. The ticker has no role gate — any authenticated identity may tick, including machine accounts; the handler re-checks project access. All read routes are open to every authenticated role. A rejected request gets `403` naming the required role(s).
+Route gates: `user` or better is required to trigger runs and to patch/accept host keys; `secret-manager` or better is required to manage secrets and SSH keys; `admin` is required to manage API tokens; the sync hook admits `user` or better **or** `machine`. The ticker has no role gate — any authenticated identity may tick, including machine accounts; the route is project-scoped, so project access is enforced as on every other project route. All read routes are open to every authenticated role. A rejected request gets `403` naming the required role(s).
 
 ## LDAP login
 

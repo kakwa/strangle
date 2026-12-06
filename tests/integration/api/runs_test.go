@@ -8,7 +8,10 @@ import (
 	"strconv"
 
 	"github.com/kakwa/strangle/api"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangle/controller/jobqueue"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -94,10 +97,10 @@ func (e *recordingEnqueuer) EnqueueRun(_ context.Context, project, playbook stri
 	return "job-1", nil
 }
 
-func newRunTestServer(t GinkgoTInterface, st store.Store, enq api.RunEnqueuer) *api.Server {
+func newRunTestServer(t GinkgoTInterface, st store.Store, enq jobqueue.RunEnqueuer) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	return api.New("test", apr, st, nil, enq, nil, nil, nil, "", zap.NewNop())
+	return api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: st, Enqueuer: enq}, nil, zap.NewNop())
 }
 
 const siteRunsPath = "/api/v1/projects/home/playbooks/site/runs"

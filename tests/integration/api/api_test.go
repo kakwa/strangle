@@ -9,6 +9,7 @@ import (
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
@@ -44,7 +45,7 @@ var testProjects = []cfg.ProjectConfig{
 // newProjectServer builds a server with both test projects over the store.
 func newProjectServer(st store.Store) *api.Server {
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	return api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop())
+	return api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 
 // seedRunAt persists one successful run for a project/playbook/host triple.
@@ -64,7 +65,7 @@ func seedRunAt(t GinkgoTInterface, st store.Store, project, playbook, host strin
 var _ = Describe("API Routing", func() {
 	// No database: the routing specs only exercise the route table and
 	// the public docs.
-	s := api.New("test", nil, nil, nil, nil, nil, nil, nil, "", zap.NewNop())
+	s := api.New(&cfg.ServerConfig{}, nil, nil, zap.NewNop())
 
 	It("answers health on the versioned route", func() {
 		rec := doGet(GinkgoT(), s, "/api/v1/health")
@@ -111,7 +112,7 @@ var _ = Describe("API Routing", func() {
 })
 
 var _ = Describe("OpenAPI Document", func() {
-	s := api.New("test", nil, nil, nil, nil, nil, nil, nil, "", zap.NewNop())
+	s := api.New(&cfg.ServerConfig{}, nil, nil, zap.NewNop())
 
 	It("advertises only versioned paths", func() {
 		rec := doGet(GinkgoT(), s, "/api/v1/openapi.json")

@@ -90,7 +90,8 @@ type ServerConfig struct {
 	// Optional: an absent block (no addr) leaves vault-type secret values
 	// reporting that Vault is not configured.
 	Vault VaultConfig `yaml:"vault,omitempty"`
-	// TLS enables HTTPS for the HTTP server. Both files must be set.
+	// TLS configures HTTPS for the HTTP server. It is disabled unless
+	// TLS.Enabled is set.
 	TLS TLSConfig `yaml:"tls,omitempty"`
 }
 
@@ -129,11 +130,19 @@ type DatabaseLogsConfig struct {
 	Level string `yaml:"level,omitempty"`
 }
 
-// TLSConfig points at the certificate and private key used by the HTTP
-// server. Both paths must be set; leaving them empty keeps plain HTTP.
+// TLSConfig enables HTTPS for the HTTP server. When Enabled is true the
+// server serves the API and UI over TLS using the certificate and key files,
+// both of which are then required; when it is false the server serves plain
+// HTTP on listen_addr and the file settings are ignored.
 type TLSConfig struct {
+	// Enabled switches the HTTP server from plain HTTP to HTTPS. When true,
+	// CertFile and KeyFile must both be set.
+	Enabled bool `yaml:"enabled,omitempty"`
+	// CertFile is the TLS certificate (PEM) the server presents. Required
+	// when Enabled.
 	CertFile string `yaml:"cert_file,omitempty"`
-	KeyFile  string `yaml:"key_file,omitempty"`
+	// KeyFile is the private key (PEM) for CertFile. Required when Enabled.
+	KeyFile string `yaml:"key_file,omitempty"`
 }
 
 // HostCleanupConfig controls automatic host removal. Delay is the minimum
@@ -459,8 +468,8 @@ func (s *ServerConfig) validate() error {
 	if err := validateHostCleanup("server", &s.HostCleanup); err != nil {
 		return err
 	}
-	if (s.TLS.CertFile == "") != (s.TLS.KeyFile == "") {
-		return errors.New("server: tls.cert_file and tls.key_file must be set together")
+	if s.TLS.Enabled && (s.TLS.CertFile == "" || s.TLS.KeyFile == "") {
+		return errors.New("server: tls.cert_file and tls.key_file are required when tls.enabled is set")
 	}
 	if err := s.validateVault(); err != nil {
 		return err

@@ -9,7 +9,10 @@ import (
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangle/controller/project_manager"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -22,7 +25,7 @@ import (
 func newAuthTestServer(t GinkgoTInterface, d *store.DB) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
-	return api.New("test", apr, d, nil, nil, nil, d.Users(), nil, "", zap.NewNop())
+	return api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: d}, &api.Authenticator{Users: d.Users()}, zap.NewNop())
 }
 
 func seedUser(t GinkgoTInterface, users auth.UserStore, name, pw string) {
@@ -146,10 +149,12 @@ var _ = Describe("Login Flow", func() {
 	})
 })
 
-func newHookAuthTestServer(t GinkgoTInterface, d *store.DB, syncer api.Syncer, token string) *api.Server {
+func newHookAuthTestServer(t GinkgoTInterface, d *store.DB, syncer project_manager.Syncer, token string) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
-	return api.New("test", apr, d, nil, nil, syncer, d.Users(), nil, token, zap.NewNop())
+	return api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Token: token}},
+		&controller.Controller{Applier: apr, Store: d, Syncer: syncer},
+		&api.Authenticator{Users: d.Users()}, zap.NewNop())
 }
 
 var _ = Describe("Hook With Session", func() {

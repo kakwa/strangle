@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/kakwa/strangle/api"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -27,7 +29,7 @@ func newTestServer(t GinkgoTInterface) *api.Server {
 	t.Helper()
 	st := testutil.OpenDB(t, "server")
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
-	return api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop())
+	return api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 
 // request serves one request through the full route table.
@@ -52,19 +54,33 @@ func getWith(t GinkgoTInterface, s *api.Server, path string, headers map[string]
 	return request(t, s, http.MethodGet, path, "", headers)
 }
 
+// jsonHeaders adds the Content-Type the strict binder requires, keeping a
+// caller-provided value when one is set.
+func jsonHeaders(headers map[string]string) map[string]string {
+	if headers["Content-Type"] != "" {
+		return headers
+	}
+	out := make(map[string]string, len(headers)+1)
+	for k, v := range headers {
+		out[k] = v
+	}
+	out["Content-Type"] = "application/json"
+	return out
+}
+
 func postJSON(t GinkgoTInterface, s *api.Server, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	return request(t, s, http.MethodPost, path, body, headers)
+	return request(t, s, http.MethodPost, path, body, jsonHeaders(headers))
 }
 
 func putJSON(t GinkgoTInterface, s *api.Server, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	return request(t, s, http.MethodPut, path, body, headers)
+	return request(t, s, http.MethodPut, path, body, jsonHeaders(headers))
 }
 
 func patchJSON(t GinkgoTInterface, s *api.Server, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	return request(t, s, http.MethodPatch, path, body, headers)
+	return request(t, s, http.MethodPatch, path, body, jsonHeaders(headers))
 }
 
 func deleteWith(t GinkgoTInterface, s *api.Server, path string, headers map[string]string) *httptest.ResponseRecorder {

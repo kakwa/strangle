@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 
 	"github.com/google/uuid"
@@ -133,7 +132,7 @@ var _ = Describe("Generated Secret Create", func() {
 			var g secretValueResponse
 			Expect(json.NewDecoder(rec.Body).Decode(&g)).To(Succeed())
 			Expect(g.UUID).ToNot(BeEmpty(), "secret %s is not version-managed", name)
-			Expect(postJSON(GinkgoT(), s, "/api/v1/ticker/"+g.UUID, `{"client":"c"}`, nil).Code).To(Equal(http.StatusNoContent), name)
+			Expect(postJSON(GinkgoT(), s, "/api/v1/projects/home/secret-tickers/"+g.UUID, `{"client":"c"}`, nil).Code).To(Equal(http.StatusNoContent), name)
 		}
 	})
 })
@@ -142,7 +141,7 @@ var _ = Describe("Versioned Secret Rotation", func() {
 	It("rotates manually and via /rotate, and reports previous and retired versions", func() {
 		s := newSecretsTestServer(GinkgoT())
 		base := "/api/v1/projects/home/secrets"
-		tick := "/api/v1/ticker/"
+		tick := "/api/v1/projects/home/secret-tickers/"
 
 		created := postVersioned(GinkgoT(), s, base, `{"name":"tok","setting":`+randomSetting+`}`)
 		uuid0 := created.UUID
@@ -232,46 +231,27 @@ var _ = Describe("Secret Ticker Errors", func() {
 		s := newSecretsTestServer(GinkgoT())
 
 		// An unknown UUID is a 404 when the request itself is valid.
-		Expect(postJSON(GinkgoT(), s, "/api/v1/ticker/"+uuid.NewString(), `{"client":"c"}`, nil).Code).
+		Expect(postJSON(GinkgoT(), s, "/api/v1/projects/home/secret-tickers/"+uuid.NewString(), `{"client":"c"}`, nil).Code).
 			To(Equal(http.StatusNotFound))
 		// Body validation precedes UUID resolution: a missing client is a
 		// 400 even for an unknown UUID.
-		Expect(postJSON(GinkgoT(), s, "/api/v1/ticker/"+uuid.NewString(), `{}`, nil).Code).
+		Expect(postJSON(GinkgoT(), s, "/api/v1/projects/home/secret-tickers/"+uuid.NewString(), `{}`, nil).Code).
 			To(Equal(http.StatusBadRequest))
 
 		// A known UUID needs a client.
 		base := "/api/v1/projects/home/secrets"
 		created := postVersioned(GinkgoT(), s, base, `{"name":"tok","setting":`+randomSetting+`}`)
-		Expect(postJSON(GinkgoT(), s, "/api/v1/ticker/"+created.UUID, `{}`, nil).Code).
+		Expect(postJSON(GinkgoT(), s, "/api/v1/projects/home/secret-tickers/"+created.UUID, `{}`, nil).Code).
 			To(Equal(http.StatusBadRequest))
-		Expect(postJSON(GinkgoT(), s, "/api/v1/ticker/"+created.UUID, `{not json`, nil).Code).
+		Expect(postJSON(GinkgoT(), s, "/api/v1/projects/home/secret-tickers/"+created.UUID, `{not json`, nil).Code).
 			To(Equal(http.StatusBadRequest))
-	})
-})
 
-var _ = Describe("Secret Ticker Rate Limit", func() {
-	It("allows ten ticks per client per minute and spares other clients", func() {
-		// One route table is pinned for the whole test, because each
-		// Routes() call rebuilds the handler with a fresh in-memory limiter.
-		s := newSecretsTestServer(GinkgoT())
-		base := "/api/v1/projects/home/secrets"
-		created := postVersioned(GinkgoT(), s, base, `{"name":"tok","setting":`+randomSetting+`}`)
-
-		h := s.Routes()
-		tick := func(client string) *httptest.ResponseRecorder {
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/ticker/"+created.UUID,
-				strings.NewReader(`{"client":"`+client+`"}`))
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			return rec
-		}
-
-		for i := 0; i < 10; i++ {
-			Expect(tick("watchdog").Code).To(Equal(http.StatusNoContent), "tick %d", i+1)
-		}
-		Expect(tick("watchdog").Code).To(Equal(http.StatusTooManyRequests), "tick 11")
-		// The limit is per client, not global.
-		Expect(tick("other").Code).To(Equal(http.StatusNoContent))
+		// A version belongs to exactly one project: the same UUID under
+		// another project is a 404, and so is an unknown project.
+		Expect(postJSON(GinkgoT(), s, "/api/v1/projects/edge/secret-tickers/"+created.UUID, `{"client":"c"}`, nil).Code).
+			To(Equal(http.StatusNotFound))
+		Expect(postJSON(GinkgoT(), s, "/api/v1/projects/nope/secret-tickers/"+created.UUID, `{"client":"c"}`, nil).Code).
+			To(Equal(http.StatusNotFound))
 	})
 })
 
@@ -283,7 +263,7 @@ var _ = Describe("Versioned Secret Delete", func() {
 
 		Expect(deleteWith(GinkgoT(), s, base+"/tok", nil).Code).To(Equal(http.StatusNoContent))
 		Expect(doGet(GinkgoT(), s, base+"/tok").Code).To(Equal(http.StatusNotFound))
-		Expect(postJSON(GinkgoT(), s, "/api/v1/ticker/"+created.UUID, `{"client":"c"}`, nil).Code).
+		Expect(postJSON(GinkgoT(), s, "/api/v1/projects/home/secret-tickers/"+created.UUID, `{"client":"c"}`, nil).Code).
 			To(Equal(http.StatusNotFound))
 	})
 })

@@ -8,6 +8,8 @@ import (
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -32,8 +34,9 @@ func newRolesTestServer(t GinkgoTInterface, rs *auth.RoleSettings) *api.Server {
 	seedUser(t, st.Users(), "dave", "s3cret")
 	seedUser(t, st.Users(), "bot", "s3cret")
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	return api.New("test", apr, st, nil, nil, nil, st.Users(), st.Tokens(), "", zap.NewNop(),
-		api.WithRoles(rs))
+	return api.New(&cfg.ServerConfig{},
+		&controller.Controller{Applier: apr, Store: st},
+		&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Roles: rs}, zap.NewNop())
 }
 
 // meRole fetches /api/v1/me with the cookie and returns the reported role.
@@ -128,7 +131,7 @@ var _ = Describe("Role Settings Route Gating", func() {
 		Expect(rec.Code).To(Equal(http.StatusNotFound), "past the role gate: %s", rec.Body.String())
 		// The ticker passes the gates: an unknown UUID is a 404 from the
 		// handler, not a 403 from a gate.
-		rec = postJSON(GinkgoT(), s, "/api/v1/ticker/00000000-0000-0000-0000-000000000000", `{"client":"bot"}`, bot)
+		rec = postJSON(GinkgoT(), s, "/api/v1/projects/home/secret-tickers/00000000-0000-0000-0000-000000000000", `{"client":"bot"}`, bot)
 		Expect(rec.Code).To(Equal(http.StatusNotFound), "past the gates: %s", rec.Body.String())
 	})
 
@@ -204,7 +207,9 @@ var _ = Describe("Roles Not Configured", func() {
 		GinkgoT().Cleanup(func() { _ = st.Close() })
 		seedUser(GinkgoT(), st.Users(), "carol", "s3cret")
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-		s := api.New("test", apr, st, nil, nil, nil, st.Users(), st.Tokens(), "", zap.NewNop())
+		s := api.New(&cfg.ServerConfig{},
+			&controller.Controller{Applier: apr, Store: st},
+			&api.Authenticator{Users: st.Users(), Tokens: st.Tokens()}, zap.NewNop())
 
 		c := loginCookie(GinkgoT(), s, "carol", "s3cret")
 		Expect(meRole(GinkgoT(), s, c)).To(Equal("admin"))
@@ -224,7 +229,8 @@ var _ = Describe("Open Mode", func() {
 		rs, err := auth.NewRoleSettings("viewer", nil, nil)
 		Expect(err).ToNot(HaveOccurred())
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-		s := api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop(), api.WithRoles(rs))
+		s := api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: st},
+			&api.Authenticator{Roles: rs}, zap.NewNop())
 
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
 			`{"name":"db_password","value":"hunter2"}`, nil)
@@ -248,8 +254,9 @@ var _ = Describe("Bearer Token Role Resolution", func() {
 		raw, _, err := st.Tokens().Create(context.Background(), "bob", "home", "bob-ci", time.Hour)
 		Expect(err).ToNot(HaveOccurred())
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-		s := api.New("test", apr, st, nil, nil, nil, st.Users(), st.Tokens(), "", zap.NewNop(),
-			api.WithRoles(rs))
+		s := api.New(&cfg.ServerConfig{},
+			&controller.Controller{Applier: apr, Store: st},
+			&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Roles: rs}, zap.NewNop())
 
 		authz := map[string]string{"Authorization": "Bearer " + raw}
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/playbooks/site/runs", `{}`, authz)

@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap"
@@ -18,7 +20,8 @@ func (helperEnqueuer) EnqueueRun(context.Context, string, string, uint64, bool) 
 }
 
 var _ = Describe("bearerTokenOK", func() {
-	s := New("test", nil, nil, nil, helperEnqueuer{}, nil, nil, nil, "sekrit", zap.NewNop())
+	s := New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Token: "sekrit"}},
+		&controller.Controller{Enqueuer: helperEnqueuer{}}, nil, zap.NewNop())
 
 	cases := []struct {
 		name    string

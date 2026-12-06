@@ -11,6 +11,7 @@ import (
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/controller/project_manager"
 	"github.com/kakwa/strangle/controller/ssh"
@@ -51,11 +52,12 @@ func (f *fakeSyncer) Sync(_ context.Context, project, branch string) (string, bo
 
 func (f *fakeSyncer) Projects() []cfg.ProjectConfig { return f.projects }
 
-func newSyncTestServer(t GinkgoTInterface, syncer api.Syncer, token string) (*api.Server, *ansible_playbook_wrapper.Ansible) {
+func newSyncTestServer(t GinkgoTInterface, syncer project_manager.Syncer, token string) (*api.Server, *ansible_playbook_wrapper.Ansible) {
 	t.Helper()
 	st := testutil.OpenDB(t, "server")
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
-	s := api.New("test", apr, st, nil, nil, syncer, nil, nil, token, zap.NewNop())
+	s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Token: token}},
+		&controller.Controller{Applier: apr, Store: st, Syncer: syncer}, nil, zap.NewNop())
 	return s, apr
 }
 
@@ -165,7 +167,7 @@ var _ = Describe("Project Hook Static Token Without Users", func() {
 func newSSHServerWithStore(t GinkgoTInterface, st *store.DB, pool *ssh.Multi) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
-	return api.New("test", apr, st, pool, nil, nil, nil, nil, "", zap.NewNop())
+	return api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: st, SSH: pool}, nil, zap.NewNop())
 }
 
 // hostKeysPath is the project-scoped list of keys awaiting a decision.
@@ -331,9 +333,11 @@ var _ = Describe("SPA Fallback", func() {
 var _ = Describe("ListenAndServe", func() {
 	It("returns when the context is cancelled", func() {
 		st := testutil.OpenDB(GinkgoT(), "server")
-		s := api.New("127.0.0.1:0",
-			ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop()),
-			st, nil, nil, nil, nil, nil, "", zap.NewNop())
+		s := api.New(&cfg.ServerConfig{ListenAddr: "127.0.0.1:0"},
+			&controller.Controller{
+				Applier: ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop()),
+				Store:   st,
+			}, nil, zap.NewNop())
 
 		ctx, cancel := context.WithCancel(context.Background())
 		errCh := make(chan error, 1)

@@ -259,21 +259,36 @@ var _ = Describe("TestLoadTLS", func() {
 	It("loads the TLS certificate and key files", func() {
 		serverPath, projectPath, err := writeTree(`
 tls:
+  enabled: true
   cert_file: /etc/strangle/tls.crt
   key_file: /etc/strangle/tls.key
 `, collOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
 		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.TLS.Enabled).To(BeTrue())
 		Expect(cfg.Server.TLS.CertFile).To(Equal("/etc/strangle/tls.crt"))
 		Expect(cfg.Server.TLS.KeyFile).To(Equal("/etc/strangle/tls.key"))
 	})
-})
 
-var _ = Describe("TestLoadRejectsPartialTLS", func() {
-	It("rejects a tls block with only cert_file", func() {
+	It("keeps TLS disabled without the enabled flag, files or not", func() {
 		serverPath, projectPath, err := writeTree(`
 tls:
+  cert_file: /etc/strangle/tls.crt
+  key_file: /etc/strangle/tls.key
+`, collOne, strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.TLS.Enabled).To(BeFalse())
+	})
+})
+
+var _ = Describe("TestLoadRejectsIncompleteTLS", func() {
+	It("rejects tls.enabled without both files", func() {
+		serverPath, projectPath, err := writeTree(`
+tls:
+  enabled: true
   cert_file: /etc/strangle/tls.crt
 `, collOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())

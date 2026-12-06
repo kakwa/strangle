@@ -17,6 +17,14 @@ import (
 // path pointing at a huge file cannot stall the API.
 const maxPlaybookFileBytes = 1 << 20
 
+// playbookListResponse is the list envelope of playbookInfo; the concrete
+// response types named in the OpenAPI annotations exist because swag does not
+// resolve generic types in @Success declarations.
+type playbookListResponse struct {
+	Data  []playbookInfo `json:"data"`
+	Links listLinks      `json:"_links"`
+}
+
 type playbookInfo struct {
 	Name             string     `json:"name"`
 	Playbook         string     `json:"playbook"`
@@ -48,14 +56,14 @@ type playbookInfo struct {
 // @Failure 404 {object} apiError "unknown project"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks [get]
-func (a *API) ProjectPlaybooks(c *echo.Context) error {
+func (s *Server) ProjectPlaybooks(c *echo.Context) error {
 	r := c.Request()
-	coll, err := a.projectScope(c)
+	coll, err := s.projectScope(c)
 	if err != nil {
 		return err
 	}
-	t, _ := a.projectIn(coll)
-	runs, err := a.Store.ListRuns(r.Context(), 0)
+	t, _ := s.projectIn(coll)
+	runs, err := s.ctl.Store.ListRuns(r.Context(), 0)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
@@ -129,8 +137,8 @@ type playbookFileResponse struct {
 // @Failure 413 {object} apiError "file too large"
 // @Failure 500 {object} apiError "could not read file"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/files/{kind} [get]
-func (a *API) PlaybookFile(c *echo.Context) error {
-	t, err := a.requireProject(c)
+func (s *Server) PlaybookFile(c *echo.Context) error {
+	t, err := s.requireProject(c)
 	if err != nil {
 		return err
 	}
@@ -200,6 +208,13 @@ type runInfo struct {
 	Limit            string    `json:"limit,omitempty"`
 }
 
+// runListResponse is the list envelope of runInfo, shared by the project and
+// playbook run-history endpoints.
+type runListResponse struct {
+	Data  []runInfo `json:"data"`
+	Links listLinks `json:"_links"`
+}
+
 // newRunInfo copies a run record into the list summary.
 func newRunInfo(run store.RunRecord) runInfo {
 	return runInfo{
@@ -230,12 +245,12 @@ func newRunInfo(run store.RunRecord) runInfo {
 // @Failure 404 {object} apiError "unknown project"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/runs [get]
-func (a *API) ProjectRuns(c *echo.Context) error {
-	coll, err := a.projectScope(c)
+func (s *Server) ProjectRuns(c *echo.Context) error {
+	coll, err := s.projectScope(c)
 	if err != nil {
 		return err
 	}
-	runs, err := a.Store.ListRuns(c.Request().Context(), 0)
+	runs, err := s.ctl.Store.ListRuns(c.Request().Context(), 0)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
@@ -271,8 +286,8 @@ func (a *API) ProjectRuns(c *echo.Context) error {
 // @Failure 404 {object} apiError "unknown run"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/runs/{run} [get]
-func (a *API) ProjectRun(c *echo.Context) error {
-	coll, err := a.projectScope(c)
+func (s *Server) ProjectRun(c *echo.Context) error {
+	coll, err := s.projectScope(c)
 	if err != nil {
 		return err
 	}
@@ -280,7 +295,7 @@ func (a *API) ProjectRun(c *echo.Context) error {
 	if err != nil {
 		return apiStatus(http.StatusBadRequest, err)
 	}
-	run, err := a.Store.Run(c.Request().Context(), id)
+	run, err := s.ctl.Store.Run(c.Request().Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -290,7 +305,7 @@ func (a *API) ProjectRun(c *echo.Context) error {
 	if run.Project != coll {
 		return apiStatus(http.StatusNotFound, store.ErrNotFound)
 	}
-	tasks, err := a.runTasksOf(c, run)
+	tasks, err := s.runTasksOf(c, run)
 	if err != nil {
 		return err
 	}

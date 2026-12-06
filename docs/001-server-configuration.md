@@ -59,7 +59,8 @@ Project files are described in [Projects and playbooks](003-projects.md).
 | `host_cleanup.interval`          | `1h` when enabled             | Stale-host cleanup cadence.                                                                     |
 | `host_cleanup.delay`             | —                             | Remove hosts unseen for this long.                                                              |
 | `vault`                          | —                             | Vault/OpenBao block for vault-type secrets.                                                     |
-| `tls.cert_file` / `tls.key_file` | —                             | Enable HTTPS; both are required.                                                                |
+| `tls.enabled`                    | `false`                       | Serve the API and UI over HTTPS; both files below are then required.                            |
+| `tls.cert_file` / `tls.key_file` | —                             | The TLS certificate and key; only used when `tls.enabled` is set.                               |
 
 Minimal example:
 

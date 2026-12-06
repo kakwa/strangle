@@ -323,10 +323,9 @@ type OldValue struct {
 }
 
 // SecretVersionIndex is a derived, store-managed index mapping a version UUID
-// to the secret it belongs to. It exists only so the global ticker endpoint
-// (which receives a bare UUID, not a project and name) can resolve a UUID to
-// its secret. The source of truth for a version's live state is the secret's
-// __metadata__ companion; the index merely locates it.
+// to the secret it belongs to. It exists only so the ticker endpoint can
+// resolve a UUID to its secret. The source of truth for a version's live
+// state is the secret's __metadata__ companion; the index merely locates it.
 type SecretVersionIndex struct {
 	ID        uint64 `gorm:"primaryKey"`
 	UUID      string `gorm:"size:36;not null;uniqueIndex"`

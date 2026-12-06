@@ -10,6 +10,7 @@ import (
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
@@ -31,7 +32,7 @@ func newPlaybookFileServer(t GinkgoTInterface, dir string) *api.Server {
 	}}
 	st := testutil.OpenDB(t, "playbook-files")
 	apr := ansible_playbook_wrapper.NewAnsible(projects, stubExecutor{}, st, zap.NewNop())
-	return api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop())
+	return api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 
 var _ = Describe("Playbook Host Counts", func() {

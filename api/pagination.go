@@ -9,10 +9,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-
-	"github.com/kakwa/strangle/common/auth"
-	"github.com/kakwa/strangle/controller/ssh"
-	"github.com/kakwa/strangle/model"
 )
 
 // Every list endpoint answers with the same envelope: an array of records and
@@ -66,53 +62,6 @@ type listLinks struct {
 type listPage[T any] struct {
 	Data  []T       `json:"data"`
 	Links listLinks `json:"_links"`
-}
-
-// Concrete response types are used in the OpenAPI annotations; swag does not
-// resolve generic types in @Success declarations.
-type projectListResponse struct {
-	Data  []projectInfo `json:"data"`
-	Links listLinks     `json:"_links"`
-}
-
-type hostListResponse struct {
-	Data  []store.HostRecord `json:"data"`
-	Links listLinks          `json:"_links"`
-}
-
-type playbookListResponse struct {
-	Data  []playbookInfo `json:"data"`
-	Links listLinks      `json:"_links"`
-}
-
-type runListResponse struct {
-	Data  []runInfo `json:"data"`
-	Links listLinks `json:"_links"`
-}
-
-type tokenListResponse struct {
-	Data  []*auth.Token `json:"data"`
-	Links listLinks     `json:"_links"`
-}
-
-type hostRunListResponse struct {
-	Data  []store.HostRunRecord `json:"data"`
-	Links listLinks             `json:"_links"`
-}
-
-type taskRunListResponse struct {
-	Data  []store.TaskRunRecord `json:"data"`
-	Links listLinks             `json:"_links"`
-}
-
-type hostKeyListResponse struct {
-	Data  []ssh.HostKey `json:"data"`
-	Links listLinks     `json:"_links"`
-}
-
-type sshKeyListResponse struct {
-	Data  []sshKeyInfo `json:"data"`
-	Links listLinks    `json:"_links"`
 }
 
 // matchFilter reports whether any of the supplied values matches the

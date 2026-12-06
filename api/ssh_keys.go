@@ -20,6 +20,11 @@ type sshKeyInfo struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
+type sshKeyListResponse struct {
+	Data  []sshKeyInfo `json:"data"`
+	Links listLinks    `json:"_links"`
+}
+
 // sshKeyFingerprint parses stored key material and returns the SHA256
 // fingerprint of its public key. Material that fails to parse (e.g. added
 // before validation existed) gets an empty fingerprint.
@@ -54,19 +59,19 @@ func sshKeyFingerprint(priv, passphrase string) string {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project"
 // @Router  /api/v1/projects/{project}/ssh-keys [get]
-func (a *API) ListSSHKeys(c *echo.Context) error {
+func (s *Server) ListSSHKeys(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireProject(c); err != nil {
+	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
-	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	keys, err := a.Store.ListSSHKeys(r.Context(), id)
+	keys, err := s.ctl.Store.ListSSHKeys(r.Context(), id)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
@@ -102,9 +107,9 @@ func (a *API) ListSSHKeys(c *echo.Context) error {
 // @Failure 404 {object} apiError "unknown project"
 // @Failure 409 {object} apiError "key name already exists"
 // @Router  /api/v1/projects/{project}/ssh-keys [post]
-func (a *API) CreateSSHKey(c *echo.Context) error {
+func (s *Server) CreateSSHKey(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireProject(c); err != nil {
+	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
 	var req sshKeyCreateRequest
@@ -120,7 +125,7 @@ func (a *API) CreateSSHKey(c *echo.Context) error {
 	if fingerprint == "" {
 		return apiStatus(http.StatusBadRequest, errors.New("private_key is not a parseable SSH private key"))
 	}
-	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -128,14 +133,14 @@ func (a *API) CreateSSHKey(c *echo.Context) error {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
 	key := store.SSHKeyRecord{ProjectID: id, Name: req.Name, PrivateKey: req.PrivateKey, Passphrase: req.Passphrase}
-	if err := a.Store.AddSSHKey(r.Context(), key); err != nil {
+	if err := s.ctl.Store.AddSSHKey(r.Context(), key); err != nil {
 		if errors.Is(err, store.ErrSSHKeyExists) {
 			return apiStatus(http.StatusConflict, err)
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	if a.AuthLogger != nil {
-		a.AuthLogger.Infow("SSH key stored",
+	if s.authLogger != nil {
+		s.authLogger.Infow("SSH key stored",
 			"project", c.Param("project"), "key", req.Name)
 	}
 	return c.JSON(http.StatusCreated, sshKeyInfo{Name: req.Name, Fingerprint: fingerprint})
@@ -156,19 +161,19 @@ func (a *API) CreateSSHKey(c *echo.Context) error {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project or key"
 // @Router  /api/v1/projects/{project}/ssh-keys/{name} [delete]
-func (a *API) DeleteSSHKey(c *echo.Context) error {
+func (s *Server) DeleteSSHKey(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireProject(c); err != nil {
+	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
-	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	if err := a.Store.DeleteSSHKey(r.Context(), id, c.Param("name")); err != nil {
+	if err := s.ctl.Store.DeleteSSHKey(r.Context(), id, c.Param("name")); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}

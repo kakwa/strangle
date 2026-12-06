@@ -26,21 +26,20 @@ Generators: `{ "kind": "random", "length": 32, "charset": "alnum" }`; kinds are 
 `GET /api/v1/projects/{project}/secrets/{name}` returns `{"value": "...", "uuid": "..."}` and updates `last_read`.
 
 ```http
-POST /api/v1/ticker/{uuid}
+POST /api/v1/projects/{project}/secret-tickers/{uuid}
 Content-Type: application/json
 
 {"client": "svc-billing", "comment": "optional"}
 ```
 
-| Response                                       | Meaning                         |
-| ---------------------------------------------- | ------------------------------- |
-| `204`                                          | Current version; tick recorded. |
-| `200 {"status":"previous","current":"<uuid>"}` | Newer version exists; re-fetch. |
-| `410 {"current":"<uuid>"}`                     | Retired; re-fetch.              |
-| `404`                                          | Unknown UUID.                   |
-| `429`                                          | Rate limited.                   |
+| Response                                       | Meaning                                      |
+| ---------------------------------------------- | -------------------------------------------- |
+| `204`                                          | Current version; tick recorded.              |
+| `200 {"status":"previous","current":"<uuid>"}` | Newer version exists; re-fetch.              |
+| `410 {"current":"<uuid>"}`                     | Retired; re-fetch.                           |
+| `404`                                          | Unknown project, or UUID not of this project |
 
-The UUID is a handle, not a credential. Ticks are idempotent, debounced for 30 seconds per client/version, rate limited, and never read the value.
+The UUID is a handle, not a credential. Ticks are idempotent, debounced for 30 seconds per client/version, and never read the value. The route is project-scoped, so project access is enforced by the middleware.
 
 ## Rotation lifecycle
 

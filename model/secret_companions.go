@@ -156,7 +156,7 @@ func (d *DB) writeOldValues(ctx context.Context, gdb *gorm.DB, projectID uint64,
 }
 
 // ensureVersionIndex makes sure a row exists in the version index for each
-// UUID in versions, so the global ticker can later resolve those UUIDs. It is
+// UUID in versions, so the ticker can later resolve those UUIDs. It is
 // idempotent and ignores duplicate-key races.
 func (d *DB) ensureVersionIndex(ctx context.Context, gdb *gorm.DB, projectID uint64, name string, versions []SecretVersion) error {
 	for _, v := range versions {

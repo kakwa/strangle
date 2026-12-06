@@ -5,8 +5,6 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -17,11 +15,8 @@ import (
 
 	"github.com/kakwa/strangle/common/auth"
 	"github.com/kakwa/strangle/common/logging"
-	"github.com/kakwa/strangle/common/vault"
 	"github.com/kakwa/strangle/config"
-	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
-	"github.com/kakwa/strangle/controller/ssh"
-	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/ui"
 	"github.com/labstack/echo/v5"
 	echoSwagger "github.com/swaggo/echo-swagger/v2"
@@ -32,107 +27,18 @@ import (
 	_ "github.com/kakwa/strangle/api/docs"
 )
 
-const (
-	jsonMedia = "application/json"
-	htmlMedia = "text/html"
-)
-
-// RunEnqueuer accepts a request to run one playbook now by enqueueing a River
-// job. It is used by both the scheduler and the manual run endpoints.
-type RunEnqueuer interface {
-	EnqueueRun(ctx context.Context, project, playbook string, runID uint64, check bool) (string, error)
-}
-
-// Syncer syncs a git-backed project project. It is nil when no project has a
-// git upstream.
-type Syncer interface {
-	Sync(ctx context.Context, project, branch string) (string, bool, error)
-	// Projects reports the resolved project configs, so the applier's view
-	// can be refreshed after a hook.
-	Projects() []cfg.ProjectConfig
-}
-
-// Server is the strangle HTTP server.
-type Option func(*Server)
-
-// WithProjectAccess enables per-project authorization. Without it the
-// API does not restrict projects by user.
-func WithProjectAccess(a auth.ProjectAccess) Option {
-	return func(s *Server) { s.access = a }
-}
-
-// WithAuthDisabled forces UI authentication off, even when user accounts
-// exist, so the UI stays open to anonymous visitors.
-func WithAuthDisabled() Option {
-	return WithAuthDisabledIf(true)
-}
-
-// WithAuthDisabledIf applies the auth_disable server setting. Calling it with
-// false leaves the default behavior (authentication follows the user store).
-func WithAuthDisabledIf(disabled bool) Option {
-	return func(s *Server) { s.authDisabled = disabled }
-}
-
-// WithTLS enables HTTPS on ListenAndServe. Both files must be set; a single
-// file is a configuration error reported when the server starts.
-func WithTLS(certFile, keyFile string) Option {
-	return func(s *Server) {
-		s.tlsCertFile = certFile
-		s.tlsKeyFile = keyFile
-	}
-}
-
-// WithVault enables reading vault-type secrets with the given client. Vault
-// is externally managed: the client is only used to read the values of
-// vault-type secrets at their KV path (the export endpoints), never to write.
-// A nil client (the default) leaves those endpoints reporting that Vault is
-// not configured.
-func WithVault(v *vault.Client) Option {
-	return func(s *Server) { s.vault = v }
-}
-
-// WithRoles enables role-based access control: the settings resolve a role
-// for every authenticated identity, and the role-gated routes reject
-// identities whose role is too low. A nil setting (the default) resolves
-// every identity to admin, i.e. roles are not in effect.
-func WithRoles(r *auth.RoleSettings) Option {
-	return func(s *Server) { s.roles = r }
-}
-
-// WithLDAPClient enables LDAP-backed login on POST /api/v1/login/ldap.
-// A nil client (the default) leaves that endpoint reporting that LDAP is
-// not configured.
-func WithLDAPClient(l *auth.LDAPClient) Option {
-	return func(s *Server) { s.ldap = l }
-}
-
-// WithOAuth2Client enables OAuth2/OIDC login on GET /api/v1/login/oauth2
-// and its callback. A nil client (the default) leaves those endpoints
-// reporting that OAuth2 is not configured.
-func WithOAuth2Client(o *auth.OAuth2Client) Option {
-	return func(s *Server) { s.oauth2 = o }
-}
-
+// Server is the strangle HTTP server: the echo handler, its configuration,
+// and the controller and authentication macros it talks to.
 type Server struct {
-	addr         string
-	applier      *ansible_playbook_wrapper.Ansible
-	store        store.Store
-	ssh          *ssh.Multi
-	enqueuer     RunEnqueuer
-	syncer       Syncer
-	users        auth.UserStore
-	tokens       auth.TokenStore
+	cfg   *cfg.ServerConfig
+	ctl   *controller.Controller
+	authn *Authenticator
+	e     *echo.Echo
+	// Derived once by initAuth from the authenticator and the configuration.
 	sessions     *auth.Sessions
 	authOn       bool
 	authDisabled bool
 	authToken    string
-	access       auth.ProjectAccess
-	vault        *vault.Client
-	roles        *auth.RoleSettings
-	ldap         *auth.LDAPClient
-	oauth2       *auth.OAuth2Client
-	tlsCertFile  string
-	tlsKeyFile   string
 	logger       *zap.SugaredLogger
 	authLogger   *zap.SugaredLogger
 }
@@ -149,32 +55,26 @@ var uiFS = func() fs.FS {
 }()
 
 // New returns a Server. The web UI is embedded in the binary; build it with
-// `make ui` (or `make build`) before compiling. ssh may be nil when no
-// project uses the Go-managed SSH transport. syncer may be nil when no project
-// has a git upstream. users, when non-nil, is the store of UI accounts; UI
-// authentication is enforced as soon as it holds at least one user (see
-// Routes). tokens, when non-nil, is the store of project-scoped user API
-// tokens. authToken, when non-empty, is a static bearer token accepted on the
-// project hook only. enqueue may be nil; manual run endpoints then report
-// that triggering is unavailable.
-func New(addr string, apr *ansible_playbook_wrapper.Ansible, st store.Store, ssh *ssh.Multi, enqueue RunEnqueuer, syncer Syncer, users auth.UserStore, tokens auth.TokenStore, authToken string, logger *zap.Logger, opts ...Option) *Server {
-	s := &Server{
-		addr:       addr,
-		applier:    apr,
-		store:      st,
-		ssh:        ssh,
-		enqueuer:   enqueue,
-		syncer:     syncer,
-		users:      users,
-		tokens:     tokens,
-		authToken:  authToken,
-		logger:     logging.WithComponent(logger, logging.ComponentAPI),
-		authLogger: logging.WithComponent(logger, logging.ComponentAuth),
+// `make ui` (or `make build`) before compiling. The listen address, TLS
+// keypair, auth_disable flag and static hook token are read from serverCfg.
+// ctl and authn may be nil (the empty macros); a nil field of either leaves
+// the corresponding feature off (see Controller and Authenticator).
+func New(serverCfg *cfg.ServerConfig, ctl *controller.Controller, authn *Authenticator, logger *zap.Logger) *Server {
+	if ctl == nil {
+		ctl = &controller.Controller{}
 	}
-	for _, opt := range opts {
-		opt(s)
+	if authn == nil {
+		authn = &Authenticator{}
 	}
-	return s
+	return &Server{
+		cfg:          serverCfg,
+		ctl:          ctl,
+		authn:        authn,
+		authDisabled: serverCfg.AuthDisable,
+		authToken:    serverCfg.Auth.Token,
+		logger:       logging.WithComponent(logger, logging.ComponentAPI),
+		authLogger:   logging.WithComponent(logger, logging.ComponentAuth),
+	}
 }
 
 // Routes builds the HTTP handler: the /api/v1 endpoints, the API docs and
@@ -190,15 +90,10 @@ func (s *Server) Routes() *echo.Echo {
 	s.initAuth()
 
 	e := echo.New()
-	// Clients (git hooks, the CLI, tests) post raw JSON bodies without a
-	// Content-Type header, so decode as JSON whenever the header is absent or
-	// a JSON media type; anything else falls back to Echo's default binder.
-	e.Binder = lenientJSONBinder{}
 	e.HTTPErrorHandler = apiErrorHandler
-	api := s.api()
-	e.Use(s.authMiddleware, projectAccessMiddleware(api))
+	e.Use(s.authMiddleware, s.projectAccessMiddleware())
 
-	s.registerAPIRoutes(e, api)
+	s.registerAPIRoutes(e)
 
 	// Machine-readable API description and Swagger UI. Both are public: the
 	// spec describes the routes but exposes no project data itself.
@@ -206,19 +101,8 @@ func (s *Server) Routes() *echo.Echo {
 
 	// The UI owns every path not claimed by an API route.
 	e.Any("/*", echo.WrapHandler(spaHandler(uiFS)))
+	s.e = e
 	return e
-}
-
-// lenientJSONBinder implements echo.Binder: JSON whenever the Content-Type is
-// missing or a JSON media type, otherwise the default binder.
-type lenientJSONBinder struct{}
-
-func (lenientJSONBinder) Bind(c *echo.Context, project any) error {
-	ctype := c.Request().Header.Get("Content-Type")
-	if ctype == "" || strings.HasPrefix(ctype, "application/json") || strings.HasSuffix(ctype, "+json") {
-		return json.NewDecoder(c.Request().Body).Decode(project)
-	}
-	return (&echo.DefaultBinder{}).Bind(c, project)
 }
 
 // registerDocsRoutes serves the swag-generated OpenAPI 3.1 document and the
@@ -230,7 +114,7 @@ func (s *Server) registerDocsRoutes(e *echo.Echo) {
 		if err != nil {
 			return c.JSON(http.StatusInternalServerError, apiError{Error: err.Error()})
 		}
-		return c.Blob(http.StatusOK, jsonMedia, []byte(doc))
+		return c.Blob(http.StatusOK, "application/json", []byte(doc))
 	})
 
 	ui := echoSwagger.EchoWrapHandlerV3(echoSwagger.URL(apiPrefix + "/openapi.json"))
@@ -246,167 +130,13 @@ func (s *Server) registerDocsRoutes(e *echo.Echo) {
 	e.GET("/api/docs/*", ui)
 }
 
-// initAuth sets up the session table and decides, once, whether UI
-// authentication is enforced: a user store must hold at least one user, or
-// an LDAP or OAuth2 login backend must be configured. Without any of that
-// the API runs open (dev mode, fresh install). It is idempotent, so
-// Routes() can be called repeatedly.
-func (s *Server) initAuth() {
-	if s.authDisabled {
-		s.authOn = false
-		return
-	}
-	if s.sessions != nil {
-		return
-	}
-	s.sessions = auth.NewSessions()
-	var n int
-	if s.users != nil {
-		n, _ = s.users.Count(context.Background()) //nolint:errcheck // store errors degrade to the open-mode warning below
-	}
-	if n == 0 && s.ldap == nil && s.oauth2 == nil {
-		s.authOn = false
-		s.authLogger.Warnw("no users configured; the API is open. Create the first account with: strangle-server user add <name> --password <pw>")
-		return
-	}
-	s.authOn = true
-	if n == 0 {
-		s.authLogger.Infow("UI authentication enabled via external login backends")
-		return
-	}
-	s.authLogger.Infow("UI authentication enabled", "users", n)
-}
-
-// resolveAuth checks the credentials carried by r. A session wins over a
-// bearer token; both are checked before the static token so a token endpoint
-// never mistakes the machine credential for a user. Project-scoped user
-// tokens add a scope restriction to the resolved identity.
-//
-// The role: a session carries the role fixed at login time; a bearer token
-// resolves its owner's role on every request (no group claims are stored
-// with tokens). With authentication off every request is treated as admin,
-// so role gates never restrict an open deployment.
-func (s *Server) resolveAuth(r *http.Request) Auth {
-	var a Auth
-	if sess, ok := s.sessionFrom(r); ok {
-		a.User = sess.Username
-		a.SessionUser = sess.Username
-		a.Role = sess.Role
-	} else if raw, ok := bearerTokenValue(r); ok && s.tokens != nil {
-		if tok, err := s.tokens.Lookup(r.Context(), raw); err == nil {
-			a.User = tok.Owner
-			a.Role = s.roles.Resolve(tok.Owner, nil)
-			if tok.Project != "" {
-				a.TokenScopes = []TokenScope{{Project: tok.Project}}
-			}
-		}
-	}
-	a.StaticToken = s.bearerTokenOK(r)
-	if !s.authOn {
-		a.Role = auth.RoleAdmin
-	}
-	return a
-}
-
-// hookOK reports whether r may bypass the ordinary user requirement. The
-// static sync token is only accepted on the project hook route.
-func (s *Server) hookOK(r *http.Request) bool {
-	if !hookPath(r) {
-		return false
-	}
-	a := FromRequest(r)
-	return a.User != "" || a.StaticToken || (!s.authOn && s.authToken == "")
-}
-
-// authOpen lists the API endpoints reachable without a session.
-func (s *Server) authOpen(r *http.Request) bool {
-	// API docs are public but have no versioned alias beyond the spec itself.
-	// Swagger UI assets live under /api/docs/ and must be public too.
-	if r.Method == http.MethodGet && (r.URL.Path == "/api/docs" ||
-		strings.HasPrefix(r.URL.Path, "/api/docs/") ||
-		r.URL.Path == apiPrefix+"/openapi.json") {
-		return true
-	}
-	switch {
-	case r.Method == http.MethodGet && r.URL.Path == apiPrefix+"/health":
-		return true
-	case r.Method == http.MethodPost && r.URL.Path == apiPrefix+"/login":
-		return true
-	case r.Method == http.MethodPost && r.URL.Path == apiPrefix+"/login/ldap":
-		return true
-	case r.Method == http.MethodGet && r.URL.Path == apiPrefix+"/login/oauth2":
-		return true
-	case r.Method == http.MethodGet && r.URL.Path == apiPrefix+"/login/oauth2/callback":
-		return true
-	case r.Method == http.MethodPost && r.URL.Path == apiPrefix+"/logout":
-		return true
-	case r.Method == http.MethodGet && r.URL.Path == apiPrefix+"/me":
-		return true
-	}
-	return false
-}
-
-// sessionFrom resolves the session carried by the request cookie, if any.
-func (s *Server) sessionFrom(r *http.Request) (*auth.Session, bool) {
-	if s.sessions == nil {
-		return nil, false
-	}
-	c, err := r.Cookie(SessionCookie)
-	if err != nil || c.Value == "" {
-		return nil, false
-	}
-	sess := s.sessions.Lookup(c.Value)
-	if sess == nil {
-		return nil, false
-	}
-	return sess, true
-}
-
-// bearerTokenValue reads a bearer credential from the Authorization header,
-// falling back to the webhook header only when no Authorization header is
-// present.
-func bearerTokenValue(r *http.Request) (string, bool) {
-	value := r.Header.Get("Authorization")
-	if token := r.Header.Get("X-Strangle-Token"); token != "" && value == "" {
-		value = "Bearer " + token
-	}
-	token, ok := strings.CutPrefix(value, "Bearer ")
-	if !ok || token == "" {
-		return "", false
-	}
-	return token, true
-}
-
-// bearerTokenOK reports whether r carries the static configured API token.
-func (s *Server) bearerTokenOK(r *http.Request) bool {
-	if s.authToken == "" {
-		return false
-	}
-	token, ok := bearerTokenValue(r)
-	if !ok {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(token), []byte(s.authToken)) == 1
-}
-
-// tlsFiles validates the TLS option. Requiring both paths avoids silently
-// falling back to plain HTTP when only half of a keypair is configured.
-func (s *Server) tlsFiles() (string, string, error) {
-	if (s.tlsCertFile == "") != (s.tlsKeyFile == "") {
-		return "", "", errors.New("tls: cert_file and key_file must be set together")
-	}
-	return s.tlsCertFile, s.tlsKeyFile, nil
-}
-
 // ListenAndServe runs the HTTP server until ctx is canceled, then gracefully
-// shuts it down. With WithTLS configured it serves HTTPS instead of HTTP.
+// shuts it down. When TLS is enabled in the configuration it serves HTTPS
+// instead of HTTP; an unreadable or malformed certificate or key then fails
+// the ListenAndServeTLS call, and the process exits on the returned error.
 func (s *Server) ListenAndServe(ctx context.Context) error {
-	certFile, keyFile, err := s.tlsFiles()
-	if err != nil {
-		return err
-	}
 	srv := &http.Server{
-		Addr:              s.addr,
+		Addr:              s.cfg.ListenAddr,
 		Handler:           s.Routes(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -420,13 +150,17 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	if certFile != "" {
-		err = srv.ListenAndServeTLS(certFile, keyFile)
+	var err error
+	if s.cfg.TLS.Enabled {
+		err := srv.ListenAndServeTLS(s.cfg.TLS.CertFile, s.cfg.TLS.KeyFile) //nolint:gosec // G118: TLS enabled by configuration
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
 	} else {
-		err = srv.ListenAndServe()
-	}
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+		err := srv.ListenAndServe()
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
 	}
 	return err
 }
@@ -449,31 +183,6 @@ func spaHandler(fsys fs.FS) http.Handler {
 		}
 		http.ServeFileFS(w, r, fsys, "index.html")
 	})
-}
-
-// API holds the dependencies shared by all handlers. It is constructed by the
-// server and used by routes.go to register the route table.
-type API struct {
-	Applier      *ansible_playbook_wrapper.Ansible
-	Store        store.Store
-	SSH          *ssh.Multi
-	Enqueuer     RunEnqueuer
-	Syncer       Syncer
-	Users        auth.UserStore
-	Tokens       auth.TokenStore
-	Sessions     *auth.Sessions
-	Access       auth.ProjectAccess
-	Vault        *vault.Client
-	Roles        *auth.RoleSettings
-	LDAP         *auth.LDAPClient
-	OAuth2       *auth.OAuth2Client
-	AuthOn       bool
-	AuthDisabled bool
-	AuthToken    string
-	Logger       *zap.SugaredLogger
-	AuthLogger   *zap.SugaredLogger
-	// TickLimiter bounds how often one client may report to the ticker.
-	TickLimiter *tickerLimiter
 }
 
 // Auth is the identity resolved for one request by the server's auth
@@ -551,19 +260,19 @@ func apiErrorHandler(c *echo.Context, err error) {
 }
 
 // projectIn resolves a project by its globally unique name.
-func (a *API) projectIn(name string) (cfg.ProjectConfig, bool) {
-	if a.Applier == nil {
+func (s *Server) projectIn(name string) (cfg.ProjectConfig, bool) {
+	if s.ctl.Applier == nil {
 		return cfg.ProjectConfig{}, false
 	}
-	t, ok := a.Applier.Project(name)
+	t, ok := s.ctl.Applier.Project(name)
 	return t, ok
 }
 
 // requireProject resolves the project of a route, answering a 404
 // status error for an unknown name.
-func (a *API) requireProject(c *echo.Context) (cfg.ProjectConfig, error) {
+func (s *Server) requireProject(c *echo.Context) (cfg.ProjectConfig, error) {
 	coll := c.Param("project")
-	t, ok := a.projectIn(coll)
+	t, ok := s.projectIn(coll)
 	if !ok {
 		return cfg.ProjectConfig{}, apiStatus(http.StatusNotFound, unknownProject(coll))
 	}
@@ -573,12 +282,12 @@ func (a *API) requireProject(c *echo.Context) (cfg.ProjectConfig, error) {
 // projectScope returns the project of a scoped route, or a 404 status
 // error for an unknown name. Every registered project route has the
 // project parameter.
-func (a *API) projectScope(c *echo.Context) (string, error) {
+func (s *Server) projectScope(c *echo.Context) (string, error) {
 	coll := c.Param("project")
 	if coll == "" {
 		return "", nil
 	}
-	if _, ok := a.projectIn(coll); !ok {
+	if _, ok := s.projectIn(coll); !ok {
 		return "", apiStatus(http.StatusNotFound, unknownProject(coll))
 	}
 	return coll, nil
@@ -589,11 +298,11 @@ func unknownProject(project string) error {
 }
 
 // restricted reports whether project memberships are in effect.
-func (a *API) restricted(ctx context.Context) bool {
-	if !a.AuthOn || a.Access == nil {
+func (s *Server) restricted(ctx context.Context) bool {
+	if !s.authOn || s.authn.Access == nil {
 		return false
 	}
-	any, err := a.Access.HasAny(ctx)
+	any, err := s.authn.Access.HasAny(ctx)
 	if err != nil {
 		return true
 	}
@@ -603,7 +312,7 @@ func (a *API) restricted(ctx context.Context) bool {
 // accessibleTargets returns the projects the caller may see. A nil set
 // means unrestricted; an empty set means nothing is visible. Bearer tokens
 // are additionally limited to the projects they were created for.
-func (a *API) accessibleTargets(ctx context.Context, r *http.Request) map[string]bool {
+func (s *Server) accessibleTargets(ctx context.Context, r *http.Request) map[string]bool {
 	identity := FromRequest(r)
 	// scoped limits a bearer token to the projects it was created for;
 	// nil means the caller is not scope-limited.
@@ -614,7 +323,7 @@ func (a *API) accessibleTargets(ctx context.Context, r *http.Request) map[string
 			scoped[s.Project] = true
 		}
 	}
-	if !a.restricted(ctx) {
+	if !s.restricted(ctx) {
 		return scoped
 	}
 	user, ok := UserFrom(r)
@@ -626,7 +335,7 @@ func (a *API) accessibleTargets(ctx context.Context, r *http.Request) map[string
 		}
 		return scoped
 	}
-	memberships, err := a.Access.List(ctx, user)
+	memberships, err := s.authn.Access.List(ctx, user)
 	if err != nil {
 		return map[string]bool{}
 	}
@@ -648,7 +357,7 @@ func targetVisible(allowed map[string]bool, project string) bool {
 // bearer token only works for its own project; the static token is a
 // machine identity allowed on the hook route only. It is used by the
 // server's project-access middleware.
-func (a *API) MayUse(ctx context.Context, r *http.Request, project string) bool {
+func (s *Server) MayUse(ctx context.Context, r *http.Request, project string) bool {
 	identity := FromRequest(r)
 	if len(identity.TokenScopes) > 0 {
 		found := false
@@ -662,30 +371,24 @@ func (a *API) MayUse(ctx context.Context, r *http.Request, project string) bool 
 			return false
 		}
 	}
-	if !a.restricted(ctx) {
+	if !s.restricted(ctx) {
 		return true
 	}
 	if user, ok := UserFrom(r); ok {
-		allowed, err := a.Access.Allows(ctx, user, project)
+		allowed, err := s.authn.Access.Allows(ctx, user, project)
 		return err == nil && allowed
 	}
 	return identity.StaticToken && hookPath(r)
 }
 
-// hookPath reports whether r is the project hook route. The static
-// machine token is only accepted there, never on a regular API route.
-func hookPath(r *http.Request) bool {
-	return r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/hook")
-}
-
 // playbookScope validates the <project>/<playbook> path components named in
 // the URL and reports a 404 when the playbook is unknown.
-func (a *API) playbookScope(c *echo.Context) error {
-	if _, err := a.requireProject(c); err != nil {
+func (s *Server) playbookScope(c *echo.Context) error {
+	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
 	project, playbook := c.Param("project"), c.Param("playbook")
-	if a.Applier != nil && !a.Applier.KnownPlaybook(project, playbook) {
+	if s.ctl.Applier != nil && !s.ctl.Applier.KnownPlaybook(project, playbook) {
 		return apiStatus(http.StatusNotFound, fmt.Errorf("unknown playbook %q for project %q", playbook, project))
 	}
 	return nil

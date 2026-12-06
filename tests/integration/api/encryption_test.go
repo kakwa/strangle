@@ -12,6 +12,8 @@ import (
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/common/cipher"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	store "github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
@@ -48,7 +50,7 @@ func encryptedServer(t GinkgoTInterface, st *store.DB) *api.Server {
 		t.Fatalf("SyncProjects: %v", err)
 	}
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	return api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop())
+	return api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 
 var _ = Describe("Secrets Encrypted At Rest", func() {

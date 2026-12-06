@@ -43,11 +43,11 @@ func setSessionCookie(c *echo.Context, token string) {
 
 // resolveRole maps an authenticated identity to its role. A nil role
 // settings (roles not configured) resolves everything to admin.
-func (a *API) resolveRole(name string, groups []string) auth.Role {
-	if a.Roles == nil {
+func (s *Server) resolveRole(name string, groups []string) auth.Role {
+	if s.authn.Roles == nil {
 		return auth.RoleAdmin
 	}
-	return a.Roles.Resolve(name, groups)
+	return s.authn.Roles.Resolve(name, groups)
 }
 
 // Health godoc
@@ -58,7 +58,7 @@ func (a *API) resolveRole(name string, groups []string) auth.Role {
 // @Produce json
 // @Success 200 {object} statusResponse "Server is up"
 // @Router  /api/v1/health [get]
-func (a *API) Health(c *echo.Context) error {
+func (s *Server) Health(c *echo.Context) error {
 	return c.JSON(http.StatusOK, statusResponse{Status: "ok"})
 }
 
@@ -73,34 +73,34 @@ func (a *API) Health(c *echo.Context) error {
 // @Failure 400 {object} apiError "invalid JSON"
 // @Failure 401 {object} apiError "invalid credentials"
 // @Router  /api/v1/login [post]
-func (a *API) Login(c *echo.Context) error {
+func (s *Server) Login(c *echo.Context) error {
 	var req loginRequest
 	if err := c.Bind(&req); err != nil {
 		return apiStatus(http.StatusBadRequest, err)
 	}
-	if a.AuthDisabled {
+	if s.authDisabled {
 		return apiStatus(http.StatusUnauthorized,
 			errors.New("authentication is disabled by auth_disable"))
 	}
-	if !a.AuthOn || a.Users == nil {
+	if !s.authOn || s.authn.Users == nil {
 		return apiStatus(http.StatusUnauthorized,
 			errors.New("authentication is not enabled: no users are configured (strangle-server user add <name> --password <pw>)"))
 	}
-	user, err := a.Users.GetUser(c.Request().Context(), req.Username)
+	user, err := s.authn.Users.GetUser(c.Request().Context(), req.Username)
 	if err != nil || !auth.VerifyPassword(user.Hash, req.Password) {
-		if a.AuthLogger != nil {
-			a.AuthLogger.Warnw("user login rejected", "username", req.Username)
+		if s.authLogger != nil {
+			s.authLogger.Warnw("user login rejected", "username", req.Username)
 		}
 		// Same error for unknown user and wrong password: no account enumeration.
 		return apiStatus(http.StatusUnauthorized, errors.New("invalid username or password"))
 	}
 	// The role is fixed for the lifetime of the session; a role reassignment
 	// takes effect at the next login.
-	role := a.resolveRole(user.Name, nil)
-	token := a.Sessions.Create(user.Name, role)
+	role := s.resolveRole(user.Name, nil)
+	token := s.sessions.Create(user.Name, role)
 	setSessionCookie(c, token)
-	if a.AuthLogger != nil {
-		a.AuthLogger.Infow("user logged in", "username", user.Name, "role", role)
+	if s.authLogger != nil {
+		s.authLogger.Infow("user logged in", "username", user.Name, "role", role)
 	}
 	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: user.Name, Role: string(role)})
 }
@@ -116,31 +116,31 @@ func (a *API) Login(c *echo.Context) error {
 // @Failure 400 {object} apiError "invalid JSON"
 // @Failure 401 {object} apiError "invalid credentials or LDAP not configured"
 // @Router  /api/v1/login/ldap [post]
-func (a *API) LoginLDAP(c *echo.Context) error {
+func (s *Server) LoginLDAP(c *echo.Context) error {
 	var req loginRequest
 	if err := c.Bind(&req); err != nil {
 		return apiStatus(http.StatusBadRequest, err)
 	}
-	if a.AuthDisabled {
+	if s.authDisabled {
 		return apiStatus(http.StatusUnauthorized,
 			errors.New("authentication is disabled by auth_disable"))
 	}
-	if a.LDAP == nil {
+	if s.authn.LDAP == nil {
 		return apiStatus(http.StatusUnauthorized, errors.New("LDAP login is not configured"))
 	}
-	id, err := a.LDAP.Authenticate(c.Request().Context(), req.Username, req.Password)
+	id, err := s.authn.LDAP.Authenticate(c.Request().Context(), req.Username, req.Password)
 	if err != nil {
-		if a.AuthLogger != nil {
-			a.AuthLogger.Warnw("ldap login rejected", "username", req.Username, "error", err)
+		if s.authLogger != nil {
+			s.authLogger.Warnw("ldap login rejected", "username", req.Username, "error", err)
 		}
 		// Same error for unknown user and wrong password: no account enumeration.
 		return apiStatus(http.StatusUnauthorized, errors.New("invalid username or password"))
 	}
-	role := a.resolveRole(id.Name, id.Groups)
-	token := a.Sessions.Create(id.Name, role)
+	role := s.resolveRole(id.Name, id.Groups)
+	token := s.sessions.Create(id.Name, role)
 	setSessionCookie(c, token)
-	if a.AuthLogger != nil {
-		a.AuthLogger.Infow("user logged in via ldap", "username", id.Name, "role", role)
+	if s.authLogger != nil {
+		s.authLogger.Infow("user logged in via ldap", "username", id.Name, "role", role)
 	}
 	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: id.Name, Role: string(role)})
 }
@@ -155,17 +155,17 @@ func (a *API) LoginLDAP(c *echo.Context) error {
 // @Success 302 {string} string "Redirect to the provider's authorization URL"
 // @Failure 401 {object} apiError "OAuth2 not configured"
 // @Router  /api/v1/login/oauth2 [get]
-func (a *API) LoginOAuth2(c *echo.Context) error {
-	if a.AuthDisabled {
+func (s *Server) LoginOAuth2(c *echo.Context) error {
+	if s.authDisabled {
 		return apiStatus(http.StatusUnauthorized,
 			errors.New("authentication is disabled by auth_disable"))
 	}
-	if a.OAuth2 == nil {
+	if s.authn.OAuth2 == nil {
 		return apiStatus(http.StatusUnauthorized, errors.New("OAuth2 login is not configured"))
 	}
 	// Begin embeds a random state in the provider URL; the callback matches
 	// the echoed state against the in-memory state store.
-	_, providerURL := a.OAuth2.Begin()
+	_, providerURL := s.authn.OAuth2.Begin()
 	return c.Redirect(http.StatusFound, providerURL)
 }
 
@@ -180,8 +180,8 @@ func (a *API) LoginOAuth2(c *echo.Context) error {
 // @Success 302 {string} string "Redirect to the UI with the session cookie set"
 // @Failure 302 {string} string "Redirect to the UI with ?login_error on failure"
 // @Router  /api/v1/login/oauth2/callback [get]
-func (a *API) LoginOAuth2Callback(c *echo.Context) error {
-	if a.AuthDisabled || a.OAuth2 == nil {
+func (s *Server) LoginOAuth2Callback(c *echo.Context) error {
+	if s.authDisabled || s.authn.OAuth2 == nil {
 		return apiStatus(http.StatusUnauthorized, errors.New("OAuth2 login is not configured"))
 	}
 	q := c.Request().URL.Query()
@@ -190,19 +190,19 @@ func (a *API) LoginOAuth2Callback(c *echo.Context) error {
 		_ = c.Redirect(http.StatusFound, "/?login_error=1")
 		return nil
 	}
-	id, err := a.OAuth2.Complete(c.Request().Context(), state, code)
+	id, err := s.authn.OAuth2.Complete(c.Request().Context(), state, code)
 	if err != nil {
-		if a.AuthLogger != nil {
-			a.AuthLogger.Warnw("oauth2 login rejected", "error", err)
+		if s.authLogger != nil {
+			s.authLogger.Warnw("oauth2 login rejected", "error", err)
 		}
 		_ = c.Redirect(http.StatusFound, "/?login_error=1")
 		return nil
 	}
-	role := a.resolveRole(id.Name, id.Groups)
-	token := a.Sessions.Create(id.Name, role)
+	role := s.resolveRole(id.Name, id.Groups)
+	token := s.sessions.Create(id.Name, role)
 	setSessionCookie(c, token)
-	if a.AuthLogger != nil {
-		a.AuthLogger.Infow("user logged in via oauth2", "username", id.Name, "role", role)
+	if s.authLogger != nil {
+		s.authLogger.Infow("user logged in via oauth2", "username", id.Name, "role", role)
 	}
 	_ = c.Redirect(http.StatusFound, "/")
 	return nil
@@ -216,9 +216,9 @@ func (a *API) LoginOAuth2Callback(c *echo.Context) error {
 // @Produce json
 // @Success 200 {object} statusResponse "Logged out"
 // @Router  /api/v1/logout [post]
-func (a *API) Logout(c *echo.Context) error {
-	if c, err := c.Request().Cookie(SessionCookie); err == nil && a.Sessions != nil {
-		a.Sessions.Destroy(c.Value)
+func (s *Server) Logout(c *echo.Context) error {
+	if c, err := c.Request().Cookie(SessionCookie); err == nil && s.sessions != nil {
+		s.sessions.Destroy(c.Value)
 	}
 	// The delete cookie must repeat the original attributes for the browser
 	// to match it.
@@ -242,8 +242,8 @@ func (a *API) Logout(c *echo.Context) error {
 // @Success 200 {object} meResponse "Identity (or unauthenticated)"
 // @Failure 401 {object} apiError "not authenticated"
 // @Router  /api/v1/me [get]
-func (a *API) Me(c *echo.Context) error {
-	if !a.AuthOn {
+func (s *Server) Me(c *echo.Context) error {
+	if !s.authOn {
 		return c.JSON(http.StatusOK, meResponse{})
 	}
 	id := FromRequest(c.Request())
@@ -264,7 +264,7 @@ func (a *API) Me(c *echo.Context) error {
 //
 // The document itself is served by the server package; this anchor keeps the
 // annotation beside the handler group that owns the versioned API.
-func (a *API) OpenAPISpec() {}
+func (s *Server) OpenAPISpec() {}
 
 // SwaggerUI godoc
 //
@@ -274,4 +274,4 @@ func (a *API) OpenAPISpec() {}
 // @Produce html
 // @Success 200 {string} string "Swagger UI"
 // @Router  /api/docs [get]
-func (a *API) SwaggerUI() {}
+func (s *Server) SwaggerUI() {}

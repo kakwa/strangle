@@ -23,6 +23,7 @@ import (
 	"github.com/kakwa/strangle/common/sandboxing"
 	"github.com/kakwa/strangle/common/vault"
 	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/controller/housekeeping"
 	"github.com/kakwa/strangle/controller/jobmanager"
@@ -244,11 +245,9 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fail("failed to initialize job queue: %w", err)
 	}
-	var enqueue api.RunEnqueuer = jobQueue
-
 	jobProvider, runScheduled := scheduleCallbacks(collMgr, st, jobQueue, lg)
 	sched := jobqueue.New(conf.Server.Schedule, jobProvider, runScheduled, lg)
-	var syncer api.Syncer
+	var syncer project_manager.Syncer
 	if collMgr.HasGit() {
 		syncer = collMgr
 	}
@@ -263,22 +262,30 @@ func run(cmd *cobra.Command, args []string) error {
 			return fail("failed to initialize Vault client: %w", err)
 		}
 	}
-	// The optional auth sub-blocks configure role resolution and the
-	// LDAP and OAuth2 login backends. Each absent block leaves the
-	// corresponding feature off, so the options are only applied when the
-	// block is present and valid.
-	apiOpts := []api.Option{
-		api.WithProjectAccess(access),
-		api.WithAuthDisabledIf(conf.Server.AuthDisable),
-		api.WithVault(vaultClient),
-		api.WithTLS(conf.Server.TLS.CertFile, conf.Server.TLS.KeyFile),
+	// The controller macro groups the components the API talks to.
+	ctl := &controller.Controller{
+		Applier:  apr,
+		Store:    st,
+		SSH:      multi,
+		Enqueuer: jobQueue,
+		Syncer:   syncer,
+	}
+	// The authenticator macro groups the login and authorization
+	// dependencies. The optional auth sub-blocks configure role resolution
+	// and the LDAP and OAuth2 login backends; each absent block leaves the
+	// corresponding feature off.
+	authn := &api.Authenticator{
+		Users:  users,
+		Tokens: tokens,
+		Access: access,
+		Vault:  vaultClient,
 	}
 	if conf.Server.Auth.Roles.Enabled() {
 		rs, rerr := auth.NewRoleSettings(conf.Server.Auth.Roles.Default, conf.Server.Auth.Roles.Users, conf.Server.Auth.Roles.Groups)
 		if rerr != nil {
 			return fail("failed to parse role settings: %w", rerr)
 		}
-		apiOpts = append(apiOpts, api.WithRoles(rs))
+		authn.Roles = rs
 	}
 	if conf.Server.Auth.LDAP.Enabled() {
 		l, lerr := auth.NewLDAPClient(auth.LDAPConfig{
@@ -294,7 +301,7 @@ func run(cmd *cobra.Command, args []string) error {
 		if lerr != nil {
 			return fail("failed to initialize LDAP client: %w", lerr)
 		}
-		apiOpts = append(apiOpts, api.WithLDAPClient(l))
+		authn.LDAP = l
 	}
 	if conf.Server.Auth.OAuth2.Enabled() {
 		o, oerr := auth.NewOAuth2Client(auth.OAuth2Config{
@@ -312,10 +319,9 @@ func run(cmd *cobra.Command, args []string) error {
 		if oerr != nil {
 			return fail("failed to initialize OAuth2 client: %w", oerr)
 		}
-		apiOpts = append(apiOpts, api.WithOAuth2Client(o))
+		authn.OAuth2 = o
 	}
-	srv := api.New(conf.Server.ListenAddr, apr, st, multi, enqueue, syncer, users, tokens, conf.Server.Auth.Token, lg,
-		apiOpts...)
+	srv := api.New(&conf.Server, ctl, authn, lg)
 
 	done := make(chan struct{})
 	go func() {

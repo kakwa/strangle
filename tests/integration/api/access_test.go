@@ -7,6 +7,8 @@ import (
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
@@ -17,10 +19,11 @@ import (
 
 // newAccessTestServer builds an authenticated server with the two
 // server-global test projects and the supplied membership store.
-func newAccessTestServer(st store.Store, users auth.UserStore, tokens auth.TokenStore, access auth.ProjectAccess, opts ...api.Option) *api.Server {
+func newAccessTestServer(st store.Store, users auth.UserStore, tokens auth.TokenStore, access auth.ProjectAccess) *api.Server {
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	opts = append([]api.Option{api.WithProjectAccess(access)}, opts...)
-	return api.New("test", apr, st, nil, nil, nil, users, tokens, "", zap.NewNop(), opts...)
+	return api.New(&cfg.ServerConfig{},
+		&controller.Controller{Applier: apr, Store: st},
+		&api.Authenticator{Users: users, Tokens: tokens, Access: access}, zap.NewNop())
 }
 
 var _ = Describe("Project Membership Restrictions", func() {

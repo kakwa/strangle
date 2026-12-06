@@ -48,14 +48,14 @@ func bindRunTrigger(c *echo.Context) (runTriggerRequest, error) {
 // triggerRun creates the run record before enqueueing its job, so a worker can
 // mark that exact record as running. limit is normally empty; a host-scoped
 // trigger passes the host from the URL.
-func (a *API) triggerRun(c *echo.Context, limit string) error {
-	if err := a.playbookScope(c); err != nil {
+func (s *Server) triggerRun(c *echo.Context, limit string) error {
+	if err := s.playbookScope(c); err != nil {
 		return err
 	}
-	if a.Store == nil {
+	if s.ctl.Store == nil {
 		return apiStatus(http.StatusServiceUnavailable, errors.New("run history store is unavailable"))
 	}
-	if a.Enqueuer == nil {
+	if s.ctl.Enqueuer == nil {
 		return apiStatus(http.StatusServiceUnavailable, errors.New("run triggering is unavailable"))
 	}
 
@@ -82,20 +82,20 @@ func (a *API) triggerRun(c *echo.Context, limit string) error {
 	// the run history. The scope check above guarantees the pair is
 	// configured; if the row is missing (sync not run yet) CreateRun falls
 	// back to creating it.
-	if id, err := a.Store.ProjectID(c.Request().Context(), project); err == nil {
+	if id, err := s.ctl.Store.ProjectID(c.Request().Context(), project); err == nil {
 		record.ProjectID = &id
 	}
-	if err := a.Store.CreateRun(c.Request().Context(), &record); err != nil {
+	if err := s.ctl.Store.CreateRun(c.Request().Context(), &record); err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	jobID, err := a.Enqueuer.EnqueueRun(c.Request().Context(), project, playbook, record.ID, req.Check)
+	jobID, err := s.ctl.Enqueuer.EnqueueRun(c.Request().Context(), project, playbook, record.ID, req.Check)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
 	record.JobID = jobID
-	if err := a.Store.UpdateRun(c.Request().Context(), record); err != nil {
-		if a.Logger != nil {
-			a.Logger.Warnw("failed to store job ID for manual run",
+	if err := s.ctl.Store.UpdateRun(c.Request().Context(), record); err != nil {
+		if s.logger != nil {
+			s.logger.Warnw("failed to store job ID for manual run",
 				"run", record.ID, "error", err)
 		}
 	}
@@ -114,18 +114,18 @@ func (a *API) triggerRun(c *echo.Context, limit string) error {
 // scopedRunDetail loads one run and checks that it belongs to the current
 // project/playbook. When host is set, the run must also have a per-host
 // result for that host.
-func (a *API) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, error) {
-	if err := a.playbookScope(c); err != nil {
+func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, error) {
+	if err := s.playbookScope(c); err != nil {
 		return store.RunRecord{}, err
 	}
-	if a.Store == nil {
+	if s.ctl.Store == nil {
 		return store.RunRecord{}, apiStatus(http.StatusServiceUnavailable, errors.New("run history store is unavailable"))
 	}
 	id, err := strconv.ParseUint(c.Param("run"), 10, 64)
 	if err != nil {
 		return store.RunRecord{}, apiStatus(http.StatusBadRequest, fmt.Errorf("invalid run ID %q", c.Param("run")))
 	}
-	run, err := a.Store.Run(c.Request().Context(), id)
+	run, err := s.ctl.Store.Run(c.Request().Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return store.RunRecord{}, apiStatus(http.StatusNotFound, err)
@@ -141,7 +141,7 @@ func (a *API) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, er
 		// queued run is already reachable before its per-host recap exists.
 		found := run.Limit == host
 		if !found {
-			hostRuns, err := a.Store.HostRuns(c.Request().Context(), host, 0)
+			hostRuns, err := s.ctl.Store.HostRuns(c.Request().Context(), host, 0)
 			if err != nil {
 				return store.RunRecord{}, apiStatus(http.StatusInternalServerError, err)
 			}
@@ -220,8 +220,8 @@ func newRunDetail(run store.RunRecord, tasks []store.TaskRunRecord, host string)
 }
 
 // runTasksOf loads the per-task results of one already-validated run.
-func (a *API) runTasksOf(c *echo.Context, run store.RunRecord) ([]store.TaskRunRecord, error) {
-	tasks, err := a.Store.RunTasks(c.Request().Context(), run.ID)
+func (s *Server) runTasksOf(c *echo.Context, run store.RunRecord) ([]store.TaskRunRecord, error) {
+	tasks, err := s.ctl.Store.RunTasks(c.Request().Context(), run.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, apiStatus(http.StatusNotFound, err)
@@ -250,8 +250,8 @@ func (a *API) runTasksOf(c *echo.Context, run store.RunRecord) ([]store.TaskRunR
 // @Failure 500 {object} apiError "store or queue error"
 // @Failure 503 {object} apiError "run triggering unavailable"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs [post]
-func (a *API) TriggerPlaybookRun(c *echo.Context) error {
-	return a.triggerRun(c, "")
+func (s *Server) TriggerPlaybookRun(c *echo.Context) error {
+	return s.triggerRun(c, "")
 }
 
 // PlaybookRuns godoc
@@ -273,14 +273,14 @@ func (a *API) TriggerPlaybookRun(c *echo.Context) error {
 // @Failure 404 {object} apiError "unknown project or playbook"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs [get]
-func (a *API) PlaybookRuns(c *echo.Context) error {
-	if err := a.playbookScope(c); err != nil {
+func (s *Server) PlaybookRuns(c *echo.Context) error {
+	if err := s.playbookScope(c); err != nil {
 		return err
 	}
-	if a.Store == nil {
+	if s.ctl.Store == nil {
 		return apiStatus(http.StatusServiceUnavailable, errors.New("run history store is unavailable"))
 	}
-	runs, err := a.Store.ListRuns(c.Request().Context(), 0)
+	runs, err := s.ctl.Store.ListRuns(c.Request().Context(), 0)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
@@ -318,12 +318,12 @@ func (a *API) PlaybookRuns(c *echo.Context) error {
 // @Failure 404 {object} apiError "unknown run"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs/{run} [get]
-func (a *API) PlaybookRun(c *echo.Context) error {
-	run, err := a.scopedRunDetail(c, "")
+func (s *Server) PlaybookRun(c *echo.Context) error {
+	run, err := s.scopedRunDetail(c, "")
 	if err != nil {
 		return err
 	}
-	tasks, err := a.runTasksOf(c, run)
+	tasks, err := s.runTasksOf(c, run)
 	if err != nil {
 		return err
 	}
@@ -350,8 +350,8 @@ func (a *API) PlaybookRun(c *echo.Context) error {
 // @Failure 500 {object} apiError "store or queue error"
 // @Failure 503 {object} apiError "run triggering unavailable"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs [post]
-func (a *API) TriggerHostRun(c *echo.Context) error {
-	return a.triggerRun(c, c.Param("host"))
+func (s *Server) TriggerHostRun(c *echo.Context) error {
+	return s.triggerRun(c, c.Param("host"))
 }
 
 // HostRun godoc
@@ -373,26 +373,33 @@ func (a *API) TriggerHostRun(c *echo.Context) error {
 // @Failure 404 {object} apiError "unknown run or host"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run} [get]
-func (a *API) HostRun(c *echo.Context) error {
+func (s *Server) HostRun(c *echo.Context) error {
 	host := c.Param("host")
-	run, err := a.scopedRunDetail(c, host)
+	run, err := s.scopedRunDetail(c, host)
 	if err != nil {
 		return err
 	}
-	tasks, err := a.runTasksOf(c, run)
+	tasks, err := s.runTasksOf(c, run)
 	if err != nil {
 		return err
 	}
 	return c.JSON(http.StatusOK, newRunDetail(run, tasks, host))
 }
 
+// taskRunListResponse is the list envelope of store.TaskRunRecord, shared by
+// the playbook-run and host-run task endpoints.
+type taskRunListResponse struct {
+	Data  []store.TaskRunRecord `json:"data"`
+	Links listLinks             `json:"_links"`
+}
+
 // runTasks lists the per-task results of one run after verifying the scope of
 // the run detail URL.
-func (a *API) runTasks(c *echo.Context, host string) error {
-	if _, err := a.scopedRunDetail(c, host); err != nil {
+func (s *Server) runTasks(c *echo.Context, host string) error {
+	if _, err := s.scopedRunDetail(c, host); err != nil {
 		return err
 	}
-	tasks, err := a.Store.RunTasks(c.Request().Context(), numericIDFrom(c))
+	tasks, err := s.ctl.Store.RunTasks(c.Request().Context(), numericIDFrom(c))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -438,8 +445,8 @@ func numericIDFrom(c *echo.Context) uint64 {
 // @Failure 404 {object} apiError "unknown run"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs/{run}/tasks [get]
-func (a *API) PlaybookRunTasks(c *echo.Context) error {
-	return a.runTasks(c, "")
+func (s *Server) PlaybookRunTasks(c *echo.Context) error {
+	return s.runTasks(c, "")
 }
 
 // HostRunTasks godoc
@@ -463,6 +470,6 @@ func (a *API) PlaybookRunTasks(c *echo.Context) error {
 // @Failure 404 {object} apiError "unknown run or host"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks [get]
-func (a *API) HostRunTasks(c *echo.Context) error {
-	return a.runTasks(c, c.Param("host"))
+func (s *Server) HostRunTasks(c *echo.Context) error {
+	return s.runTasks(c, c.Param("host"))
 }

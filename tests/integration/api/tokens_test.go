@@ -8,6 +8,8 @@ import (
 
 	"github.com/kakwa/strangle/api"
 	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	store "github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
@@ -20,7 +22,9 @@ import (
 func newTokenTestServer(t GinkgoTInterface, d *store.DB) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
-	return api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "", zap.NewNop())
+	return api.New(&cfg.ServerConfig{},
+		&controller.Controller{Applier: apr, Store: d},
+		&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
 }
 
 var _ = Describe("Token CRUD With Session", func() {
@@ -172,7 +176,9 @@ var _ = Describe("Static Token Token Management", func() {
 		d := testutil.OpenDB(GinkgoT(), "server")
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
 		apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
-		s = api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "sekrit", zap.NewNop())
+		s = api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Token: "sekrit"}},
+			&controller.Controller{Applier: apr, Store: d},
+			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
 	})
 
 	const path = "/api/v1/projects/home/tokens"
@@ -211,8 +217,9 @@ var _ = Describe("Token Management With Auth Disabled", func() {
 		d := testutil.OpenDB(GinkgoT(), "auth-disabled")
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
-		s := api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "", zap.NewNop(),
-			api.WithAuthDisabled())
+		s := api.New(&cfg.ServerConfig{AuthDisable: true},
+			&controller.Controller{Applier: apr, Store: d},
+			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
 
 		Expect(doGet(GinkgoT(), s, "/api/v1/me").Code).To(Equal(http.StatusOK))
 		path := "/api/v1/projects/home/tokens"

@@ -33,14 +33,16 @@ func (s stubProjectAccess) Allows(_ context.Context, _, project string) (bool, e
 func (s stubProjectAccess) Close() error { return nil }
 
 var _ = Describe("ProjectAccessMiddleware", func() {
-	api := &API{
-		AuthOn: true,
-		Access: stubProjectAccess{allowed: map[string]bool{"edge": true}},
+	s := &Server{
+		authOn: true,
+		authn: &Authenticator{
+			Access: stubProjectAccess{allowed: map[string]bool{"edge": true}},
+		},
 	}
 
 	e := echo.New()
 	e.HTTPErrorHandler = apiErrorHandler
-	e.Use(projectAccessMiddleware(api))
+	e.Use(s.projectAccessMiddleware())
 	called := false
 	ok := func(c *echo.Context) error {
 		called = true

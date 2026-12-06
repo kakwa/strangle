@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/kakwa/strangle/api"
+	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -26,7 +28,7 @@ func newSecretsTestServer(t GinkgoTInterface) *api.Server {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	return api.New("test", apr, st, nil, nil, nil, nil, nil, "", zap.NewNop())
+	return api.New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
 }
 
 var _ = Describe("Secret CRUD", func() {
@@ -140,7 +142,9 @@ var _ = Describe("Secret Session Requirement", func() {
 		Expect(d.SyncProjects(context.Background(), testProjects)).To(Succeed())
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
-		s := api.New("test", apr, d, nil, nil, nil, d.Users(), d.Tokens(), "", zap.NewNop())
+		s := api.New(&cfg.ServerConfig{},
+			&controller.Controller{Applier: apr, Store: d},
+			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
 		GinkgoT().Cleanup(func() { _ = d.Close() })
 
 		base := "/api/v1/projects/home/secrets"

@@ -19,20 +19,28 @@ type projectDetailResponse struct {
 	Links     map[string]string `json:"links"`
 }
 
+// projectListResponse is the list envelope of projectInfo; the concrete
+// response types named in the OpenAPI annotations exist because swag does not
+// resolve generic types in @Success declarations.
+type projectListResponse struct {
+	Data  []projectInfo `json:"data"`
+	Links listLinks     `json:"_links"`
+}
+
 // visibleProjects returns the projects the caller may see, as a flat
 // list. A scoped bearer token only ever sees the project it was created
 // for.
-func (a *API) visibleProjects(r *http.Request) []projectInfo {
+func (s *Server) visibleProjects(r *http.Request) []projectInfo {
 	out := []projectInfo{}
-	if a.Applier == nil {
+	if s.ctl.Applier == nil {
 		return out
 	}
-	allowed := a.accessibleTargets(r.Context(), r)
-	for _, name := range a.Applier.ProjectNames() {
+	allowed := s.accessibleTargets(r.Context(), r)
+	for _, name := range s.ctl.Applier.ProjectNames() {
 		if allowed != nil && !allowed[name] {
 			continue
 		}
-		t, ok := a.Applier.Project(name)
+		t, ok := s.ctl.Applier.Project(name)
 		if !ok {
 			continue
 		}
@@ -59,8 +67,8 @@ func (a *API) visibleProjects(r *http.Request) []projectInfo {
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
 // @Router  /api/v1/projects [get]
-func (a *API) ListProjects(c *echo.Context) error {
-	page, err := paginate(c.Request(), a.visibleProjects(c.Request()), defaultListLimit,
+func (s *Server) ListProjects(c *echo.Context) error {
+	page, err := paginate(c.Request(), s.visibleProjects(c.Request()), defaultListLimit,
 		func(col projectInfo) cursorKey { return stringKey(col.Name) })
 	if err != nil {
 		return err
@@ -82,12 +90,12 @@ func (a *API) ListProjects(c *echo.Context) error {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project"
 // @Router  /api/v1/projects/{project} [get]
-func (a *API) GetProject(c *echo.Context) error {
-	t, err := a.requireProject(c)
+func (s *Server) GetProject(c *echo.Context) error {
+	t, err := s.requireProject(c)
 	if err != nil {
 		return err
 	}
-	if !a.MayUse(c.Request().Context(), c.Request(), t.Name) {
+	if !s.MayUse(c.Request().Context(), c.Request(), t.Name) {
 		return apiStatus(http.StatusForbidden, errors.New("access to this project is denied"))
 	}
 	return c.JSON(http.StatusOK, projectDetailResponse{

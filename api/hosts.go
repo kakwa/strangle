@@ -24,6 +24,23 @@ type hostStatusResponse struct {
 	Host   string `json:"host"`
 }
 
+// The concrete list response types named in the OpenAPI annotations; swag
+// does not resolve generic types in @Success declarations.
+type hostListResponse struct {
+	Data  []store.HostRecord `json:"data"`
+	Links listLinks          `json:"_links"`
+}
+
+type hostRunListResponse struct {
+	Data  []store.HostRunRecord `json:"data"`
+	Links listLinks             `json:"_links"`
+}
+
+type hostKeyListResponse struct {
+	Data  []ssh.HostKey `json:"data"`
+	Links listLinks     `json:"_links"`
+}
+
 // syntheticHostRun represents a host-scoped run that has no per-host recap
 // yet. The run's host limit is the only evidence linking it to the host.
 func syntheticHostRun(run store.RunRecord, host string) store.HostRunRecord {
@@ -74,19 +91,19 @@ func mergeLatestRun(record *store.HostRecord, run store.HostRunRecord) {
 // @Failure 404 {object} apiError "unknown project"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/hosts [get]
-func (a *API) ListHosts(c *echo.Context) error {
+func (s *Server) ListHosts(c *echo.Context) error {
 	r := c.Request()
-	coll, err := a.projectScope(c)
+	coll, err := s.projectScope(c)
 	if err != nil {
 		return err
 	}
-	hosts, err := a.Store.ListHosts(r.Context())
+	hosts, err := s.ctl.Store.ListHosts(r.Context())
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
 	allowed := map[string]bool{coll: true}
-	if a.restricted(r.Context()) {
-		allowed = a.accessibleTargets(r.Context(), r)
+	if s.restricted(r.Context()) {
+		allowed = s.accessibleTargets(r.Context(), r)
 	}
 	group := r.URL.Query().Get("group")
 	filtered := make([]store.HostRecord, 0, len(hosts))
@@ -99,7 +116,7 @@ func (a *API) ListHosts(c *echo.Context) error {
 	// Host-scoped runs can be visible before their per-host recap is saved.
 	// Fold those into the same last_run payload so clients do not have to
 	// probe every host separately.
-	allRuns, err := a.Store.ListRuns(r.Context(), 0)
+	allRuns, err := s.ctl.Store.ListRuns(r.Context(), 0)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
@@ -164,9 +181,9 @@ func hostGroupMatch(hostGroups []string, group string) bool {
 // @Failure 404 {object} apiError "unknown project or playbook"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs [get]
-func (a *API) HostRuns(c *echo.Context) error {
+func (s *Server) HostRuns(c *echo.Context) error {
 	r := c.Request()
-	if err := a.playbookScope(c); err != nil {
+	if err := s.playbookScope(c); err != nil {
 		return err
 	}
 	coll, playbook := c.Param("project"), c.Param("playbook")
@@ -174,13 +191,13 @@ func (a *API) HostRuns(c *echo.Context) error {
 	// first. Fetch them all, apply the route's scope and paginate afterwards:
 	// a global store limit would hide matching runs behind newer runs of
 	// another project or playbook.
-	runs, err := a.Store.HostRuns(r.Context(), c.Param("host"), 0)
+	runs, err := s.ctl.Store.HostRuns(r.Context(), c.Param("host"), 0)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
 	allowed := map[string]bool{coll: true}
-	if a.restricted(r.Context()) {
-		allowed = a.accessibleTargets(r.Context(), r)
+	if s.restricted(r.Context()) {
+		allowed = s.accessibleTargets(r.Context(), r)
 	}
 	filtered := make([]store.HostRunRecord, 0, len(runs))
 	for _, run := range runs {
@@ -191,7 +208,7 @@ func (a *API) HostRuns(c *echo.Context) error {
 	// A host-scoped manual run has no per-host recap until it finishes, but
 	// its stored limit already identifies the host. Include those queued runs
 	// so the run list and detail endpoint agree as soon as the POST returns.
-	allRuns, err := a.Store.ListRuns(r.Context(), 0)
+	allRuns, err := s.ctl.Store.ListRuns(r.Context(), 0)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
@@ -232,19 +249,19 @@ func (a *API) HostRuns(c *echo.Context) error {
 // @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project"
 // @Router  /api/v1/projects/{project}/hostkeys [get]
-func (a *API) ListHostKeys(c *echo.Context) error {
+func (s *Server) ListHostKeys(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.requireProject(c); err != nil {
+	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
-	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	records, err := a.Store.ListHostKeys(r.Context(), id)
+	records, err := s.ctl.Store.ListHostKeys(r.Context(), id)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
@@ -289,7 +306,7 @@ func (a *API) ListHostKeys(c *echo.Context) error {
 // @Failure 404 {object} apiError "no pending key or unknown project"
 // @Failure 409 {object} apiError "fingerprint mismatch"
 // @Router  /api/v1/projects/{project}/hosts/{host} [patch]
-func (a *API) PatchHost(c *echo.Context) error {
+func (s *Server) PatchHost(c *echo.Context) error {
 	var ops []patchOperation
 	if err := c.Bind(&ops); err != nil {
 		return apiStatus(http.StatusBadRequest, fmt.Errorf("invalid JSON Patch: %w", err))
@@ -313,11 +330,11 @@ func (a *API) PatchHost(c *echo.Context) error {
 	if status != "approved" && status != "rejected" {
 		return apiStatus(http.StatusBadRequest, errors.New("status must be \"approved\" or \"rejected\""))
 	}
-	if a.SSH == nil {
+	if s.ctl.SSH == nil {
 		return apiStatus(http.StatusBadRequest, errors.New("SSH host key approval is not enabled"))
 	}
 	r := c.Request()
-	id, err := a.Store.ProjectID(r.Context(), c.Param("project"))
+	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -326,9 +343,9 @@ func (a *API) PatchHost(c *echo.Context) error {
 	}
 	host := c.Param("host")
 	if status == "approved" {
-		err = a.Store.ApproveHostKey(r.Context(), id, host, fingerprint)
+		err = s.ctl.Store.ApproveHostKey(r.Context(), id, host, fingerprint)
 	} else {
-		err = a.Store.RejectHostKey(r.Context(), id, host)
+		err = s.ctl.Store.RejectHostKey(r.Context(), id, host)
 	}
 	if err != nil {
 		switch {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/kakwa/strangle/common/auth"
 	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
@@ -71,7 +72,7 @@ func newOpenAPITestServer(users auth.UserStore) *Server {
 		},
 	}}
 	apr := ansible_playbook_wrapper.NewAnsible(projects, openAPIExecutor{}, nil, zap.NewNop())
-	return New("test", apr, nil, nil, openAPINoEnqueuer{}, nil, users, nil, "", zap.NewNop())
+	return New(&cfg.ServerConfig{}, &controller.Controller{Applier: apr}, &Authenticator{Users: users}, zap.NewNop())
 }
 
 func openAPIGet(t GinkgoTInterface, s *Server, path string) *httptest.ResponseRecorder {
@@ -150,7 +151,7 @@ var _ = Describe("Generated OpenAPI spec", func() {
 
 		hook := spec.Paths[apiPrefix+"/projects/{project}/hook"]["post"]
 		Expect(hook.RequestBody).ToNot(BeNil(), "project hook has no request body in the spec")
-		media, ok := hook.RequestBody.Content[jsonMedia]
+		media, ok := hook.RequestBody.Content["application/json"]
 		Expect(ok && strings.Contains(media.Schema.Ref, "syncRequest")).To(BeTrue(),
 			"hook request schema = %+v, want syncRequest", media.Schema)
 		name := strings.TrimPrefix(media.Schema.Ref, "#/components/schemas/")
@@ -169,7 +170,7 @@ var _ = Describe("OpenAPI endpoints", func() {
 
 		rec := openAPIGet(GinkgoT(), s, "/api/v1/openapi.json")
 		Expect(rec.Code).To(Equal(http.StatusOK), "spec status, body %s", rec.Body.String())
-		Expect(rec.Header().Get("Content-Type")).To(Equal(jsonMedia))
+		Expect(rec.Header().Get("Content-Type")).To(Equal("application/json"))
 		var spec openAPIDoc
 		Expect(json.NewDecoder(rec.Body).Decode(&spec)).To(Succeed())
 		Expect(spec.Paths).NotTo(BeEmpty())
@@ -180,7 +181,7 @@ var _ = Describe("OpenAPI endpoints", func() {
 
 		rec := openAPIGet(GinkgoT(), s, "/api/docs")
 		Expect(rec.Code).To(Equal(http.StatusOK))
-		Expect(rec.Header().Get("Content-Type")).To(HavePrefix(htmlMedia))
+		Expect(rec.Header().Get("Content-Type")).To(HavePrefix("text/html"))
 		Expect(rec.Body.String()).To(ContainSubstring("SwaggerUIBundle"))
 		// html/template escapes slashes inside the embedded JS string.
 		Expect(rec.Body.String()).To(ContainSubstring("api\\/v1\\/openapi.json"))
