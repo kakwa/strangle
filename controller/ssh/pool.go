@@ -183,6 +183,7 @@ func (m *Manager) Stats() Stats {
 }
 
 func loadPrivateKey(path, passphrase string) (ssh.Signer, error) {
+	//nolint:gosec // G304: the private key path is operator configuration
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read private key %q: %w", path, err)

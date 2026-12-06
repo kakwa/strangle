@@ -87,9 +87,9 @@ func (c *LDAPClient) Authenticate(ctx context.Context, username, password string
 	if err != nil {
 		return nil, fmt.Errorf("auth: ldap dial: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
-	if err := c.bindService(ctx, conn); err != nil {
+	if err := c.bindService(conn); err != nil {
 		return nil, err
 	}
 
@@ -143,7 +143,7 @@ func (c *LDAPClient) search(ctx context.Context, conn *ldap.Conn, req *ldap.Sear
 	return res, nil
 }
 
-func (c *LDAPClient) bindService(ctx context.Context, conn *ldap.Conn) error {
+func (c *LDAPClient) bindService(conn *ldap.Conn) error {
 	if c.cfg.BindDN == "" {
 		return nil
 	}

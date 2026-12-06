@@ -29,7 +29,10 @@ linters:
       # Test code builds fixture paths from t.TempDir and writes fixture files
       # with conventional permissions; gosec's taint and permission rules are
       # false positives there, and test cleanup ignores errors by design.
+      # Fixture helpers take parameters that vary only across the suite
+      # under test, so unparam's constant-argument findings are noise.
       - path: _test\.go
         linters:
           - errcheck
           - gosec
+          - unparam

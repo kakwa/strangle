@@ -684,17 +684,17 @@ func hookPath(r *http.Request) bool {
 	return r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/hook")
 }
 
-// playbookScope returns the SSH scope key of the playbook named in the URL
-// ("<project>/<playbook>"), after validating both path components.
-func (a *API) playbookScope(c *echo.Context) (string, error) {
+// playbookScope validates the <project>/<playbook> path components named in
+// the URL and reports a 404 when the playbook is unknown.
+func (a *API) playbookScope(c *echo.Context) error {
 	if _, err := a.requireProject(c); err != nil {
-		return "", err
+		return err
 	}
 	project, playbook := c.Param("project"), c.Param("playbook")
 	if a.Applier != nil && !a.Applier.KnownPlaybook(project, playbook) {
-		return "", apiStatus(http.StatusNotFound, fmt.Errorf("unknown playbook %q for project %q", playbook, project))
+		return apiStatus(http.StatusNotFound, fmt.Errorf("unknown playbook %q for project %q", playbook, project))
 	}
-	return project + "/" + playbook, nil
+	return nil
 }
 
 func playbookInfos(configs []cfg.PlaybookConfig) []playbookInfo {

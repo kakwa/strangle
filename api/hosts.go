@@ -166,7 +166,7 @@ func hostGroupMatch(hostGroups []string, group string) bool {
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs [get]
 func (a *API) HostRuns(c *echo.Context) error {
 	r := c.Request()
-	if _, err := a.playbookScope(c); err != nil {
+	if err := a.playbookScope(c); err != nil {
 		return err
 	}
 	coll, playbook := c.Param("project"), c.Param("playbook")

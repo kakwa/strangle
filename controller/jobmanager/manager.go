@@ -691,6 +691,7 @@ func (m *Manager) Stop() error {
 		}
 		//nolint:gosec // G703: runtimeDir was built from operator configuration
 		_ = os.RemoveAll(s.runtimeDir)
+		//nolint:gosec // G703: the parent project directory is likewise operator-controlled
 		_ = os.Remove(filepath.Dir(s.runtimeDir))
 	}
 	return nil

@@ -49,7 +49,7 @@ func bindRunTrigger(c *echo.Context) (runTriggerRequest, error) {
 // mark that exact record as running. limit is normally empty; a host-scoped
 // trigger passes the host from the URL.
 func (a *API) triggerRun(c *echo.Context, limit string) error {
-	if _, err := a.playbookScope(c); err != nil {
+	if err := a.playbookScope(c); err != nil {
 		return err
 	}
 	if a.Store == nil {
@@ -115,7 +115,7 @@ func (a *API) triggerRun(c *echo.Context, limit string) error {
 // project/playbook. When host is set, the run must also have a per-host
 // result for that host.
 func (a *API) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, error) {
-	if _, err := a.playbookScope(c); err != nil {
+	if err := a.playbookScope(c); err != nil {
 		return store.RunRecord{}, err
 	}
 	if a.Store == nil {
@@ -274,7 +274,7 @@ func (a *API) TriggerPlaybookRun(c *echo.Context) error {
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs [get]
 func (a *API) PlaybookRuns(c *echo.Context) error {
-	if _, err := a.playbookScope(c); err != nil {
+	if err := a.playbookScope(c); err != nil {
 		return err
 	}
 	if a.Store == nil {

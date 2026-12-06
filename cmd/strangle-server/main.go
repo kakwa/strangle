@@ -520,7 +520,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to open database: %w", err)
 	}
-	defer keyStore.Close()
+	defer func() { _ = keyStore.Close() }()
 
 	// Vault-type secrets are resolved from the configured Vault KV store at
 	// run time. The client is nil when the server has no vault block, in

@@ -111,6 +111,7 @@ func newInternalCAProvider(conf cfg.SSHConfig, subject ssh.Signer) (SignerProvid
 	if path == "" {
 		return nil, fmt.Errorf("internal certificate backend requires ca_key_file")
 	}
+	//nolint:gosec // G304: the CA key path is operator configuration
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read SSH certificate CA key %q: %w", path, err)
@@ -238,6 +239,7 @@ func newVaultProvider(conf cfg.SSHConfig, subject ssh.Signer) (SignerProvider, e
 
 func vaultSecret(inline, path, label string) (string, error) {
 	if path != "" {
+		//nolint:gosec // G304: the AppRole file paths are operator configuration
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return "", fmt.Errorf("read Vault AppRole %s file %q: %w", label, path, err)

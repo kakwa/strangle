@@ -155,6 +155,7 @@ func (a *API) PlaybookFile(c *echo.Context) error {
 		return apiStatus(http.StatusNotFound, fmt.Errorf("no %s configured for playbook %q", kind, name))
 	}
 
+	//nolint:gosec // G304: the playbook file path is operator configuration
 	f, err := os.Open(resolvedPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -162,7 +163,7 @@ func (a *API) PlaybookFile(c *echo.Context) error {
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	data, err := io.ReadAll(io.LimitReader(f, maxPlaybookFileBytes+1))
 	if err != nil {

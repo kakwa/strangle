@@ -184,11 +184,7 @@ func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, pro
 
 	out := make(map[string]Manifest, len(projects))
 	for _, t := range projects {
-		m, err := buildManifest(conf, t, projects, serverAbs, collAbs, dbFile, read, exec)
-		if err != nil {
-			return nil, err
-		}
-		out[t.Name] = m
+		out[t.Name] = buildManifest(conf, t, projects, serverAbs, collAbs, dbFile, read, exec)
 	}
 	return out, nil
 }
@@ -275,7 +271,7 @@ func (b *manifestBuilder) addRW(path string, roots ...string) {
 	b.add(Rule{Path: p, Mode: ModeRW, Kind: kind})
 }
 
-func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.ProjectConfig, serverAbs, collAbs, dbFile string, read, exec []string) (Manifest, error) {
+func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.ProjectConfig, serverAbs, collAbs, dbFile string, read, exec []string) Manifest {
 	b := &manifestBuilder{
 		manifest: Manifest{Project: t.Name},
 		seen:     map[string]bool{},
@@ -331,16 +327,14 @@ func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.P
 			b.add(Rule{Path: d, Mode: ModeRW, Kind: kind, IgnoreMissing: true})
 		}
 	}
-	if err := b.addSSHPaths(t); err != nil {
-		return Manifest{}, err
-	}
-	return b.manifest, nil
+	b.addSSHPaths(t)
+	return b.manifest
 }
 
 // addSSHPaths grants read access to the credential material used by a
 // playbook's SSH manager. Host-key trust decisions live in the database and
 // need no filesystem rules.
-func (b *manifestBuilder) addSSHPaths(t cfg.ProjectConfig) error {
+func (b *manifestBuilder) addSSHPaths(t cfg.ProjectConfig) {
 	for _, pb := range t.Playbooks {
 		// Credential and certificate material can live outside the
 		// project; workers need read access to sign with it.
@@ -356,7 +350,6 @@ func (b *manifestBuilder) addSSHPaths(t cfg.ProjectConfig) error {
 			}
 		}
 	}
-	return nil
 }
 
 // defaultReadPaths are the hierarchies the Go/Python/Ansible runtime needs

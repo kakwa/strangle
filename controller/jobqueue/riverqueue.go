@@ -190,7 +190,7 @@ func Open(ctx context.Context, dsn string, workers int, run func(ctx context.Con
 		// SQLITE_BUSY errors. The DSN also sets a busy timeout and WAL journaling.
 		db.SetMaxOpenConns(1)
 		driver := riversqlite.New(db)
-		riverClient, err := openClient(ctx, driver, conf, slogLogger, func() { db.Close() })
+		riverClient, err := openClient(ctx, driver, conf, slogLogger, func() { _ = db.Close() })
 		if err != nil {
 			return nil, err
 		}
@@ -384,7 +384,7 @@ func scanStaleRunIDs(rows pgx.Rows) ([]int64, error) {
 }
 
 func scanStaleRunIDsSQLite(rows *sql.Rows) ([]int64, error) {
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []int64
 	for rows.Next() {
 		var id int64
@@ -497,7 +497,7 @@ func (b *sqliteBackend) CancelStale(ctx context.Context, maxAge time.Duration) (
 
 func (b *sqliteBackend) Start(ctx context.Context) error { return b.client.Start(ctx) }
 func (b *sqliteBackend) Stop(ctx context.Context) error  { return b.client.Stop(ctx) }
-func (b *sqliteBackend) Close()                          { b.db.Close() }
+func (b *sqliteBackend) Close()                          { _ = b.db.Close() }
 
 // EnqueueRun adds a job that runs the named playbook of the named project. It
 // returns the River job ID, and carries runID in the payload so the worker can
