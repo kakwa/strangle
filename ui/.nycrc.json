@@ -1,0 +1,9 @@
+{
+  "all": true,
+  "include": ["src/**/*.{js,jsx}"],
+  "extension": [".js", ".jsx"],
+  "reporter": ["text-summary", "html", "lcov"],
+  "report-dir": "coverage",
+  "temp-dir": ".nyc_output",
+  "clean": true
+}

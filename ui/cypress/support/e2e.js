@@ -1,4 +1,8 @@
 // Shared e2e setup.
+// Collects window.__coverage__ after each test when the app was built with
+// instrumentation (see `make ui-coverage`); a no-op for normal runs.
+import '@cypress/code-coverage/support'
+
 //
 // The mock server enforces the same UI auth contract as the real server:
 // a valid session cookie is required on every /api/v1/* endpoint except

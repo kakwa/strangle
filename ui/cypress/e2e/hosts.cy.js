@@ -31,10 +31,10 @@ describe('Hosts', () => {
   })
 
   it('filters hosts by selected playbook', () => {
-    cy.contains('label', 'Playbook').parent().find('select').should('have.value', 'web')
+    cy.get('select[aria-label="Playbook"]').should('have.value', 'web')
     cy.get('table tbody tr').should('have.length', 2)
 
-    cy.contains('label', 'Playbook').parent().find('select').select('common')
+    cy.get('select[aria-label="Playbook"]').select('common')
     cy.contains('td', 'web-01')
     cy.contains('td', 'web-02').should('not.exist')
     cy.get('table tbody tr').should('have.length', 1)
@@ -43,7 +43,7 @@ describe('Hosts', () => {
 
   it('restores the selected playbook from the querystring', () => {
     cy.visit('/hosts?project=alpha&playbook=common')
-    cy.contains('label', 'Playbook').parent().find('select').should('have.value', 'common')
+    cy.get('select[aria-label="Playbook"]').should('have.value', 'common')
     cy.contains('td', 'web-01')
     cy.contains('td', 'web-02').should('not.exist')
     cy.get('table tbody tr').should('have.length', 1)
@@ -74,7 +74,7 @@ describe('Hosts', () => {
     cy.location('search').should('contain', 'playbook=databases')
 
     // bootstrap also ran on adhoc-01.
-    cy.contains('label', 'Playbook').parent().find('select').select('bootstrap')
+    cy.get('select[aria-label="Playbook"]').select('bootstrap')
     cy.contains('td', 'db-01')
     cy.contains('td', 'adhoc-01')
     cy.contains('td', 'web-01').should('not.exist')

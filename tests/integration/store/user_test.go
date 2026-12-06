@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 
 	"github.com/kakwa/strangle/common/auth"
 	. "github.com/onsi/ginkgo/v2"
@@ -34,7 +33,7 @@ var _ = Describe("User store", func() {
 		Expect(u.Hash).To(Equal(hash))
 		Expect(auth.VerifyPassword(u.Hash, "s3cret")).To(BeTrue())
 		_, err = users.GetUser(ctx, "nobody")
-		Expect(err).To(MatchError(errors.Is, auth.ErrNotFound))
+		Expect(err).To(MatchError(auth.ErrNotFound))
 
 		usersList, err := users.ListUsers(ctx)
 		Expect(err).ToNot(HaveOccurred())
@@ -47,8 +46,8 @@ var _ = Describe("User store", func() {
 
 		Expect(users.RemoveUser(ctx, "alice")).To(Succeed())
 		_, err = users.GetUser(ctx, "alice")
-		Expect(err).To(MatchError(errors.Is, auth.ErrNotFound))
-		Expect(users.RemoveUser(ctx, "alice")).To(MatchError(errors.Is, auth.ErrNotFound))
+		Expect(err).To(MatchError(auth.ErrNotFound))
+		Expect(users.RemoveUser(ctx, "alice")).To(MatchError(auth.ErrNotFound))
 		n, err = users.Count(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(n).To(Equal(1))

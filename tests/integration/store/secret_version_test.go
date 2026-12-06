@@ -81,9 +81,10 @@ func rewriteMetadata(t GinkgoTInterface, d *store.DB, conn *sql.DB, projectID ui
 	mutate(md)
 	encoded, err := json.Marshal(md)
 	Expect(err).ToNot(HaveOccurred())
-	Expect(conn.ExecContext(ctx,
+	_, err = conn.ExecContext(ctx,
 		"UPDATE secrets SET value = $1 WHERE project_id = $2 AND name = $3",
-		string(encoded), projectID, store.MetadataName(name))).To(Succeed())
+		string(encoded), projectID, store.MetadataName(name))
+	Expect(err).ToNot(HaveOccurred())
 }
 
 var _ = Describe("Secret versioning", func() {
@@ -401,7 +402,7 @@ var _ = Describe("Secret versioning", func() {
 
 		// Unknown UUIDs and missing clients are errors.
 		_, err = d.Tick(ctx, uuid.NewString(), "c1")
-		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(err).To(MatchError(store.ErrNotFound))
 		_, err = d.Tick(ctx, cur, "")
 		Expect(err).To(HaveOccurred())
 
@@ -495,17 +496,17 @@ var _ = Describe("Secret versioning", func() {
 
 		Expect(d.DeleteSecret(ctx, home, "tok")).To(Succeed())
 		_, err = d.Secret(ctx, home, "tok")
-		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(err).To(MatchError(store.ErrNotFound))
 		for _, companion := range []string{store.SettingName("tok"), store.MetadataName("tok"), store.OldValuesName("tok")} {
 			_, err = d.Secret(ctx, home, companion)
-			Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+			Expect(err).To(MatchError(store.ErrNotFound))
 		}
 		for u := range seen {
 			_, _, err = d.VersionOf(ctx, u)
-			Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+			Expect(err).To(MatchError(store.ErrNotFound))
 		}
 		_, err = d.Tick(ctx, md.Current, "worker")
-		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(err).To(MatchError(store.ErrNotFound))
 	})
 
 	// TestSecretLegacyHistoryReadAsEmpty checks that a legacy string-array
@@ -550,8 +551,8 @@ var _ = Describe("Secret versioning", func() {
 
 		// A setting is a companion of a secret: it needs the secret to exist.
 		bad := store.Setting{Type: "secret", Generator: store.Generator{Kind: "random"}}
-		Expect(d.SetSecretSetting(ctx, home, "ghost", bad)).To(MatchError(errors.Is, store.ErrNotFound))
-		Expect(d.SetSecretSetting(ctx, home, store.SettingName("x"), bad)).To(MatchError(errors.Is, store.ErrReservedSecretName))
+		Expect(d.SetSecretSetting(ctx, home, "ghost", bad)).To(MatchError(store.ErrNotFound))
+		Expect(d.SetSecretSetting(ctx, home, store.SettingName("x"), bad)).To(MatchError(store.ErrReservedSecretName))
 		// Invalid settings are rejected before they are stored.
 		Expect(d.SetSecretSetting(ctx, home, "x", store.Setting{Type: "wat"})).To(HaveOccurred())
 		Expect(d.SetSecretSetting(ctx, home, "x", store.Setting{Type: "secret", Generator: store.Generator{Kind: "nope"}})).

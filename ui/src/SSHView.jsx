@@ -14,6 +14,7 @@ import {
   Table,
   Tabs,
   Text,
+  Textarea,
   Title,
 } from '@mantine/core'
 import { asArray, projectPath, readJSON, requestError } from './api'

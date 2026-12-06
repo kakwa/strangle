@@ -252,7 +252,7 @@ var _ = Describe("Host Key Approval Via New API", func() {
 		wrong := `[{"op":"replace","path":"/status","value":"approved"},{"op":"replace","path":"/fingerprint","value":"SHA256:wrong"}]`
 		Expect(patchJSON(GinkgoT(), s, hostKeyPath("10.0.0.9"), wrong, nil).Code).To(Equal(http.StatusConflict))
 		keys, _ = decodeList[ssh.HostKey](GinkgoT(), doGet(GinkgoT(), s, hostKeysPath()).Body.Bytes())
-		Expect(keys, "key must still be pending after a failed approval: %+v", keys).To(HaveLen(2))
+		Expect(keys).To(HaveLen(2), "key must still be pending after a failed approval: %+v", keys)
 
 		// Approval is a JSON Patch on /status, with an optional fingerprint guard.
 		approve := `[{"op":"replace","path":"/status","value":"approved"},{"op":"replace","path":"/fingerprint","value":"SHA256:abc"}]`
@@ -266,7 +266,7 @@ var _ = Describe("Host Key Approval Via New API", func() {
 		Expect(out.Status).To(Equal("approved"))
 		Expect(out.Host).To(Equal("10.0.0.9"))
 		keys, _ = decodeList[ssh.HostKey](GinkgoT(), doGet(GinkgoT(), s, hostKeysPath()).Body.Bytes())
-		Expect(keys, "approved key is still listed: %+v", keys).To(ConsistOf(HaveField("Host", "10.0.0.10")))
+		Expect(keys).To(ConsistOf(HaveField("Host", "10.0.0.10")), "approved key is still listed: %+v", keys)
 		Expect(patchJSON(GinkgoT(), s, hostKeyPath("10.0.0.9"), approve, nil).Code).To(Equal(http.StatusNotFound))
 
 		// Rejection needs only the /status operation.
@@ -274,7 +274,7 @@ var _ = Describe("Host Key Approval Via New API", func() {
 		rec = patchJSON(GinkgoT(), s, hostKeyPath("10.0.0.10"), reject, nil)
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		keys, _ = decodeList[ssh.HostKey](GinkgoT(), doGet(GinkgoT(), s, hostKeysPath()).Body.Bytes())
-		Expect(keys, "rejected key is still listed: %+v", keys).To(BeEmpty())
+		Expect(keys).To(BeEmpty(), "rejected key is still listed: %+v", keys)
 	})
 })
 
@@ -341,6 +341,9 @@ var _ = Describe("ListenAndServe", func() {
 
 		time.Sleep(200 * time.Millisecond)
 		cancel()
-		Eventually(errCh, "10s", "200ms").To(Receive(Equal(nil)))
+		// Receive(Equal(nil)) would never match: the channel carries a typed
+		// nil error, and DeepEqual treats that as unequal to an untyped nil.
+		// BeNil understands interface kinds.
+		Eventually(errCh, "10s", "200ms").To(Receive(BeNil()))
 	})
 })

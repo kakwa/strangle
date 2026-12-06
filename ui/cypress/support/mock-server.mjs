@@ -13,7 +13,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const dist = path.join(here, '..', '..', 'dist')
+// `make ui-coverage` builds the instrumented app into dist-coverage so the
+// regular dist/ bundle stays uninstrumented.
+const dist = path.join(here, '..', '..', process.env.MOCK_DIST || 'dist')
 const PORT = process.env.MOCK_PORT ? Number(process.env.MOCK_PORT) : 18090
 
 const now = Date.now()

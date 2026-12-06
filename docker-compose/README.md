@@ -26,6 +26,11 @@ make start-deps   # bring the stack up, wait for health, print the Vault AppRole
 make stop-deps    # tear it down (named volumes are kept)
 ```
 
+Both targets use the container runtime detected by the Makefile: podman is
+preferred (its user docker-API socket must be active, e.g.
+`systemctl --user enable --now podman.socket`), the docker daemon is the
+fallback. Override with `make CONTAINER=docker start-deps`.
+
 Everything is dev-mode with throwaway credentials:
 
 - **Vault**: dev server, root token `root` (`VAULT_TOKEN=root`), in-memory
@@ -38,8 +43,10 @@ Everything is dev-mode with throwaway credentials:
   `make start-deps` prints the AppRole `role_id`/`secret_id`; the secret ID
   is a fresh one each time.
 - **PostgreSQL**: user `postgres`, trust auth, no password. Not needed by the
-  dedicated test stack under `tests/` (it uses SQLite) — if a host PostgreSQL
-  already binds 5432, the service simply cannot start and can be left down.
+  dedicated test stack under `tests/` (it uses SQLite). If a host PostgreSQL
+  already binds 5432, this service cannot start: `make test`/`make coverage`
+  reuse the host server for the integration tests, while `make start-deps`
+  needs the port free.
 - **LDAP**: base DN `dc=example,dc=com`, admin `cn=admin,dc=example,dc=com`
   / `admin`, and a service user `uid=strangle,ou=people,dc=example,dc=com` /
   `strangle` (seeded from `ldap/ldif/50-bootstrap.ldif`). Anonymous reads
@@ -67,25 +74,36 @@ loaded into the `ssh_keys` table — one row per project — by the loader tool
 
 ## Running the integration tests
 
-The Vault code paths are covered by env-gated tests:
+The integration suites (`tests/integration/...`, plus the live-Vault tests in
+`common/vault`) need a live PostgreSQL and Vault. `make test` and
+`make coverage` set this up automatically through
+[`scripts/run-with-deps.sh`](../scripts/run-with-deps.sh):
 
-- `common/vault` (live AppRole + KV round trip, token cache under `-race`)
-- `tests/integration/api` (vault-type secret creation, path updates and
-  value resolution through the API)
+- If `STRANGLE_TEST_DSN` and `STRANGLE_TEST_VAULT_ADDR` are already set (for
+  example by CI services), the suites run against them and nothing is
+  started.
+- Otherwise a PostgreSQL reachable with trust auth as `postgres` on
+  `127.0.0.1:5432` (a system server, or this stack's if already up) is
+  reused, and the stack's dev Vault is started with the detected container
+  runtime. The AppRole credentials are derived from the root token. Services
+  started by the run are torn down again; pre-existing ones are left up.
+- Without the environment and without a container runtime, the suites skip.
 
-They skip unless the environment is configured:
+A manual setup still works for targeting the full stack (LDAP, Keycloak,
+nodes):
 
 ```sh
+make start-deps
 export STRANGLE_TEST_DSN='postgres://postgres@127.0.0.1:5432/postgres'
 export STRANGLE_TEST_VAULT_ADDR='http://127.0.0.1:8200'
 export STRANGLE_TEST_VAULT_ROLE_ID='<printed by make start-deps>'
 export STRANGLE_TEST_VAULT_SECRET_ID='<printed by make start-deps>'
 
-go test ./common/vault/... ./tests/integration/api/
+make test
 ```
 
-The `STRANGLE_TEST_VAULT_*` variables are not needed for any other test, and
-without them the Vault tests skip silently.
+The `STRANGLE_TEST_VAULT_*` variables are not needed by any other test, and
+without them the Vault tests skip.
 
 ## Port conflicts
 
@@ -109,7 +127,8 @@ re-seeded on every start. To reset everything, including the volumes:
 
 ```sh
 make stop-deps
-docker volume rm docker-compose_postgres-data docker-compose_ldap-data docker-compose_ldap-config
+podman volume rm docker-compose_postgres-data docker-compose_ldap-data docker-compose_ldap-config
+# (docker volume rm ... if the stack ran under docker)
 ```
 
 (`make start-deps` runs compose without `-p`, so the project — and therefore

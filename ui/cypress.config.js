@@ -8,8 +8,12 @@
 // is started and stopped by cypress/support/run-e2e.mjs (npm run test:e2e)
 // before `cypress run` is invoked.
 import { defineConfig } from 'cypress'
+import codeCoverageTask from '@cypress/code-coverage/task'
 
 export default defineConfig({
+  // `make ui-coverage` sets VITE_COVERAGE=true for both the instrumented
+  // build and this run; normal e2e runs skip the coverage hooks.
+  expose: { coverage: process.env.VITE_COVERAGE === 'true' },
   e2e: {
     baseUrl: 'http://127.0.0.1:18090',
     supportFile: 'cypress/support/e2e.js',
@@ -19,5 +23,9 @@ export default defineConfig({
     viewportWidth: 1440,
     viewportHeight: 900,
     defaultCommandTimeout: 10000,
+    setupNodeEvents(on, config) {
+      codeCoverageTask(on, config)
+      return config
+    },
   },
 })

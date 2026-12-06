@@ -44,7 +44,7 @@ var _ = Describe("Versioned Secret Read", func() {
 		Expect(postJSON(GinkgoT(), s, base, `{"name":"plain","value":"plain-value"}`, nil).Code).
 			To(Equal(http.StatusCreated))
 		rec := doGet(GinkgoT(), s, base+"/plain")
-		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusOK))
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		var plain secretValueResponse
 		Expect(json.NewDecoder(rec.Body).Decode(&plain)).To(Succeed())
 		Expect(plain.Name).To(Equal("plain"))
@@ -56,7 +56,7 @@ var _ = Describe("Versioned Secret Read", func() {
 		created := postVersioned(GinkgoT(), s, base, `{"name":"tok","setting":`+randomSetting+`}`)
 		Expect(created.UUID).ToNot(BeEmpty())
 		rec = doGet(GinkgoT(), s, base+"/tok")
-		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusOK))
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		var got secretValueResponse
 		Expect(json.NewDecoder(rec.Body).Decode(&got)).To(Succeed())
 		Expect(got.Name).To(Equal("tok"))
@@ -65,9 +65,9 @@ var _ = Describe("Versioned Secret Read", func() {
 
 		// Companion records are never listed or readable as secrets.
 		list := listSecrets(GinkgoT(), s, base)
-		Expect(list, "want the two created secrets only").To(HaveLen(2))
+		Expect(list).To(HaveLen(2), "want the two created secrets only")
 		for _, e := range list {
-			Expect(e.Name, "listing leaked a companion record").ToNot(ContainSubstring("__"))
+			Expect(e.Name).ToNot(ContainSubstring("__"), "listing leaked a companion record")
 		}
 		// Companion names are rejected across the API surface, not just on
 		// create: their documents (including old values) must stay internal.
@@ -89,27 +89,27 @@ var _ = Describe("Generated Secret Create", func() {
 
 		// random: the requested length, from the default alnum charset.
 		got := postVersioned(GinkgoT(), s, base, `{"name":"r","setting":{"type":"secret","generator":{"kind":"random","length":16}}}`)
-		Expect(got.Value, "want length 16").To(HaveLen(16))
+		Expect(got.Value).To(HaveLen(16), "want length 16")
 
 		// uuid: a parseable v4 UUID.
 		got = postVersioned(GinkgoT(), s, base, `{"name":"u","setting":{"type":"secret","generator":{"kind":"uuid"}}}`)
 		_, err := uuid.Parse(got.Value)
-		Expect(err, "uuid generator produced %q", got.Value).ToNot(HaveOccurred())
+		Expect(err).ToNot(HaveOccurred(), "uuid generator produced %q", got.Value)
 
 		// hex: 2*length hex chars.
 		got = postVersioned(GinkgoT(), s, base, `{"name":"h","setting":{"type":"secret","generator":{"kind":"hex","length":8}}}`)
-		Expect(got.Value, "want 16 hex chars").To(HaveLen(16))
-		Expect(isHex(got.Value), got.Value).To(BeTrue())
+		Expect(got.Value).To(HaveLen(16), "want 16 hex chars")
+		Expect(isHex(got.Value)).To(BeTrue(), got.Value)
 
 		// base64: decodes to the requested byte length.
 		got = postVersioned(GinkgoT(), s, base, `{"name":"b","setting":{"type":"secret","generator":{"kind":"base64","length":16}}}`)
 		dec, err := base64.StdEncoding.DecodeString(got.Value)
-		Expect(err, "base64 generator produced %q", got.Value).ToNot(HaveOccurred())
-		Expect(dec, "want 16 encoded bytes").To(HaveLen(16))
+		Expect(err).ToNot(HaveOccurred(), "base64 generator produced %q", got.Value)
+		Expect(dec).To(HaveLen(16), "want 16 encoded bytes")
 
 		// passphrase: the requested word count, dash-joined.
 		got = postVersioned(GinkgoT(), s, base, `{"name":"p","setting":{"type":"secret","generator":{"kind":"passphrase","words":4}}}`)
-		Expect(strings.Split(got.Value, "-"), "want 4 dash-joined words").To(HaveLen(4))
+		Expect(strings.Split(got.Value, "-")).To(HaveLen(4), "want 4 dash-joined words")
 
 		// login+password: a JSON object with both halves generated.
 		got = postVersioned(GinkgoT(), s, base, `{"name":"lp","setting":{"type":"login+password","generator":{"login":{"kind":"random","length":8},"password":{"kind":"random","length":12}}}}`)
@@ -117,7 +117,7 @@ var _ = Describe("Generated Secret Create", func() {
 			Login    string `json:"login"`
 			Password string `json:"password"`
 		}
-		Expect(json.Unmarshal([]byte(got.Value), &creds), "login+password value %q is not an object", got.Value).To(Succeed())
+		Expect(json.Unmarshal([]byte(got.Value), &creds)).To(Succeed(), "login+password value %q is not an object", got.Value)
 		Expect(creds.Login).To(HaveLen(8))
 		Expect(creds.Password).To(HaveLen(12))
 
@@ -129,12 +129,11 @@ var _ = Describe("Generated Secret Create", func() {
 		// UUID that the ticker accepts.
 		for _, name := range []string{"r", "u", "h", "b", "p", "lp"} {
 			rec := doGet(GinkgoT(), s, base+"/"+name)
-			Expect(rec.Code, name).To(Equal(http.StatusOK))
+			Expect(rec.Code).To(Equal(http.StatusOK), name)
 			var g secretValueResponse
 			Expect(json.NewDecoder(rec.Body).Decode(&g)).To(Succeed())
-			Expect(g.UUID, "secret %s is not version-managed", name).ToNot(BeEmpty())
-			Expect(postJSON(GinkgoT(), s, "/api/v1/ticker/"+g.UUID, `{"client":"c"}`, nil).Code, name).
-				To(Equal(http.StatusNoContent))
+			Expect(g.UUID).ToNot(BeEmpty(), "secret %s is not version-managed", name)
+			Expect(postJSON(GinkgoT(), s, "/api/v1/ticker/"+g.UUID, `{"client":"c"}`, nil).Code).To(Equal(http.StatusNoContent), name)
 		}
 	})
 })
@@ -151,7 +150,7 @@ var _ = Describe("Versioned Secret Rotation", func() {
 		// PUT on a versioned secret is a manual rotation: the value is
 		// replaced, a new UUID is issued, the old one becomes previous.
 		rec := putJSON(GinkgoT(), s, base+"/tok", `{"name":"tok","value":"manual-v2"}`, nil)
-		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusOK))
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		var v2 secretValueResponse
 		Expect(json.NewDecoder(rec.Body).Decode(&v2)).To(Succeed())
 		Expect(v2.Value).To(Equal("manual-v2"))
@@ -161,7 +160,7 @@ var _ = Describe("Versioned Secret Rotation", func() {
 
 		// The old version ticks as previous, naming the current one.
 		rec = postJSON(GinkgoT(), s, tick+uuid0, `{"client":"w1"}`, nil)
-		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusOK))
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		var prev tickPreviousResponse
 		Expect(json.NewDecoder(rec.Body).Decode(&prev)).To(Succeed())
 		Expect(prev.Status).To(Equal("previous"))
@@ -173,18 +172,18 @@ var _ = Describe("Versioned Secret Rotation", func() {
 		// POST /rotate with no body generates a value from the setting. With
 		// two coexisting values, uuid0 leaves the valid set.
 		rec = postJSON(GinkgoT(), s, base+"/tok/rotate", `{}`, nil)
-		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusOK))
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		var v3 secretValueResponse
 		Expect(json.NewDecoder(rec.Body).Decode(&v3)).To(Succeed())
 		Expect(v3.UUID).ToNot(BeEmpty())
 		Expect(v3.UUID).ToNot(Equal(uuid1))
 		Expect(v3.UUID).ToNot(Equal(uuid0))
-		Expect(v3.Value, "want the generated length 16").To(HaveLen(16))
+		Expect(v3.Value).To(HaveLen(16), "want the generated length 16")
 		uuid2 := v3.UUID
 
 		// uuid0 is now retired: the ticker answers 410 with the current UUID.
 		rec = postJSON(GinkgoT(), s, tick+uuid0, `{"client":"w1"}`, nil)
-		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusGone))
+		Expect(rec.Code).To(Equal(http.StatusGone), "body %s", rec.Body.String())
 		var gone tickRetiredResponse
 		Expect(json.NewDecoder(rec.Body).Decode(&gone)).To(Succeed())
 		Expect(gone.Current).To(Equal(uuid2))
@@ -212,7 +211,7 @@ var _ = Describe("Rotate Endpoint", func() {
 		// With a setting, an explicit value wins over generation.
 		created := postVersioned(GinkgoT(), s, base, `{"name":"tok","setting":`+randomSetting+`}`)
 		rec := postJSON(GinkgoT(), s, base+"/tok/rotate", `{"value":"explicit"}`, nil)
-		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusOK))
+		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		var got secretValueResponse
 		Expect(json.NewDecoder(rec.Body).Decode(&got)).To(Succeed())
 		Expect(got.Value).To(Equal("explicit"))
@@ -268,9 +267,9 @@ var _ = Describe("Secret Ticker Rate Limit", func() {
 		}
 
 		for i := 0; i < 10; i++ {
-			Expect(tick("watchdog").Code, "tick %d", i+1).To(Equal(http.StatusNoContent))
+			Expect(tick("watchdog").Code).To(Equal(http.StatusNoContent), "tick %d", i+1)
 		}
-		Expect(tick("watchdog").Code, "tick 11").To(Equal(http.StatusTooManyRequests))
+		Expect(tick("watchdog").Code).To(Equal(http.StatusTooManyRequests), "tick 11")
 		// The limit is per client, not global.
 		Expect(tick("other").Code).To(Equal(http.StatusNoContent))
 	})

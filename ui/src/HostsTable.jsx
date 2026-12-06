@@ -32,8 +32,15 @@ export function HostsTable({
     h.last_runs?.[playbook] || h.last_run?.playbook === playbook,
   ))
 
+  // Auto-select the first playbook when none (or an unknown one) is active.
+  // The callback prop is recreated on every parent render, so this effect can
+  // run again with a stale closure after the user has navigated to another
+  // section. The `onPlaybookChange` setter resolves against the pathname it
+  // captured at render time, so a stale run would rewrite the URL back to
+  // /hosts. Only auto-select while the browser is actually on the hosts list.
   useEffect(() => {
     if (options.length === 0) return
+    if (window.location.pathname !== '/hosts') return
     if (!playbook || !options.includes(playbook)) {
       onPlaybookChange(options[0], true)
     }

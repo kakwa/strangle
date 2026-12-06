@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strconv"
 	"time"
 
@@ -47,27 +46,29 @@ var _ = Describe("Secrets", func() {
 		// A duplicate name within the same project fails; validation rejects a
 		// missing project or value.
 		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_creds", Value: "other"})).
-			To(MatchError(errors.Is, store.ErrSecretExists))
+			To(MatchError(store.ErrSecretExists))
 		Expect(d.AddSecret(ctx, store.SecretRecord{Name: "x", Value: "v"})).To(HaveOccurred())
 		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "x", Value: ""})).To(HaveOccurred())
 
 		// Unknown secrets are ErrNotFound.
 		_, err = d.Secret(ctx, home, "nope")
-		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(err).To(MatchError(store.ErrNotFound))
 		_, err = d.UpdateSecret(ctx, home, "nope", "v")
-		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
-		Expect(d.DeleteSecret(ctx, home, "nope")).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(err).To(MatchError(store.ErrNotFound))
+		Expect(d.DeleteSecret(ctx, home, "nope")).To(MatchError(store.ErrNotFound))
 
 		// Update replaces the value and refreshes the timestamp.
 		rotated, err := d.UpdateSecret(ctx, home, "db_creds", "s3cr3t-v2")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(rotated.Value).To(Equal("s3cr3t-v2"))
 		Expect(rotated.ID).To(Equal(secret.ID))
-		Expect(d.UpdateSecret(ctx, home, "db_creds", "")).To(HaveOccurred())
+		// UpdateSecret returns (record, error); .Error() asserts on the
+		// error and vets that the record is a zero value.
+		Expect(d.UpdateSecret(ctx, home, "db_creds", "")).Error().To(HaveOccurred())
 
 		// Delete removes the row.
 		Expect(d.DeleteSecret(ctx, home, "db_creds")).To(Succeed())
-		Expect(d.DeleteSecret(ctx, home, "db_creds")).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(d.DeleteSecret(ctx, home, "db_creds")).To(MatchError(store.ErrNotFound))
 		list, err = d.ListSecrets(ctx, home)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(list).To(BeEmpty())
@@ -97,9 +98,9 @@ var _ = Describe("Secrets", func() {
 
 		// Each project sees exactly its own secret, with its own value.
 		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_creds", Value: "dup"})).
-			To(MatchError(errors.Is, store.ErrSecretExists))
+			To(MatchError(store.ErrSecretExists))
 		_, err = d.Secret(ctx, home, "edge_only")
-		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(err).To(MatchError(store.ErrNotFound))
 
 		Expect(d.DeleteSecret(ctx, home, "db_creds")).To(Succeed())
 		_, err = d.Secret(ctx, edge, "db_creds")
@@ -139,7 +140,7 @@ var _ = Describe("Secrets", func() {
 		// No history until the first rotation.
 		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: "db_password", Value: "oldpwd"})).To(Succeed())
 		_, err := d.Secret(ctx, home, companion)
-		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(err).To(MatchError(store.ErrNotFound))
 
 		// Each rotation pushes the previous value, oldest evicted first.
 		_, err = d.UpdateSecret(ctx, home, "db_password", "new_password")
@@ -170,15 +171,15 @@ var _ = Describe("Secrets", func() {
 			Expect(s.Name).ToNot(Equal(companion))
 		}
 		Expect(d.AddSecret(ctx, store.SecretRecord{ProjectID: home, Name: companion, Value: "x"})).
-			To(MatchError(errors.Is, store.ErrReservedSecretName))
+			To(MatchError(store.ErrReservedSecretName))
 		_, err = d.UpdateSecret(ctx, home, companion, "x")
-		Expect(err).To(MatchError(errors.Is, store.ErrReservedSecretName))
-		Expect(d.DeleteSecret(ctx, home, companion)).To(MatchError(errors.Is, store.ErrReservedSecretName))
+		Expect(err).To(MatchError(store.ErrReservedSecretName))
+		Expect(d.DeleteSecret(ctx, home, companion)).To(MatchError(store.ErrReservedSecretName))
 
 		// Deleting the secret removes its history, so no old value outlives it.
 		Expect(d.DeleteSecret(ctx, home, "db_password")).To(Succeed())
 		_, err = d.Secret(ctx, home, companion)
-		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(err).To(MatchError(store.ErrNotFound))
 	})
 
 	// TestVaultSecretStore checks the vault secret type: a vault secret stores
@@ -219,22 +220,22 @@ var _ = Describe("Secrets", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(updated.Path).To(Equal("projects/home/db2"))
 		_, err = d.UpdateSecretPath(ctx, home, "plain", "p")
-		Expect(err).To(MatchError(errors.Is, store.ErrVaultSecretManagedExternally))
+		Expect(err).To(MatchError(store.ErrVaultSecretManagedExternally))
 		_, err = d.UpdateSecretPath(ctx, home, "nope", "p")
-		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
-		Expect(d.UpdateSecretPath(ctx, home, "db", "")).To(HaveOccurred())
+		Expect(err).To(MatchError(store.ErrNotFound))
+		Expect(d.UpdateSecretPath(ctx, home, "db", "")).Error().To(HaveOccurred())
 
 		// The value-management APIs reject vault secrets: the value lives in
 		// Vault, not in the store, and there is no version state to touch.
 		_, err = d.UpdateSecret(ctx, home, "db", "x")
-		Expect(err).To(MatchError(errors.Is, store.ErrVaultSecretManagedExternally))
+		Expect(err).To(MatchError(store.ErrVaultSecretManagedExternally))
 		_, _, err = d.ReadSecret(ctx, home, "db")
-		Expect(err).To(MatchError(errors.Is, store.ErrVaultSecretManagedExternally))
+		Expect(err).To(MatchError(store.ErrVaultSecretManagedExternally))
 		Expect(d.SetSecretSetting(ctx, home, "db", store.Setting{
 			Type:      "secret",
 			Generator: store.Generator{Kind: "random", Length: 16},
 			Rotation:  store.RotationPolicy{Period: store.Duration(30 * 24 * time.Hour)},
-		})).To(MatchError(errors.Is, store.ErrVaultSecretManagedExternally))
+		})).To(MatchError(store.ErrVaultSecretManagedExternally))
 
 		// Rotation of an internal secret is untouched by the vault type.
 		_, err = d.UpdateSecret(ctx, home, "plain", "v2")
@@ -242,6 +243,6 @@ var _ = Describe("Secrets", func() {
 		// Delete removes the vault secret like any other.
 		Expect(d.DeleteSecret(ctx, home, "db")).To(Succeed())
 		_, err = d.Secret(ctx, home, "db")
-		Expect(err).To(MatchError(errors.Is, store.ErrNotFound))
+		Expect(err).To(MatchError(store.ErrNotFound))
 	})
 })

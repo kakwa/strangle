@@ -100,6 +100,17 @@ jobs:
       - name: Coverage
         run: make coverage
 
+      - name: Upload coverage to Codecov
+        # make coverage produces both reports: coverage.out (Go, unit +
+        # integration) and ui/coverage/lcov.info (UI, Cypress + NYC).
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.out,ui/coverage/lcov.info
+          flags: go,ui
+          fail_ci_if_error: false
+          verbose: true
+
       - name: Build
         run: make build
 

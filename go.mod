@@ -322,6 +322,7 @@ replace github.com/gokrazy/rsync => github.com/kakwa/rsync v0.0.0-20261201231000
 
 tool (
 	github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+	github.com/onsi/ginkgo/v2/ginkgo
 	github.com/swaggo/swag/v2/cmd/swag
 	golang.org/x/vuln/cmd/govulncheck
 )

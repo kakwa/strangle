@@ -80,7 +80,9 @@ var _ = Describe("Run records", func() {
 		}
 		Expect(byName["h1"].LastStatus).To(Equal("changed"))
 		Expect(byName["h1"].LastChangeAt).ToNot(BeNil())
-		Expect(byName["h1"].LastChangeAt).To(Equal(t1))
+		// LastChangeAt comes back in the database's location; compare instants,
+		// not representations.
+		Expect(byName["h1"].LastChangeAt.Equal(t1)).To(BeTrue())
 		Expect(byName["h1"].LastRun).ToNot(BeNil())
 		Expect(byName["h1"].LastRun.RunID).To(Equal(runs[0].ID))
 		Expect(byName["h1"].LastRun.Playbook).To(Equal("site.yml"))

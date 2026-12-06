@@ -41,7 +41,7 @@ var _ = Describe("Host pruning", func() {
 
 		removed, err := st.PruneHosts(ctx, "home", 24*time.Hour)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(removed).To(Equal(1))
+		Expect(removed).To(Equal(int64(1)))
 
 		hosts, err := st.ListHosts(ctx)
 		Expect(err).ToNot(HaveOccurred())

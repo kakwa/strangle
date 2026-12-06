@@ -37,16 +37,16 @@ var _ = Describe("Project Run Detail", func() {
 		s := newProjectServer(st)
 
 		list := doGet(GinkgoT(), s, "/api/v1/projects/home/runs")
-		Expect(list.Code, "body %s", list.Body.String()).To(Equal(http.StatusOK))
+		Expect(list.Code).To(Equal(http.StatusOK), "body %s", list.Body.String())
 		runs, _ := decodeList[struct {
 			ID          uint64 `json:"id"`
 			FailedHosts int    `json:"failed_hosts"`
 		}](GinkgoT(), list.Body.Bytes())
-		Expect(runs, "want one run with its host counts").To(HaveLen(1))
+		Expect(runs).To(HaveLen(1), "want one run with its host counts")
 		Expect(runs[0].FailedHosts).To(Equal(1))
 
 		detail := doGet(GinkgoT(), s, "/api/v1/projects/home/runs/"+strconv.FormatUint(runs[0].ID, 10))
-		Expect(detail.Code, "body %s", detail.Body.String()).To(Equal(http.StatusOK))
+		Expect(detail.Code).To(Equal(http.StatusOK), "body %s", detail.Body.String())
 		var run struct {
 			ID      uint64 `json:"id"`
 			Success bool   `json:"success"`
@@ -61,7 +61,7 @@ var _ = Describe("Project Run Detail", func() {
 		Expect(json.Unmarshal(detail.Body.Bytes(), &run)).To(Succeed())
 		Expect(run.ID).To(Equal(runs[0].ID))
 		Expect(run.Success).To(BeFalse())
-		Expect(run.Tasks, "want the two per-task results").To(HaveLen(2))
+		Expect(run.Tasks).To(HaveLen(2), "want the two per-task results")
 		Expect(run.Tasks[0].Host).To(Equal("web1"))
 		Expect(run.Tasks[0].Status).To(Equal("changed"))
 		Expect(run.Tasks[0].Diff).ToNot(BeEmpty())
@@ -116,7 +116,7 @@ var _ = Describe("Playbook Run Trigger", func() {
 
 		rec := postJSON(GinkgoT(), s, siteRunsPath,
 			`{"comment":"deploy hotfix","check":true,"limit":"web1"}`, nil)
-		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusAccepted))
+		Expect(rec.Code).To(Equal(http.StatusAccepted), "body %s", rec.Body.String())
 		var out struct {
 			Status   string `json:"status"`
 			RunID    uint64 `json:"run_id"`
@@ -134,7 +134,7 @@ var _ = Describe("Playbook Run Trigger", func() {
 		Expect(out.Check).To(BeTrue())
 		Expect(out.Comment).To(Equal("deploy hotfix"))
 		Expect(out.Limit).To(Equal("web1"))
-		Expect(enq.calls, "want one home/site call for run %d with check", out.RunID).To(HaveLen(1))
+		Expect(enq.calls).To(HaveLen(1), "want one home/site call for run %d with check", out.RunID)
 		Expect(enq.calls[0].runID).To(Equal(out.RunID))
 		Expect(enq.calls[0].project).To(Equal("home"))
 		Expect(enq.calls[0].playbook).To(Equal("site"))
@@ -154,13 +154,13 @@ var _ = Describe("Playbook Run Trigger", func() {
 			Project: "home", Playbook: "other",
 		}})).To(Succeed())
 		list := doGet(GinkgoT(), s, siteRunsPath+"?limit=1")
-		Expect(list.Code, "body %s", list.Body.String()).To(Equal(http.StatusOK))
+		Expect(list.Code).To(Equal(http.StatusOK), "body %s", list.Body.String())
 		runs, links := decodeList[struct {
 			ID      uint64 `json:"id"`
 			Comment string `json:"comment"`
 			Limit   string `json:"limit"`
 		}](GinkgoT(), list.Body.Bytes())
-		Expect(runs, "want just the triggered run").To(HaveLen(1))
+		Expect(runs).To(HaveLen(1), "want just the triggered run")
 		Expect(runs[0].ID).To(Equal(out.RunID))
 		Expect(runs[0].Comment).To(Equal("deploy hotfix"))
 		Expect(runs[0].Limit).To(Equal("web1"))
@@ -170,7 +170,7 @@ var _ = Describe("Playbook Run Trigger", func() {
 
 		detailPath := siteRunsPath + "/" + strconv.FormatUint(out.RunID, 10)
 		detail := doGet(GinkgoT(), s, detailPath)
-		Expect(detail.Code, "body %s", detail.Body.String()).To(Equal(http.StatusOK))
+		Expect(detail.Code).To(Equal(http.StatusOK), "body %s", detail.Body.String())
 		var detailRun struct {
 			Comment string                `json:"comment"`
 			Limit   string                `json:"limit"`
@@ -179,7 +179,7 @@ var _ = Describe("Playbook Run Trigger", func() {
 		Expect(json.Unmarshal(detail.Body.Bytes(), &detailRun)).To(Succeed())
 		Expect(detailRun.Comment).To(Equal("deploy hotfix"))
 		Expect(detailRun.Limit).To(Equal("web1"))
-		Expect(detailRun.Tasks, "want an empty task list for a queued run").To(BeEmpty())
+		Expect(detailRun.Tasks).To(BeEmpty(), "want an empty task list for a queued run")
 		Expect(doGet(GinkgoT(), s, siteRunsPath+"/999999").Code).To(Equal(http.StatusNotFound))
 		Expect(doGet(GinkgoT(), s,
 			"/api/v1/projects/home/playbooks/other/runs/"+strconv.FormatUint(out.RunID, 10)).Code).
@@ -196,7 +196,7 @@ var _ = Describe("Host Run Trigger", func() {
 		path := "/api/v1/projects/home/playbooks/site/hosts/web1/runs"
 
 		rec := postJSON(GinkgoT(), s, path, `{"comment":"one host","limit":"ignored"}`, nil)
-		Expect(rec.Code, "body %s", rec.Body.String()).To(Equal(http.StatusAccepted))
+		Expect(rec.Code).To(Equal(http.StatusAccepted), "body %s", rec.Body.String())
 		var out struct {
 			RunID   uint64 `json:"run_id"`
 			Comment string `json:"comment"`
@@ -209,7 +209,7 @@ var _ = Describe("Host Run Trigger", func() {
 		// A queued host run is readable immediately, before any recap exists.
 		id := strconv.FormatUint(out.RunID, 10)
 		queued := doGet(GinkgoT(), s, path+"/"+id)
-		Expect(queued.Code, "body %s", queued.Body.String()).To(Equal(http.StatusOK))
+		Expect(queued.Code).To(Equal(http.StatusOK), "body %s", queued.Body.String())
 		var queuedRun struct {
 			State string `json:"state"`
 			Limit string `json:"limit"`
@@ -220,12 +220,12 @@ var _ = Describe("Host Run Trigger", func() {
 		Expect(queuedRun.Limit).To(Equal("web1"))
 		Expect(queuedRun.Tasks).To(BeEmpty())
 		hostList := doGet(GinkgoT(), s, path+"?limit=10")
-		Expect(hostList.Code, "body %s", hostList.Body.String()).To(Equal(http.StatusOK))
+		Expect(hostList.Code).To(Equal(http.StatusOK), "body %s", hostList.Body.String())
 		listed, _ := decodeList[struct {
 			RunID  uint64 `json:"run_id"`
 			Status string `json:"status"`
 		}](GinkgoT(), hostList.Body.Bytes())
-		Expect(listed, "want the queued web1 run").To(HaveLen(1))
+		Expect(listed).To(HaveLen(1), "want the queued web1 run")
 		Expect(listed[0].RunID).To(Equal(out.RunID))
 		Expect(listed[0].Status).To(Equal(store.RunStateQueued))
 
@@ -244,7 +244,7 @@ var _ = Describe("Host Run Trigger", func() {
 		Expect(record.Comment).To(Equal("one host"))
 
 		detail := doGet(GinkgoT(), s, path+"/"+id)
-		Expect(detail.Code, "body %s", detail.Body.String()).To(Equal(http.StatusOK))
+		Expect(detail.Code).To(Equal(http.StatusOK), "body %s", detail.Body.String())
 		var detailRun struct {
 			ID    uint64 `json:"id"`
 			Limit string `json:"limit"`
@@ -299,14 +299,14 @@ var _ = Describe("Run Task Listing", func() {
 		}
 		getTasks := func(path string) ([]taskRow, testLinks) {
 			rec := doGet(GinkgoT(), s, path)
-			Expect(rec.Code, "GET %s: body %s", path, rec.Body.String()).To(Equal(http.StatusOK))
+			Expect(rec.Code).To(Equal(http.StatusOK), "GET %s: body %s", path, rec.Body.String())
 			list, links := decodeList[taskRow](GinkgoT(), rec.Body.Bytes())
 			return list, links
 		}
 
 		hostPath := "/api/v1/projects/home/playbooks/site/hosts/web1/runs/" + id + "/tasks"
 		tasks, links := getTasks(hostPath + "?limit=1")
-		Expect(tasks, "want only the web1 nginx task with a diff").To(HaveLen(1))
+		Expect(tasks).To(HaveLen(1), "want only the web1 nginx task with a diff")
 		Expect(tasks[0].Host).To(Equal("web1"))
 		Expect(tasks[0].Task).To(Equal("Install nginx"))
 		Expect(tasks[0].Status).To(Equal("changed"))
@@ -315,7 +315,7 @@ var _ = Describe("Run Task Listing", func() {
 		Expect(links.Self).ToNot(BeEmpty())
 
 		allTasks, _ := getTasks(siteRunsPath + "/" + id + "/tasks")
-		Expect(allTasks, "want both hosts' results").To(HaveLen(2))
+		Expect(allTasks).To(HaveLen(2), "want both hosts' results")
 
 		wrongHost := "/api/v1/projects/home/playbooks/site/hosts/web3/runs/" + id + "/tasks"
 		Expect(doGet(GinkgoT(), s, wrongHost).Code).To(Equal(http.StatusNotFound))

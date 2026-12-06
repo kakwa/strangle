@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 
@@ -45,7 +44,7 @@ var _ = Describe("Token store", func() {
 		Expect(got.Project).To(Equal(project))
 		Expect(got.LastUsedAt).ToNot(BeNil())
 		_, err = tokens.Lookup(ctx, auth.TokenPrefix+"0123456789012345678901234567890123456789")
-		Expect(err).To(MatchError(errors.Is, auth.ErrNotFound))
+		Expect(err).To(MatchError(auth.ErrNotFound))
 
 		list, err := tokens.List(ctx, owner, project)
 		Expect(err).ToNot(HaveOccurred())
@@ -67,13 +66,13 @@ var _ = Describe("Token store", func() {
 		Expect(hash).To(HaveLen(64))
 
 		// Removing with a different scope must not delete the token.
-		Expect(tokens.Remove(ctx, owner, "staging", name)).To(MatchError(errors.Is, auth.ErrNotFound))
+		Expect(tokens.Remove(ctx, owner, "staging", name)).To(MatchError(auth.ErrNotFound))
 		list, err = tokens.List(ctx, owner, project)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(list).To(HaveLen(1))
 
 		Expect(tokens.Remove(ctx, owner, project, name)).To(Succeed())
-		Expect(tokens.Remove(ctx, owner, project, name)).To(MatchError(errors.Is, auth.ErrNotFound))
+		Expect(tokens.Remove(ctx, owner, project, name)).To(MatchError(auth.ErrNotFound))
 	})
 
 	It("expires tokens after their ttl and hides them from lookups and lists", func() {
@@ -91,12 +90,13 @@ var _ = Describe("Token store", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// Force the expiry into the past.
-		Expect(testutil.SQLDB(GinkgoT(), dsn).ExecContext(ctx,
+		_, err = testutil.SQLDB(GinkgoT(), dsn).ExecContext(ctx,
 			`UPDATE api_tokens SET expires_at = $1
 			 WHERE owner = $2 AND project = $3 AND name = $4`,
-			time.Now().Add(-time.Minute), owner, project, name)).To(Succeed())
+			time.Now().Add(-time.Minute), owner, project, name)
+		Expect(err).ToNot(HaveOccurred())
 		_, err = tokens.Lookup(ctx, raw)
-		Expect(err).To(MatchError(errors.Is, auth.ErrNotFound))
+		Expect(err).To(MatchError(auth.ErrNotFound))
 		list, err := tokens.List(ctx, owner, project)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(list).To(BeEmpty())
@@ -150,13 +150,13 @@ var _ = Describe("Token store", func() {
 		Expect(list).To(BeEmpty())
 
 		// Neither a different project nor a different owner may remove it.
-		Expect(tokens.Remove(ctx, owner, "staging", name)).To(MatchError(errors.Is, auth.ErrNotFound))
-		Expect(tokens.Remove(ctx, "other", "home", name)).To(MatchError(errors.Is, auth.ErrNotFound))
+		Expect(tokens.Remove(ctx, owner, "staging", name)).To(MatchError(auth.ErrNotFound))
+		Expect(tokens.Remove(ctx, "other", "home", name)).To(MatchError(auth.ErrNotFound))
 		Expect(listKeys("")).To(Equal(":ci,edge:ci,home:ci"))
 
 		Expect(tokens.Remove(ctx, owner, "home", name)).To(Succeed())
 		Expect(listKeys("")).To(Equal(":ci,edge:ci"))
 		_, err = tokens.Lookup(ctx, raws["home"])
-		Expect(err).To(MatchError(errors.Is, auth.ErrNotFound))
+		Expect(err).To(MatchError(auth.ErrNotFound))
 	})
 })

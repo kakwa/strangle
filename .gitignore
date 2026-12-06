@@ -48,6 +48,11 @@ ui/cypress/videos/
 ui/cypress/screenshots/
 ui/cypress/downloads/
 
+# UI coverage (instrumented build, NYC output and report)
+ui/.nyc_output/
+ui/coverage/
+ui/dist-coverage/
+
 # Generated SSH host-key state (per-playbook scope files)
 strangle.*.known_hosts
 strangle.*.auto.json
