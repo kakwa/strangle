@@ -31,6 +31,16 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "worker" {
 		os.Exit(runFakeWorker(os.Args[2:]))
 	}
+	// A coverage build (e.g. `make coverage`) instruments this binary, so a
+	// re-exec'd fake worker that exits without going through the test harness
+	// would make the runtime print "warning: GOCOVERDIR not set, no coverage
+	// data emitted" for every worker. Point the workers at a throwaway
+	// GOCOVERDIR instead; their coverage data is discarded.
+	if testing.CoverMode() != "" {
+		if dir, err := os.MkdirTemp("", "jobmanager-gocover"); err == nil {
+			os.Setenv("GOCOVERDIR", dir)
+		}
+	}
 	os.Exit(m.Run())
 }
 
