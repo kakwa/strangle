@@ -24,15 +24,15 @@ import (
 )
 
 type Server struct {
-	cfg          *cfg.ServerConfig
-	ctl          *controller.Controller
-	authn        *Authenticator
-	e            *echo.Echo
-	sessions     *auth.Sessions
-	authOn       bool
-	authToken    string
-	logger       *zap.SugaredLogger
-	authLogger   *zap.SugaredLogger
+	cfg        *cfg.ServerConfig
+	ctl        *controller.Controller
+	authn      *Authenticator
+	e          *echo.Echo
+	sessions   *auth.Sessions
+	authOn     bool
+	authToken  string
+	logger     *zap.SugaredLogger
+	authLogger *zap.SugaredLogger
 }
 
 // New returns a Server. The web UI is embedded in the binary; build it with
@@ -48,12 +48,12 @@ func New(serverCfg *cfg.ServerConfig, ctl *controller.Controller, authn *Authent
 		authn = &Authenticator{}
 	}
 	return &Server{
-		cfg:          serverCfg,
-		ctl:          ctl,
-		authn:        authn,
-		authToken:    serverCfg.Auth.Token,
-		logger:       logging.WithComponent(logger, logging.ComponentAPI),
-		authLogger:   logging.WithComponent(logger, logging.ComponentAuth),
+		cfg:        serverCfg,
+		ctl:        ctl,
+		authn:      authn,
+		authToken:  serverCfg.Auth.Token,
+		logger:     logging.WithComponent(logger, logging.ComponentAPI),
+		authLogger: logging.WithComponent(logger, logging.ComponentAuth),
 	}
 }
 

@@ -170,8 +170,8 @@ type secretEntry struct {
 // secret values, so it carries the identity, type, version UUID and the
 // vault path of a vault-type secret.
 type secretValue struct {
-	Name  string `json:"name"`
-	Type  string `json:"type"`
-	UUID  string `json:"uuid"`
-	Path  string `json:"path"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+	UUID string `json:"uuid"`
+	Path string `json:"path"`
 }
