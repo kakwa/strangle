@@ -13,6 +13,7 @@ Start with the task you want to accomplish.
 - [007. Facts](007-facts.md) — stored per-host facts, cross-host `external_facts` and limitations.
 - [008. Web UI](008-web-ui.md) — screens and development.
 - [009. Encryption at rest](009-encryption-at-rest.md) — symmetric encryption of stored secrets and SSH keys.
+- [010. API error model](010-problems.md) — RFC 9457 problem documents and their type URLs.
 
 ## Internal documentation
 

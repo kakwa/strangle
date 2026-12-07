@@ -46,6 +46,14 @@ func New(serverCfg *cfg.ServerConfig, ctl *controller.Controller, authn *Authent
 	if authn == nil {
 		authn = &Authenticator{}
 	}
+	// The problem documents' type URLs point at the configured docs page;
+	// fall back to the repository default for configs that skipped
+	// validation (e.g. raw ServerConfig literals in tests).
+	docsBase := strings.TrimSpace(serverCfg.ProblemDocsURL)
+	if docsBase == "" {
+		docsBase = defaultProblemDocsBase
+	}
+	problemDocsBase = docsBase
 	return &Server{
 		cfg:        serverCfg,
 		ctl:        ctl,
@@ -92,7 +100,12 @@ func (s *Server) registerDocsRoutes(e *echo.Echo) {
 	e.GET(apiPrefix+"/openapi.json", func(c *echo.Context) error {
 		doc, err := swag.ReadDoc()
 		if err != nil {
-			return c.JSON(http.StatusInternalServerError, apiError{Error: err.Error()})
+			return c.JSON(http.StatusInternalServerError, apiError{
+				Type:   problemType("internal"),
+				Title:  "Internal server error",
+				Status: http.StatusInternalServerError,
+				Detail: err.Error(),
+			})
 		}
 		return c.Blob(http.StatusOK, "application/json", []byte(doc))
 	})

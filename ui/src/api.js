@@ -80,7 +80,10 @@ export async function readJSON(res) {
 export async function requestError(res) {
   try {
     const body = await readJSON(res)
-    if (body?.error) return new Error(body.error)
+    // Errors are RFC 9457 problem documents: prefer detail, then title,
+    // then the bare status code.
+    if (body?.detail) return new Error(body.detail)
+    if (body?.title) return new Error(body.title)
   } catch {
     // Non-JSON error body: fall back to the status code.
   }

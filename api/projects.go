@@ -1,7 +1,6 @@
 package api
 
 import (
-	"fmt"
 	"net/http"
 	"sort"
 
@@ -43,7 +42,7 @@ func (s *Server) requireProject(c *echo.Context) (cfg.ProjectConfig, error) {
 	name := c.Param("project")
 	t, ok := s.projectByName(name)
 	if !ok {
-		return cfg.ProjectConfig{}, apiStatus(http.StatusNotFound, fmt.Errorf("unknown project %q", name))
+		return cfg.ProjectConfig{}, errUnknownProject(name)
 	}
 	return t, nil
 }

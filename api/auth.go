@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"crypto/subtle"
-	"errors"
 	"net/http"
 	"strings"
 
@@ -203,7 +202,7 @@ func (s *Server) authMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 
 		if s.authOn && strings.HasPrefix(r.URL.Path, "/api/") &&
 			a.User == "" && !s.authOpen(r) && !s.hookOK(r) {
-			return apiStatus(http.StatusUnauthorized, errors.New("not authenticated"))
+			return errNotAuthenticated()
 		}
 		return next(c)
 	}
@@ -227,8 +226,7 @@ func requireRoleAny(min auth.Role, extra ...auth.Role) func(*Server) echo.Middle
 							return next(c)
 						}
 					}
-					return apiStatus(http.StatusForbidden,
-						errors.New("insufficient role: this action requires the "+roleNames(min, extra)+" role"))
+					return errInsufficientRole(roleNames(min, extra))
 				}
 				return next(c)
 			}

@@ -62,12 +62,12 @@ func writeTree(server, project, strangle string) (string, string, error) {
 }
 
 const (
-	collOne = `
+	projectOne = `
 projects:
   - name: one
     path: __TARGET__
 `
-	collGit = `
+	projectGit = `
 projects:
   - name: one
     path: __TARGET__
@@ -124,7 +124,7 @@ database:
   dsn: postgres://u:p@localhost/db
 auth:
   token: abc
-`, collOne, strangleFull)
+`, projectOne, strangleFull)
 		Expect(err).NotTo(HaveOccurred())
 
 		targetDir := filepath.Join(filepath.Dir(projectPath), "proj")
@@ -220,7 +220,7 @@ auth:
 	})
 
 	It("accepts warning as an alias for warn in river_logs.level", func() {
-		serverPath, projectPath, err := writeTree("river_logs:\n  level: warning\n", collOne, strangleMinimal)
+		serverPath, projectPath, err := writeTree("river_logs:\n  level: warning\n", projectOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
 
 		cfg, err := Load(serverPath, projectPath)
@@ -262,7 +262,7 @@ tls:
   enabled: true
   cert_file: /etc/strangle/tls.crt
   key_file: /etc/strangle/tls.key
-`, collOne, strangleMinimal)
+`, projectOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
 		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
@@ -276,7 +276,7 @@ tls:
 tls:
   cert_file: /etc/strangle/tls.crt
   key_file: /etc/strangle/tls.key
-`, collOne, strangleMinimal)
+`, projectOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
 		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
@@ -290,7 +290,7 @@ var _ = Describe("TestLoadRejectsIncompleteTLS", func() {
 tls:
   enabled: true
   cert_file: /etc/strangle/tls.crt
-`, collOne, strangleMinimal)
+`, projectOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
 		_, err = Load(serverPath, projectPath)
 		Expect(err).To(HaveOccurred())
@@ -362,7 +362,7 @@ var _ = Describe("TestLoadRejectsNegativeHostCleanup", func() {
 		serverPath, projectPath, err := writeTree(`
 host_cleanup:
   delay: -1h
-`, collOne, strangleMinimal)
+`, projectOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
 		_, err = Load(serverPath, projectPath)
 		Expect(err).To(HaveOccurred())
@@ -375,7 +375,7 @@ var _ = Describe("TestLoadRejectsNegativeRetention", func() {
 		serverPath, projectPath, err := writeTree(`
 retention:
   max_age: -1h
-`, collOne, strangleMinimal)
+`, projectOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
 		_, err = Load(serverPath, projectPath)
 		Expect(err).To(HaveOccurred())
@@ -385,7 +385,7 @@ retention:
 
 var _ = Describe("TestLoadDefaults", func() {
 	It("fills in the default server, project and playbook values", func() {
-		serverPath, projectPath, err := writeTree("# empty\n", collOne, `
+		serverPath, projectPath, err := writeTree("# empty\n", projectOne, `
 playbooks:
   - name: site
     playbook: /abs/site.yml
@@ -400,6 +400,7 @@ playbooks:
 		Expect(cfg.Server.RiverLogs.Level).To(Equal("warn"))
 		Expect(cfg.Server.DatabaseLogs.Level).To(Equal("warn"))
 		Expect(cfg.Server.Schedule).To(Equal("@every 15m"))
+		Expect(cfg.Server.ProblemDocsURL).To(Equal("https://github.com/kakwa/strangle/blob/main/docs/010-problems.md"))
 		targetDir := filepath.Join(filepath.Dir(projectPath), "proj")
 		Expect(cfg.Projects[0].WorkingDir).To(Equal(targetDir))
 		pb := cfg.Projects[0].Playbooks[0]
@@ -421,11 +422,29 @@ playbooks:
 		Expect(pb.InventoryPath()).To(Equal("/abs/inventory"))
 		Expect(pb.Args()).To(Equal([]string{"--diff", "-i", "/abs/inventory", "--connection", "strangle_ssh", "/abs/site.yml"}))
 	})
+
+	It("keeps an explicitly configured problem_docs_url", func() {
+		serverPath, projectPath, err := writeTree("problem_docs_url: https://example.com/problems.md\n", projectOne, strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.ProblemDocsURL).To(Equal("https://example.com/problems.md"))
+	})
+
+	It("rejects a problem_docs_url that is not an http(s) URL", func() {
+		serverPath, projectPath, err := writeTree("problem_docs_url: not-a-url\n", projectOne, strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = Load(serverPath, projectPath)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("problem_docs_url"))
+	})
 })
 
 var _ = Describe("TestLoadSchedules", func() {
 	It("resolves project-level and per-playbook schedules", func() {
-		serverPath, projectPath, err := writeTree("schedule: \"@every 10m\"\n", collOne, `
+		serverPath, projectPath, err := writeTree("schedule: \"@every 10m\"\n", projectOne, `
 schedule: "*/5 * * * *"        # project-level default for every job
 playbooks:
   - name: cron
@@ -499,7 +518,7 @@ playbooks:
 	}
 	for _, tc := range cases {
 		It(tc.name, func() {
-			serverPath, projectPath, err := writeTree("", collOne, tc.strangle)
+			serverPath, projectPath, err := writeTree("", projectOne, tc.strangle)
 			Expect(err).NotTo(HaveOccurred())
 			_, err = Load(serverPath, projectPath)
 			Expect(err).To(HaveOccurred())
@@ -650,148 +669,148 @@ var _ = Describe("TestValidSecretName", func() {
 
 var _ = Describe("TestLoadErrors", func() {
 	const (
-		serverOK = `listen_addr: ":9000"`
-		collOK   = "projects:\n  - name: one\n    path: __TARGET__\n"
-		strOK    = "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n"
+		serverOK  = `listen_addr: ":9000"`
+		projectOK = "projects:\n  - name: one\n    path: __TARGET__\n"
+		strOK     = "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n"
 	)
 
 	cases := []struct {
 		name     string
 		server   string
-		coll     string
+		project  string
 		strangle string
 		want     string
 	}{
 		{
 			name:     "empty project",
 			server:   serverOK,
-			coll:     "projects: []\n",
+			project:  "projects: []\n",
 			strangle: strOK,
 			want:     "projects is required",
 		},
 		{
 			name:     "project without name",
 			server:   serverOK,
-			coll:     "projects:\n  - path: x\n",
+			project:  "projects:\n  - path: x\n",
 			strangle: strOK,
 			want:     "needs a name",
 		},
 		{
 			name:     "project without path",
 			server:   serverOK,
-			coll:     "projects:\n  - name: one\n",
+			project:  "projects:\n  - name: one\n",
 			strangle: strOK,
 			want:     "needs a path",
 		},
 		{
 			name:     "duplicate project name",
 			server:   serverOK,
-			coll:     "projects:\n  - name: one\n    path: a\n  - name: one\n    path: b\n",
+			project:  "projects:\n  - name: one\n    path: a\n  - name: one\n    path: b\n",
 			strangle: strOK,
 			want:     "duplicate project name",
 		},
 		{
 			name:     "missing strangle.yml",
 			server:   serverOK,
-			coll:     collOK,
+			project:  projectOK,
 			strangle: "",
 			want:     "read",
 		},
 		{
 			name:     "missing playbooks",
 			server:   serverOK,
-			coll:     collOK,
+			project:  projectOK,
 			strangle: "working_dir: playbooks\n",
 			want:     "playbooks is required",
 		},
 		{
 			name:     "old flat playbook list",
 			server:   serverOK,
-			coll:     collOK,
+			project:  projectOK,
 			strangle: "playbooks:\n  - site.yml\ninventory: inventory\n",
 			want:     "cannot unmarshal",
 		},
 		{
 			name:     "old top-level inventory",
 			server:   serverOK,
-			coll:     collOK,
+			project:  projectOK,
 			strangle: "playbooks:\n  - name: site\n    playbook: site.yml\ninventory: inventory\n",
 			want:     "field inventory not found",
 		},
 		{
 			name:     "unknown option",
 			server:   serverOK,
-			coll:     collOK,
+			project:  projectOK,
 			strangle: "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inv\n    options:\n      user: bob\n      nope: true\n",
 			want:     "field nope not found",
 		},
 		{
 			name:     "playbook without name",
 			server:   serverOK,
-			coll:     collOK,
+			project:  projectOK,
 			strangle: "playbooks:\n  - playbook: site.yml\n    inventory: inventory\n",
 			want:     "needs a name",
 		},
 		{
 			name:     "invalid playbook name",
 			server:   serverOK,
-			coll:     collOK,
+			project:  projectOK,
 			strangle: "playbooks:\n  - name: ../site\n    playbook: site.yml\n    inventory: inventory\n",
 			want:     "invalid playbook name",
 		},
 		{
 			name:     "duplicate playbook name",
 			server:   serverOK,
-			coll:     collOK,
+			project:  projectOK,
 			strangle: "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n  - name: site\n    playbook: dns.yml\n    inventory: inventory\n",
 			want:     "duplicate playbook name",
 		},
 		{
 			name:     "missing playbook file",
 			server:   serverOK,
-			coll:     collOK,
+			project:  projectOK,
 			strangle: "playbooks:\n  - name: site\n    inventory: inventory\n",
 			want:     "needs a playbook file",
 		},
 		{
 			name:     "missing inventory",
 			server:   serverOK,
-			coll:     collOK,
+			project:  projectOK,
 			strangle: "playbooks:\n  - name: site\n    playbook: site.yml\n",
 			want:     "needs an inventory",
 		},
 		{
 			name:     "invalid log level",
 			server:   "log_level: verbose\n",
-			coll:     collOK,
+			project:  projectOK,
 			strangle: strOK,
 			want:     "log_level",
 		},
 		{
 			name:     "invalid river log level",
 			server:   "river_logs:\n  level: verbose\n",
-			coll:     collOK,
+			project:  projectOK,
 			strangle: strOK,
 			want:     "river_logs.level",
 		},
 		{
 			name:     "invalid database log level",
 			server:   "database_logs:\n  level: verbose\n",
-			coll:     collOK,
+			project:  projectOK,
 			strangle: strOK,
 			want:     "database_logs.level",
 		},
 		{
 			name:     "invalid host key policy",
 			server:   serverOK,
-			coll:     collOK,
+			project:  projectOK,
 			strangle: "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n    options:\n      ssh:\n        enabled: true\n        host_key_policy: nope\n",
 			want:     "host_key_policy",
 		},
 		{
 			name:     "ca policy without ca files",
 			server:   serverOK,
-			coll:     collOK,
+			project:  projectOK,
 			strangle: "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n    options:\n      ssh:\n        enabled: true\n        host_key_policy: ca\n",
 			want:     "ca requires",
 		},
@@ -799,7 +818,7 @@ var _ = Describe("TestLoadErrors", func() {
 
 	for _, tc := range cases {
 		It(tc.name, func() {
-			serverPath, projectPath, err := writeTree(tc.server, tc.coll, tc.strangle)
+			serverPath, projectPath, err := writeTree(tc.server, tc.project, tc.strangle)
 			Expect(err).NotTo(HaveOccurred())
 			_, err = Load(serverPath, projectPath)
 			Expect(err).To(HaveOccurred())
@@ -961,7 +980,7 @@ playbooks:
 
 var _ = Describe("TestLoadInternalCertificateConfig", func() {
 	It("loads an internal CA certificate configuration with defaults", func() {
-		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", collOne, strangleInternalCert)
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectOne, strangleInternalCert)
 		Expect(err).NotTo(HaveOccurred())
 		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
@@ -1008,7 +1027,7 @@ playbooks:
           vault:
             mount: ssh-lab
 `
-		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", collOne, strangle)
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectOne, strangle)
 		Expect(err).NotTo(HaveOccurred())
 		cfg, err := Load(serverPath, projectPath)
 		Expect(err).NotTo(HaveOccurred())
@@ -1183,7 +1202,7 @@ var _ = Describe("TestLoadCertificateValidation", func() {
 		It(tc.name, func() {
 			strangle := "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n    options:\n      ssh:\n        enabled: true\n        " +
 				tc.ssh + "\n"
-			serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", collOne, strangle)
+			serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n", projectOne, strangle)
 			Expect(err).NotTo(HaveOccurred())
 			_, err = Load(serverPath, projectPath)
 			Expect(err).To(HaveOccurred())

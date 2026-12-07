@@ -25,6 +25,7 @@ Project files are described in [Projects and playbooks](003-projects.md).
 | `database.dsn`                   | —                             | **Required.** `postgres://`/`postgresql://` selects PostgreSQL; anything else selects SQLite.   |
 | `workers`                        | `1`                           | Worker processes per project.                                                                   |
 | `workdir`                        | `workdir` beside `server.yml` | Worker sockets, sandbox scratch and runtime files. Relative paths resolve against `server.yml`. |
+| `problem_docs_url`               | `https://github.com/kakwa/strangle/blob/main/docs/010-problems.md` | Base of the `type` URLs in the API's problem documents; must be an http(s) URL. See [API error types](010-problems.md). |
 | `auth_disable`                   | `false`                       | Run the API open. Unless set, at least one login backend must be enabled or the server refuses to start. |
 | `auth.token`                     | —                             | Static token accepted only on project `hook` routes.                                            |
 | `auth.cli_token`                 | —                             | User API token for out-of-band API clients; ignored by the server.                              |

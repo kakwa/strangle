@@ -88,7 +88,7 @@ func pageLimit(r *http.Request, def int) (int, error) {
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil || n <= 0 {
-		return 0, apiStatus(http.StatusBadRequest, errInvalidLimit)
+		return 0, errInvalidLimitOrCursor(errInvalidLimit.Error())
 	}
 	if n > maxListLimit {
 		return maxListLimit, nil
@@ -115,14 +115,14 @@ func decodeCursor(s string) (*listCursor, cursorKey, error) {
 		}
 	}
 	if err != nil {
-		return nil, cursorKey{}, apiStatus(http.StatusBadRequest, errors.New("invalid cursor"))
+		return nil, cursorKey{}, errInvalidLimitOrCursor("invalid cursor")
 	}
 	var c listCursor
 	if err := json.Unmarshal(raw, &c); err != nil || len(c.ID) == 0 {
-		return nil, cursorKey{}, apiStatus(http.StatusBadRequest, errors.New("invalid cursor"))
+		return nil, cursorKey{}, errInvalidLimitOrCursor("invalid cursor")
 	}
 	if c.Dir != "" && c.Dir != "prev" && c.Dir != "next" {
-		return nil, cursorKey{}, apiStatus(http.StatusBadRequest, errors.New("invalid cursor direction"))
+		return nil, cursorKey{}, errInvalidLimitOrCursor("invalid cursor direction")
 	}
 	key, err := parseCursorKey(c.ID)
 	if err != nil {
@@ -136,19 +136,19 @@ func parseCursorKey(raw json.RawMessage) (cursorKey, error) {
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
-		return cursorKey{}, apiStatus(http.StatusBadRequest, errors.New("invalid cursor id"))
+		return cursorKey{}, errInvalidLimitOrCursor("invalid cursor id")
 	}
 	switch x := v.(type) {
 	case json.Number:
 		n, err := strconv.ParseUint(string(x), 10, 64)
 		if err != nil {
-			return cursorKey{}, apiStatus(http.StatusBadRequest, errors.New("invalid cursor id"))
+			return cursorKey{}, errInvalidLimitOrCursor("invalid cursor id")
 		}
 		return numericKey(n), nil
 	case string:
 		return stringKey(x), nil
 	default:
-		return cursorKey{}, apiStatus(http.StatusBadRequest, errors.New("invalid cursor id"))
+		return cursorKey{}, errInvalidLimitOrCursor("invalid cursor id")
 	}
 }
 

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/kakwa/strangle/common/auth"
@@ -76,15 +75,13 @@ func (s *Server) Health(c *echo.Context) error {
 func (s *Server) Login(c *echo.Context) error {
 	var req loginRequest
 	if err := c.Bind(&req); err != nil {
-		return apiStatus(http.StatusBadRequest, err)
+		return errInvalidRequest(err.Error())
 	}
 	if s.cfg.AuthDisable {
-		return apiStatus(http.StatusUnauthorized,
-			errors.New("authentication is disabled by auth_disable"))
+		return errAuthenticationDisabled()
 	}
 	if !s.cfg.Auth.Local.Enabled || s.authn.Users == nil {
-		return apiStatus(http.StatusUnauthorized,
-			errors.New("local login is not enabled: set auth.local.enabled to true and create the first account with strangle-server user add <name> --password <pw>"))
+		return errLocalLoginDisabled()
 	}
 	user, err := s.authn.Users.GetUser(c.Request().Context(), req.Username)
 	if err != nil || !auth.VerifyPassword(user.Hash, req.Password) {
@@ -92,7 +89,7 @@ func (s *Server) Login(c *echo.Context) error {
 			s.authLogger.Warnw("user login rejected", "username", req.Username)
 		}
 		// Same error for unknown user and wrong password: no account enumeration.
-		return apiStatus(http.StatusUnauthorized, errors.New("invalid username or password"))
+		return errInvalidCredentials()
 	}
 	// The role is fixed for the lifetime of the session; a role reassignment
 	// takes effect at the next login.
@@ -119,14 +116,13 @@ func (s *Server) Login(c *echo.Context) error {
 func (s *Server) LoginLDAP(c *echo.Context) error {
 	var req loginRequest
 	if err := c.Bind(&req); err != nil {
-		return apiStatus(http.StatusBadRequest, err)
+		return errInvalidRequest(err.Error())
 	}
 	if s.cfg.AuthDisable {
-		return apiStatus(http.StatusUnauthorized,
-			errors.New("authentication is disabled by auth_disable"))
+		return errAuthenticationDisabled()
 	}
 	if s.authn.LDAP == nil {
-		return apiStatus(http.StatusUnauthorized, errors.New("LDAP login is not configured"))
+		return errLDAPNotConfigured()
 	}
 	id, err := s.authn.LDAP.Authenticate(c.Request().Context(), req.Username, req.Password)
 	if err != nil {
@@ -134,7 +130,7 @@ func (s *Server) LoginLDAP(c *echo.Context) error {
 			s.authLogger.Warnw("ldap login rejected", "username", req.Username, "error", err)
 		}
 		// Same error for unknown user and wrong password: no account enumeration.
-		return apiStatus(http.StatusUnauthorized, errors.New("invalid username or password"))
+		return errInvalidCredentials()
 	}
 	role := s.resolveRole(id.Name, id.Groups)
 	token := s.sessions.Create(id.Name, role)
@@ -157,11 +153,10 @@ func (s *Server) LoginLDAP(c *echo.Context) error {
 // @Router  /api/v1/login/oauth2 [get]
 func (s *Server) LoginOAuth2(c *echo.Context) error {
 	if s.cfg.AuthDisable {
-		return apiStatus(http.StatusUnauthorized,
-			errors.New("authentication is disabled by auth_disable"))
+		return errAuthenticationDisabled()
 	}
 	if s.authn.OAuth2 == nil {
-		return apiStatus(http.StatusUnauthorized, errors.New("OAuth2 login is not configured"))
+		return errOAuth2NotConfigured()
 	}
 	// Begin embeds a random state in the provider URL; the callback matches
 	// the echoed state against the in-memory state store.
@@ -182,7 +177,7 @@ func (s *Server) LoginOAuth2(c *echo.Context) error {
 // @Router  /api/v1/login/oauth2/callback [get]
 func (s *Server) LoginOAuth2Callback(c *echo.Context) error {
 	if s.cfg.AuthDisable || s.authn.OAuth2 == nil {
-		return apiStatus(http.StatusUnauthorized, errors.New("OAuth2 login is not configured"))
+		return errOAuth2NotConfigured()
 	}
 	q := c.Request().URL.Query()
 	state, code := q.Get("state"), q.Get("code")
@@ -248,7 +243,7 @@ func (s *Server) Me(c *echo.Context) error {
 	}
 	id := FromRequest(c.Request())
 	if id.SessionUser == "" {
-		return apiStatus(http.StatusUnauthorized, errors.New("not authenticated"))
+		return errNotAuthenticated()
 	}
 	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: id.SessionUser, Role: string(id.Role)})
 }

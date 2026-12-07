@@ -53,15 +53,15 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 		return err
 	}
 	if s.ctl.Store == nil {
-		return apiStatus(http.StatusServiceUnavailable, errors.New("run history store is unavailable"))
+		return errRunHistoryStoreUnavailable()
 	}
 	if s.ctl.Enqueuer == nil {
-		return apiStatus(http.StatusServiceUnavailable, errors.New("run triggering is unavailable"))
+		return errRunTriggeringUnavailable()
 	}
 
 	req, err := bindRunTrigger(c)
 	if err != nil {
-		return apiStatus(http.StatusBadRequest, err)
+		return errInvalidRequest(err.Error())
 	}
 	req.Comment = strings.TrimSpace(req.Comment)
 	req.Limit = strings.TrimSpace(req.Limit)
@@ -86,11 +86,11 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 		record.ProjectID = &id
 	}
 	if err := s.ctl.Store.CreateRun(c.Request().Context(), &record); err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	jobID, err := s.ctl.Enqueuer.EnqueueRun(c.Request().Context(), project, playbook, record.ID, req.Check)
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	record.JobID = jobID
 	if err := s.ctl.Store.UpdateRun(c.Request().Context(), record); err != nil {
@@ -119,22 +119,23 @@ func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord,
 		return store.RunRecord{}, err
 	}
 	if s.ctl.Store == nil {
-		return store.RunRecord{}, apiStatus(http.StatusServiceUnavailable, errors.New("run history store is unavailable"))
+		return store.RunRecord{}, errRunHistoryStoreUnavailable()
 	}
 	id, err := strconv.ParseUint(c.Param("run"), 10, 64)
 	if err != nil {
-		return store.RunRecord{}, apiStatus(http.StatusBadRequest, fmt.Errorf("invalid run ID %q", c.Param("run")))
+		return store.RunRecord{}, errInvalidRunID(c.Param("run"))
 	}
 	run, err := s.ctl.Store.Run(c.Request().Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return store.RunRecord{}, apiStatus(http.StatusNotFound, err)
+			return store.RunRecord{}, errUnknownRun(fmt.Sprintf("unknown run %d", id))
 		}
-		return store.RunRecord{}, apiStatus(http.StatusInternalServerError, err)
+		return store.RunRecord{}, errInternal(err)
 	}
 	project, playbook := c.Param("project"), c.Param("playbook")
 	if run.Project != project || run.Playbook != playbook {
-		return store.RunRecord{}, apiStatus(http.StatusNotFound, store.ErrNotFound)
+		return store.RunRecord{}, errUnknownRun(
+			fmt.Sprintf("run %d does not belong to project %q / playbook %q", id, project, playbook))
 	}
 	if host != "" {
 		// A host-scoped trigger stores the host as the run's limit, so a
@@ -143,7 +144,7 @@ func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord,
 		if !found {
 			hostRuns, err := s.ctl.Store.HostRuns(c.Request().Context(), host, 0)
 			if err != nil {
-				return store.RunRecord{}, apiStatus(http.StatusInternalServerError, err)
+				return store.RunRecord{}, errInternal(err)
 			}
 			for _, hr := range hostRuns {
 				if hr.RunID == id && hr.Project == project && hr.Playbook == playbook {
@@ -153,7 +154,7 @@ func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord,
 			}
 		}
 		if !found {
-			return store.RunRecord{}, apiStatus(http.StatusNotFound, store.ErrNotFound)
+			return store.RunRecord{}, errUnknownRun(fmt.Sprintf("run %d has no result for host %q", id, host))
 		}
 	}
 	return run, nil
@@ -224,9 +225,9 @@ func (s *Server) runTasksOf(c *echo.Context, run store.RunRecord) ([]store.TaskR
 	tasks, err := s.ctl.Store.RunTasks(c.Request().Context(), run.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, apiStatus(http.StatusNotFound, err)
+			return nil, errUnknownRun(fmt.Sprintf("unknown run %d", run.ID))
 		}
-		return nil, apiStatus(http.StatusInternalServerError, err)
+		return nil, errInternal(err)
 	}
 	return tasks, nil
 }
@@ -277,11 +278,11 @@ func (s *Server) PlaybookRuns(c *echo.Context) error {
 		return err
 	}
 	if s.ctl.Store == nil {
-		return apiStatus(http.StatusServiceUnavailable, errors.New("run history store is unavailable"))
+		return errRunHistoryStoreUnavailable()
 	}
 	runs, err := s.ctl.Store.ListRuns(c.Request().Context(), 0)
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	project, playbook := c.Param("project"), c.Param("playbook")
 	infos := make([]runInfo, 0, len(runs))
@@ -399,9 +400,9 @@ func (s *Server) runTasks(c *echo.Context, host string) error {
 	tasks, err := s.ctl.Store.RunTasks(c.Request().Context(), numericIDFrom(c))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownRun(fmt.Sprintf("unknown run %d", numericIDFrom(c)))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	tasks = tasksForHost(tasks, host)
 	if tasks == nil {

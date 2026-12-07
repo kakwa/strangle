@@ -62,7 +62,7 @@ func (s *Server) requirePlaybook(c *echo.Context) error {
 	}
 	project, playbook := c.Param("project"), c.Param("playbook")
 	if s.ctl.Applier != nil && !s.ctl.Applier.KnownPlaybook(project, playbook) {
-		return apiStatus(http.StatusNotFound, fmt.Errorf("unknown playbook %q for project %q", playbook, project))
+		return errUnknownPlaybook(playbook, project)
 	}
 	return nil
 }
@@ -93,7 +93,7 @@ func (s *Server) ProjectPlaybooks(c *echo.Context) error {
 	}
 	runs, err := s.ctl.Store.ListRuns(r.Context(), 0)
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	latest := map[string]store.RunRecord{}
 	for _, run := range runs {
@@ -172,8 +172,7 @@ func (s *Server) PlaybookFile(c *echo.Context) error {
 	name := c.Param("playbook")
 	pb, ok := t.Playbook(name)
 	if !ok {
-		return apiStatus(http.StatusNotFound,
-			fmt.Errorf("unknown playbook %q for project %q", name, t.Name))
+		return errUnknownPlaybook(name, t.Name)
 	}
 
 	kind := c.Param("kind")
@@ -184,29 +183,28 @@ func (s *Server) PlaybookFile(c *echo.Context) error {
 	case "inventory":
 		configuredPath, resolvedPath = pb.Inventory, pb.InventoryPath()
 	default:
-		return apiStatus(http.StatusBadRequest, fmt.Errorf("unknown file kind %q", kind))
+		return errInvalidRequest(fmt.Sprintf("unknown file kind %q", kind))
 	}
 	if resolvedPath == "" {
-		return apiStatus(http.StatusNotFound, fmt.Errorf("no %s configured for playbook %q", kind, name))
+		return errNoFileConfigured(fmt.Sprintf("no %s configured for playbook %q", kind, name))
 	}
 
 	//nolint:gosec // G304: the playbook file path is operator configuration
 	f, err := os.Open(resolvedPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return apiStatus(http.StatusNotFound, err)
+			return errNoFileConfigured(err.Error())
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	defer func() { _ = f.Close() }()
 
 	data, err := io.ReadAll(io.LimitReader(f, maxPlaybookFileBytes+1))
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if len(data) > maxPlaybookFileBytes {
-		return apiStatus(http.StatusRequestEntityTooLarge,
-			fmt.Errorf("%s exceeds the %d byte limit", kind, maxPlaybookFileBytes))
+		return errFileTooLarge(fmt.Sprintf("%s exceeds the %d byte limit", kind, maxPlaybookFileBytes))
 	}
 
 	return c.JSON(http.StatusOK, playbookFileResponse{
@@ -278,7 +276,7 @@ func (s *Server) ProjectRuns(c *echo.Context) error {
 	}
 	runs, err := s.ctl.Store.ListRuns(c.Request().Context(), 0)
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	infos := make([]runInfo, 0, len(runs))
 	for _, run := range runs {
@@ -318,17 +316,17 @@ func (s *Server) ProjectRun(c *echo.Context) error {
 	}
 	id, err := strconv.ParseUint(c.Param("run"), 10, 64)
 	if err != nil {
-		return apiStatus(http.StatusBadRequest, err)
+		return errInvalidRunID(c.Param("run"))
 	}
 	run, err := s.ctl.Store.Run(c.Request().Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownRun(fmt.Sprintf("unknown run %d", id))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if run.Project != t.Name {
-		return apiStatus(http.StatusNotFound, store.ErrNotFound)
+		return errUnknownRun(fmt.Sprintf("run %d does not belong to project %q", id, t.Name))
 	}
 	tasks, err := s.runTasksOf(c, run)
 	if err != nil {

@@ -23,8 +23,9 @@ export async function login(username, password) {
     body: JSON.stringify({ username, password }),
   })
   if (!res.ok) {
+    // Error bodies are RFC 9457 problem documents: prefer detail, then title.
     const body = await res.json().catch(() => ({}))
-    throw new Error(body.error || `HTTP ${res.status}`)
+    throw new Error(body.detail || body.title || `HTTP ${res.status}`)
   }
   return res.json()
 }
@@ -50,7 +51,11 @@ function tokenPath(suffix = '') {
 }
 
 function apiError(res) {
-  return res.json().catch(() => ({})).then((body) => body.error || `HTTP ${res.status}`)
+  // Error bodies are RFC 9457 problem documents: prefer detail, then title.
+  return res
+    .json()
+    .catch(() => ({}))
+    .then((body) => body.detail || body.title || `HTTP ${res.status}`)
 }
 
 // fetchTokens lists the caller's tokens. Throws with the server's message on

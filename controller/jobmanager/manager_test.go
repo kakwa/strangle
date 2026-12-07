@@ -270,8 +270,8 @@ var _ = Describe("NewManager", func() {
 		Expect(seen["home"]).To(BeTrue())
 		Expect(seen["edge"]).To(BeTrue())
 
-		for _, coll := range []string{"home", "edge"} {
-			_, err := m.RunPlaybook(ctx, coll, "", ".", nil, false, "-m", "debug")
+		for _, project := range []string{"home", "edge"} {
+			_, err := m.RunPlaybook(ctx, project, "", ".", nil, false, "-m", "debug")
 			Expect(err).ToNot(HaveOccurred())
 		}
 		_, err = m.RunPlaybook(ctx, "unknown", "", ".", nil, false, "-m", "debug")

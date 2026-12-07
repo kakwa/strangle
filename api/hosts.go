@@ -1,18 +1,23 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 
+	jsonpatch "github.com/evanphx/json-patch/v5"
 	"github.com/kakwa/strangle/controller/ssh"
 	"github.com/kakwa/strangle/model"
 	"github.com/labstack/echo/v5"
 )
 
-// patchOperation is one RFC 6902 operation. Only `replace`/`add` on
-// /status and /fingerprint are accepted by the host status handler.
+// patchOperation is one RFC 6902 operation, the request body model of the
+// host key decision endpoint. The body is an array of these; the patch is
+// applied to a document that only has the `status` and `fingerprint` fields,
+// so a result touching anything else is rejected.
 type patchOperation struct {
 	Op    string `json:"op"`
 	Path  string `json:"path"`
@@ -98,7 +103,7 @@ func (s *Server) ListHosts(c *echo.Context) error {
 	}
 	hosts, err := s.ctl.Store.ListHosts(r.Context())
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	group := r.URL.Query().Get("group")
 	filtered := make([]store.HostRecord, 0, len(hosts))
@@ -113,7 +118,7 @@ func (s *Server) ListHosts(c *echo.Context) error {
 	// probe every host separately.
 	allRuns, err := s.ctl.Store.ListRuns(r.Context(), 0)
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	byName := make(map[string]int, len(filtered))
 	for i := range filtered {
@@ -180,18 +185,18 @@ func (s *Server) HostRuns(c *echo.Context) error {
 	if err := s.requirePlaybook(c); err != nil {
 		return err
 	}
-	coll, playbook := c.Param("project"), c.Param("playbook")
+	project, playbook := c.Param("project"), c.Param("playbook")
 	// The store returns runs of this host across every project, newest
 	// first. Fetch them all, apply the route's scope and paginate afterwards:
 	// a global store limit would hide matching runs behind newer runs of
 	// another project or playbook.
 	runs, err := s.ctl.Store.HostRuns(r.Context(), c.Param("host"), 0)
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	filtered := make([]store.HostRunRecord, 0, len(runs))
 	for _, run := range runs {
-		if run.Project == coll && run.Playbook == playbook {
+		if run.Project == project && run.Playbook == playbook {
 			filtered = append(filtered, run)
 		}
 	}
@@ -200,14 +205,14 @@ func (s *Server) HostRuns(c *echo.Context) error {
 	// so the run list and detail endpoint agree as soon as the POST returns.
 	allRuns, err := s.ctl.Store.ListRuns(r.Context(), 0)
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	seen := make(map[uint64]bool, len(filtered))
 	for _, run := range filtered {
 		seen[run.RunID] = true
 	}
 	for _, run := range allRuns {
-		if seen[run.ID] || run.Project != coll || run.Playbook != playbook ||
+		if seen[run.ID] || run.Project != project || run.Playbook != playbook ||
 			run.Limit != c.Param("host") {
 			continue
 		}
@@ -246,13 +251,13 @@ func (s *Server) ListHostKeys(c *echo.Context) error {
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownProject(c.Param("project"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	records, err := s.ctl.Store.ListHostKeys(r.Context(), id)
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	// Approved keys are out of scope: only the keys that still need an
 	// operator decision (pending or rejected) are listed.
@@ -296,39 +301,51 @@ func (s *Server) ListHostKeys(c *echo.Context) error {
 // @Failure 409 {object} apiError "fingerprint mismatch"
 // @Router  /api/v1/projects/{project}/hosts/{host} [patch]
 func (s *Server) PatchHost(c *echo.Context) error {
+	r := c.Request()
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return errInvalidJSONPatch("cannot read request body")
+	}
+	// The body must be the documented request shape: an array of operations
+	// with string op, path and value. The library then enforces the RFC 6902
+	// path and operation rules on the same body.
 	var ops []patchOperation
-	if err := c.Bind(&ops); err != nil {
-		return apiStatus(http.StatusBadRequest, fmt.Errorf("invalid JSON Patch: %w", err))
+	if err := json.Unmarshal(body, &ops); err != nil {
+		return errInvalidJSONPatch(fmt.Sprintf("invalid JSON Patch: %v", err))
 	}
-	var status, fingerprint string
-	for _, op := range ops {
-		var value *string
-		switch op.Path {
-		case "/status":
-			value = &status
-		case "/fingerprint":
-			value = &fingerprint
-		default:
-			return apiStatus(http.StatusBadRequest, fmt.Errorf("unsupported JSON Patch path %q", op.Path))
-		}
-		if op.Op != "replace" && op.Op != "add" {
-			return apiStatus(http.StatusBadRequest, fmt.Errorf("unsupported operation %q on %s", op.Op, op.Path))
-		}
-		*value = op.Value
+	// The patch is applied to the host's decision document: the two fields
+	// this endpoint sets. The result may still not contain any other field.
+	patch, err := jsonpatch.DecodePatch(body)
+	if err != nil {
+		return errInvalidJSONPatch(fmt.Sprintf("invalid JSON Patch: %v", err))
 	}
+	updated, err := patch.Apply([]byte(`{"status":"","fingerprint":""}`))
+	if err != nil {
+		return errInvalidJSONPatch(fmt.Sprintf("invalid JSON Patch: %v", err))
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(updated, &fields); err != nil {
+		return errInvalidJSONPatch(fmt.Sprintf("invalid JSON Patch: %v", err))
+	}
+	for key := range fields {
+		if key != "status" && key != "fingerprint" {
+			return errInvalidJSONPatch(fmt.Sprintf("unsupported JSON Patch path %q", "/"+key))
+		}
+	}
+	status, _ := fields["status"].(string)
+	fingerprint, _ := fields["fingerprint"].(string)
 	if status != "approved" && status != "rejected" {
-		return apiStatus(http.StatusBadRequest, errors.New("status must be \"approved\" or \"rejected\""))
+		return errInvalidJSONPatch("status must be \"approved\" or \"rejected\"")
 	}
 	if s.ctl.SSH == nil {
-		return apiStatus(http.StatusBadRequest, errors.New("SSH host key approval is not enabled"))
+		return errSSHApprovalDisabled()
 	}
-	r := c.Request()
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownProject(c.Param("project"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	host := c.Param("host")
 	if status == "approved" {
@@ -339,11 +356,11 @@ func (s *Server) PatchHost(c *echo.Context) error {
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNoPendingHostKey):
-			return apiStatus(http.StatusNotFound, err)
+			return errNoPendingHostKey(host)
 		case errors.Is(err, store.ErrHostKeyFingerprintMismatch):
-			return apiStatus(http.StatusConflict, err)
+			return errConflict(err.Error())
 		default:
-			return apiStatus(http.StatusInternalServerError, err)
+			return errInternal(err)
 		}
 	}
 	return c.JSON(http.StatusOK, hostStatusResponse{Status: status, Host: host})

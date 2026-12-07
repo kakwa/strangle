@@ -109,11 +109,11 @@ func WithWorkdir(dir string) ManagerOption {
 // pings is restarted, with a growing backoff; a slot that keeps failing is
 // given up for, and Down() is closed.
 type Manager struct {
-	binPath      string
-	serverConfig string
-	collConfig   string
-	ctx          context.Context // used to spawn workers (dialing)
-	logger       *zap.SugaredLogger
+	binPath       string
+	serverConfig  string
+	projectConfig string
+	ctx           context.Context // used to spawn workers (dialing)
+	logger        *zap.SugaredLogger
 
 	mu       sync.Mutex
 	slots    []*slot
@@ -137,16 +137,16 @@ type Manager struct {
 // worker ...) and dials each of their unix sockets. The socket directory is
 // created under the manager's workdir and removed by Stop, together with
 // each slot's per-project runtime directory.
-func NewManager(ctx context.Context, binPath, serverConfig, collConfig string, count int, logger *zap.Logger, opts ...ManagerOption) (*Manager, error) {
+func NewManager(ctx context.Context, binPath, serverConfig, projectConfig string, count int, logger *zap.Logger, opts ...ManagerOption) (*Manager, error) {
 	m := &Manager{
-		binPath:      binPath,
-		serverConfig: serverConfig,
-		collConfig:   collConfig,
-		ctx:          ctx,
-		logger:       logging.WithComponent(logger, logging.ComponentWorkerManager),
-		jobs:         map[int]int64{},
-		down:         make(chan struct{}),
-		stopCh:       make(chan struct{}),
+		binPath:       binPath,
+		serverConfig:  serverConfig,
+		projectConfig: projectConfig,
+		ctx:           ctx,
+		logger:        logging.WithComponent(logger, logging.ComponentWorkerManager),
+		jobs:          map[int]int64{},
+		down:          make(chan struct{}),
+		stopCh:        make(chan struct{}),
 	}
 	for _, opt := range opts {
 		opt(m)
@@ -332,7 +332,7 @@ func (m *Manager) start(s *slot) error {
 	_ = os.Remove(s.socket)
 
 	args := []string{"worker", "--socket", s.socket, "--worker-id", strconv.Itoa(s.id),
-		"-s", m.serverConfig, "-c", m.collConfig}
+		"-s", m.serverConfig, "-c", m.projectConfig}
 	if s.manifest != "" {
 		args = append(args, "--sandbox", s.manifest)
 	}

@@ -171,7 +171,7 @@ func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, pro
 	if err != nil {
 		return nil, err
 	}
-	collAbs, err := filepath.Abs(projectPath)
+	projectAbs, err := filepath.Abs(projectPath)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +184,7 @@ func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, pro
 
 	out := make(map[string]Manifest, len(projects))
 	for _, t := range projects {
-		out[t.Name] = buildManifest(conf, t, projects, serverAbs, collAbs, dbFile, read, exec)
+		out[t.Name] = buildManifest(conf, t, projects, serverAbs, projectAbs, dbFile, read, exec)
 	}
 	return out, nil
 }
@@ -271,7 +271,7 @@ func (b *manifestBuilder) addRW(path string, roots ...string) {
 	b.add(Rule{Path: p, Mode: ModeRW, Kind: kind})
 }
 
-func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.ProjectConfig, serverAbs, collAbs, dbFile string, read, exec []string) Manifest {
+func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.ProjectConfig, serverAbs, projectAbs, dbFile string, read, exec []string) Manifest {
 	b := &manifestBuilder{
 		manifest: Manifest{Project: t.Name},
 		seen:     map[string]bool{},
@@ -280,7 +280,7 @@ func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.P
 		b.addRO(p)
 	}
 	b.addRO(serverAbs)
-	b.addRO(collAbs)
+	b.addRO(projectAbs)
 	projectRoots := make([]string, 0, len(projects)*2)
 	for _, proj := range projects {
 		b.addRO(proj.Path)

@@ -127,22 +127,22 @@ func (g GitConfig) EffectiveRef() string {
 }
 
 func readProject(path string) (ProjectInventory, error) {
-	var coll ProjectInventory
-	if err := readYAML(path, &coll); err != nil {
+	var project ProjectInventory
+	if err := readYAML(path, &project); err != nil {
 		return ProjectInventory{}, err
 	}
-	if len(coll.Projects) == 0 {
+	if len(project.Projects) == 0 {
 		return ProjectInventory{}, fmt.Errorf("project %q: projects is required (non-empty list)", path)
 	}
-	return coll, nil
+	return project, nil
 }
 
 // normalizeProjectSpecs checks the fields every loader needs. Path and policy
 // validation are done only by Load.
-func normalizeProjectSpecs(coll *ProjectInventory) error {
+func normalizeProjectSpecs(project *ProjectInventory) error {
 	seen := map[string]struct{}{}
-	for i := range coll.Projects {
-		spec := &coll.Projects[i]
+	for i := range project.Projects {
+		spec := &project.Projects[i]
 		if spec.Name == "" {
 			return errors.New("project: every project needs a name")
 		}
@@ -212,21 +212,21 @@ func Load(serverPath, projectPath string) (Config, error) {
 	if cfg.Server, err = readServer(serverPath); err != nil {
 		return Config{}, err
 	}
-	coll, err := readProject(projectPath)
+	project, err := readProject(projectPath)
 	if err != nil {
 		return Config{}, err
 	}
-	if err := normalizeProjectSpecs(&coll); err != nil {
+	if err := normalizeProjectSpecs(&project); err != nil {
 		return Config{}, err
 	}
 
 	// Relative project paths resolve against the project file's directory
 	// (not the working directory), so a project.yml can be placed next to
 	// the projects it lists.
-	collDir := filepath.Dir(projectPath)
-	cfg.Projects = make([]ProjectConfig, 0, len(coll.Projects))
-	for i := range coll.Projects {
-		spec := &coll.Projects[i]
+	projectDir := filepath.Dir(projectPath)
+	cfg.Projects = make([]ProjectConfig, 0, len(project.Projects))
+	for i := range project.Projects {
+		spec := &project.Projects[i]
 		label := fmt.Sprintf("project: project %q", spec.Name)
 		if spec.Path == "" {
 			return Config{}, fmt.Errorf("%s needs a path", label)
@@ -239,14 +239,14 @@ func Load(serverPath, projectPath string) (Config, error) {
 		}
 		p := spec.Path
 		if !filepath.IsAbs(p) {
-			p = filepath.Join(collDir, p)
+			p = filepath.Join(projectDir, p)
 		}
 		path, err := filepath.Abs(p)
 		if err != nil {
 			return Config{}, fmt.Errorf("%s: %w", label, err)
 		}
 		spec.Path = path
-		keys, err := resolveSSHKeys(spec.SSHKeys, collDir, label)
+		keys, err := resolveSSHKeys(spec.SSHKeys, projectDir, label)
 		if err != nil {
 			return Config{}, err
 		}

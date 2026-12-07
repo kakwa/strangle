@@ -66,13 +66,13 @@ func (s *Server) ListSSHKeys(c *echo.Context) error {
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownProject(c.Param("project"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	keys, err := s.ctl.Store.ListSSHKeys(r.Context(), id)
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	items := make([]sshKeyInfo, 0, len(keys))
 	for _, k := range keys {
@@ -113,30 +113,30 @@ func (s *Server) CreateSSHKey(c *echo.Context) error {
 	}
 	var req sshKeyCreateRequest
 	if err := c.Bind(&req); err != nil {
-		return apiStatus(http.StatusBadRequest, err)
+		return errInvalidRequest(err.Error())
 	}
 	if req.Name == "" || req.PrivateKey == "" {
-		return apiStatus(http.StatusBadRequest, errors.New("name and private_key are required"))
+		return errInvalidRequest("name and private_key are required")
 	}
 	// Reject material the workers could not use, so a bad key never sits in
 	// the store turning every dial of the project into a failure.
 	fingerprint := sshKeyFingerprint(req.PrivateKey, req.Passphrase)
 	if fingerprint == "" {
-		return apiStatus(http.StatusBadRequest, errors.New("private_key is not a parseable SSH private key"))
+		return errInvalidSSHKey()
 	}
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownProject(c.Param("project"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	key := store.SSHKeyRecord{ProjectID: id, Name: req.Name, PrivateKey: req.PrivateKey, Passphrase: req.Passphrase}
 	if err := s.ctl.Store.AddSSHKey(r.Context(), key); err != nil {
 		if errors.Is(err, store.ErrSSHKeyExists) {
-			return apiStatus(http.StatusConflict, err)
+			return errConflict(err.Error())
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if s.authLogger != nil {
 		s.authLogger.Infow("SSH key stored",
@@ -168,15 +168,15 @@ func (s *Server) DeleteSSHKey(c *echo.Context) error {
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownProject(c.Param("project"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if err := s.ctl.Store.DeleteSSHKey(r.Context(), id, c.Param("name")); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownSSHKey(c.Param("name"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	return c.NoContent(http.StatusNoContent)
 }

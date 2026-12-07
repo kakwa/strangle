@@ -61,6 +61,13 @@ type ServerConfig struct {
 	// configuration file's directory. Defaults to "workdir" next to
 	// server.yml.
 	Workdir string `yaml:"workdir,omitempty"`
+	// ProblemDocsURL is the base of the documentation that the API's
+	// problem (RFC 9457) error documents point at: every error the API
+	// answers with carries a type URL of the form
+	// <problem_docs_url>#<anchor> that describes the condition, so a
+	// client can de-reference the type of any error it receives. Defaults
+	// to the strangle repository's docs/010-problems.md.
+	ProblemDocsURL string `yaml:"problem_docs_url,omitempty"`
 	// AuthDisable forces UI authentication off, running the API open. Unless
 	// it is set, at least one login backend (auth.local.enabled,
 	// auth.ldap.enabled or auth.oauth2.enabled) must be enabled; without
@@ -465,6 +472,12 @@ func (s *ServerConfig) validate() error {
 	}
 	if err := parseSchedule(s.Schedule); err != nil {
 		return fmt.Errorf("server: schedule: %w", err)
+	}
+	if strings.TrimSpace(s.ProblemDocsURL) == "" {
+		s.ProblemDocsURL = "https://github.com/kakwa/strangle/blob/main/docs/010-problems.md"
+	}
+	if u, err := url.Parse(s.ProblemDocsURL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("server: problem_docs_url %q must be an http(s) URL", s.ProblemDocsURL)
 	}
 	if strings.TrimSpace(s.Database.DSN) == "" {
 		return errors.New("server: database.dsn is required")

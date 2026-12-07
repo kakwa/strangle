@@ -144,9 +144,9 @@ func run(cmd *cobra.Command, args []string) error {
 	// Git-backed projects are cloned into their configured path and pinned
 	// to their tracked ref. A failure is reported, not fatal: the project
 	// can be synced later through the project hook endpoint.
-	collMgr := project_manager.New(conf.Projects, apiLG.Desugar())
-	if collMgr.HasGit() {
-		if err := collMgr.InitialSync(ctx); err != nil {
+	projectMgr := project_manager.New(conf.Projects, apiLG.Desugar())
+	if projectMgr.HasGit() {
+		if err := projectMgr.InitialSync(ctx); err != nil {
 			apiLG.Errorw("project sync failed at startup", "error", err)
 		}
 	}
@@ -156,7 +156,7 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("resolve executable path: %w", err)
 	}
-	workerOpts, err := workerOptions(conf, collMgr.Projects(), lg)
+	workerOpts, err := workerOptions(conf, projectMgr.Projects(), lg)
 	if err != nil {
 		return err
 	}
@@ -212,7 +212,7 @@ func run(cmd *cobra.Command, args []string) error {
 	// source of truth for projects. Replace their database rows at startup
 	// so IDs, options and playbooks match the live configuration.
 	dctx, cancel = context.WithTimeout(ctx, 15*time.Second)
-	err = d.SyncProjects(dctx, collMgr.Projects())
+	err = d.SyncProjects(dctx, projectMgr.Projects())
 	cancel()
 	if err != nil {
 		return fail("failed to load projects into database: %w", err)
@@ -222,7 +222,7 @@ func run(cmd *cobra.Command, args []string) error {
 	// needs the store because trust decisions now live in the database, so it
 	// is built after the database and project sync. The master never dials,
 	// hence no signer provider.
-	multi, err := ssh.BuildMulti(collMgr.Projects(), nil, d)
+	multi, err := ssh.BuildMulti(projectMgr.Projects(), nil, d)
 	if err != nil {
 		return fail("failed to initialize SSH transport: %w", err)
 	}
@@ -232,7 +232,7 @@ func run(cmd *cobra.Command, args []string) error {
 	var users auth.UserStore = d.Users()
 	var tokens auth.TokenStore = d.Tokens()
 
-	apr := ansible_playbook_wrapper.NewAnsible(collMgr.Projects(), mgr, st, lg)
+	apr := ansible_playbook_wrapper.NewAnsible(projectMgr.Projects(), mgr, st, lg)
 
 	// Playbook runs flow through a postgres-backed River queue and a River
 	// client in this process dispatches them to the worker pool. The
@@ -244,11 +244,11 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fail("failed to initialize job queue: %w", err)
 	}
-	jobProvider, runScheduled := scheduleCallbacks(collMgr, st, jobQueue, lg)
+	jobProvider, runScheduled := scheduleCallbacks(projectMgr, st, jobQueue, lg)
 	sched := jobqueue.New(conf.Server.Schedule, jobProvider, runScheduled, lg)
 	var syncer project_manager.Syncer
-	if collMgr.HasGit() {
-		syncer = collMgr
+	if projectMgr.HasGit() {
+		syncer = projectMgr
 	}
 	// The controller macro groups the components the API talks to.
 	ctl := &controller.Controller{
@@ -318,9 +318,9 @@ func run(cmd *cobra.Command, args []string) error {
 	}()
 
 	retentionDone := housekeeping.Start(ctx,
-		housekeeping.NewRetention(st, conf.Server.Retention, collMgr.Projects, dbLG.Desugar()))
+		housekeeping.NewRetention(st, conf.Server.Retention, projectMgr.Projects, dbLG.Desugar()))
 	cleanupDone := housekeeping.Start(ctx,
-		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, collMgr.Projects, dbLG.Desugar()))
+		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, projectMgr.Projects, dbLG.Desugar()))
 	rotationDone := housekeeping.Start(ctx,
 		housekeeping.NewRotation(st, conf.Server.Rotation, dbLG.Desugar()))
 
@@ -376,10 +376,10 @@ func workerOptions(conf cfg.Config, projects []cfg.ProjectConfig, lg *zap.Logger
 // scheduleCallbacks returns the job provider and callback for the scheduler.
 // The provider reads the live project list on every reconcile: git-backed
 // projects gain (or change) their playbooks and schedules only after a sync.
-func scheduleCallbacks(collMgr *project_manager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) (func() []jobqueue.Job, func(context.Context, string, string) error) {
+func scheduleCallbacks(projectMgr *project_manager.Manager, st store.Store, jobQueue *jobqueue.Client, lg *zap.Logger) (func() []jobqueue.Job, func(context.Context, string, string) error) {
 	provider := func() []jobqueue.Job {
 		var jobs []jobqueue.Job
-		for _, t := range collMgr.Projects() {
+		for _, t := range projectMgr.Projects() {
 			for _, pb := range t.Playbooks {
 				jobs = append(jobs, jobqueue.Job{Project: t.Name, Playbook: pb.Name, Schedule: pb.Schedule})
 			}
@@ -490,8 +490,8 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// The worker shares the master's checkouts: resolve the playbooks of
 	// git-backed projects from disk so its SSH managers match what the
 	// master will dispatch. Reload does not touch git.
-	collMgr := project_manager.New(conf.Projects, workerBase)
-	if err := collMgr.Reload(); err != nil {
+	projectMgr := project_manager.New(conf.Projects, workerBase)
+	if err := projectMgr.Reload(); err != nil {
 		workerLG.Errorw("failed to fully resolve project for worker", "error", err)
 	}
 
@@ -528,12 +528,12 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	}
 
 	providers := map[string]ssh.SignerProvider{}
-	for _, t := range collMgr.Projects() {
+	for _, t := range projectMgr.Projects() {
 		for _, pb := range t.Playbooks {
 			providers[pb.SSHKey()] = ssh.NewStoredKeyProvider(keyStore, t.Name)
 		}
 	}
-	multi, err := ssh.BuildMulti(collMgr.Projects(), providers, keyStore)
+	multi, err := ssh.BuildMulti(projectMgr.Projects(), providers, keyStore)
 	if err != nil {
 		return fmt.Errorf("failed to initialize SSH transport: %w", err)
 	}

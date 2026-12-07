@@ -89,13 +89,13 @@ var _ = Describe("Plan", func() {
 		Expect(o.validate()).To(Succeed())
 		specs := plan(o)
 		seen := map[string]struct{}{}
-		for _, coll := range specs {
-			Expect(seen).NotTo(HaveKey(coll.Name), "duplicate project name %q in plan", coll.Name)
-			seen[coll.Name] = struct{}{}
-			Expect(len(coll.Playbooks)).To(BeNumerically(">=", o.PlaybooksMin))
-			Expect(len(coll.Playbooks)).To(BeNumerically("<=", o.PlaybooksMax))
-			Expect(len(coll.Hosts)).To(BeNumerically(">=", o.HostsMin))
-			Expect(len(coll.Hosts)).To(BeNumerically("<=", o.HostsMax))
+		for _, project := range specs {
+			Expect(seen).NotTo(HaveKey(project.Name), "duplicate project name %q in plan", project.Name)
+			seen[project.Name] = struct{}{}
+			Expect(len(project.Playbooks)).To(BeNumerically(">=", o.PlaybooksMin))
+			Expect(len(project.Playbooks)).To(BeNumerically("<=", o.PlaybooksMax))
+			Expect(len(project.Hosts)).To(BeNumerically(">=", o.HostsMin))
+			Expect(len(project.Hosts)).To(BeNumerically("<=", o.HostsMax))
 		}
 	})
 

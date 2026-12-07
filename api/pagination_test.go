@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 
+	"github.com/moogar0880/problems"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -73,8 +74,8 @@ var _ = Describe("paginate", func() {
 			if err == nil {
 				continue
 			}
-			se, ok := err.(*statusError)
-			Expect(ok && se.code == http.StatusBadRequest).To(BeTrue(),
+			p, ok := err.(*problems.Problem)
+			Expect(ok && p.Status == http.StatusBadRequest).To(BeTrue(),
 				"paginate(%s) error = %v, want status 400", project, err)
 		}
 	})

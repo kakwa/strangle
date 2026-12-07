@@ -66,27 +66,27 @@ func (d *DB) syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 	}
 	optionsB, playbooksB, settingsB := jsonBytes(options), jsonBytes(playbooks), jsonBytes(settings)
 
-	var coll Project
-	err := tx.Where("name = ?", t.Name).First(&coll).Error
+	var project Project
+	err := tx.Where("name = ?", t.Name).First(&project).Error
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		coll = Project{Name: t.Name, Path: t.Path, Options: optionsB,
+		project = Project{Name: t.Name, Path: t.Path, Options: optionsB,
 			Playbooks: playbooksB, Settings: settingsB, Schedule: t.Schedule,
 		}
-		if err := tx.Create(&coll).Error; err != nil {
+		if err := tx.Create(&project).Error; err != nil {
 			return fmt.Errorf("insert project %q: %w", t.Name, err)
 		}
 	case err != nil:
 		return err
 	default:
-		if err := tx.Model(&coll).Updates(map[string]any{
+		if err := tx.Model(&project).Updates(map[string]any{
 			"path": t.Path, "options": optionsB, "playbooks": playbooksB,
 			"settings": settingsB, "schedule": t.Schedule,
 		}).Error; err != nil {
 			return fmt.Errorf("update project %q: %w", t.Name, err)
 		}
 	}
-	return d.syncSSHKeys(tx, coll.ID, t.SSHKeys)
+	return d.syncSSHKeys(tx, project.ID, t.SSHKeys)
 }
 
 // deleteStaleProjects drops projects removed from the file, with their
@@ -96,11 +96,11 @@ func deleteStaleProjects(tx *gorm.DB, kept map[string]struct{}) error {
 	if err := tx.Find(&existing).Error; err != nil {
 		return err
 	}
-	for _, coll := range existing {
-		if _, ok := kept[coll.Name]; ok {
+	for _, project := range existing {
+		if _, ok := kept[project.Name]; ok {
 			continue
 		}
-		if err := deleteProject(tx, coll.ID); err != nil {
+		if err := deleteProject(tx, project.ID); err != nil {
 			return err
 		}
 	}
@@ -117,33 +117,33 @@ func deleteProject(tx *gorm.DB, id uint64) error {
 // ProjectName resolves a project ID to its name; it returns ErrNotFound when
 // no project has that ID.
 func (d *DB) ProjectName(ctx context.Context, projectID uint64) (string, error) {
-	var coll Project
+	var project Project
 	if err := d.gdb.WithContext(ctx).
 		Where("id = ?", projectID).
-		First(&coll).Error; err != nil {
+		First(&project).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", fmt.Errorf("project %d: %w", projectID, ErrNotFound)
 		}
 		return "", err
 	}
-	return coll.Name, nil
+	return project.Name, nil
 }
 
 // ensureProject returns the project ID for a run's project, creating a
 // placeholder project when a run arrives before the startup sync (as in
 // tests and for ad-hoc projects).
 func ensureProject(tx *gorm.DB, name string) (uint64, error) {
-	var coll Project
-	err := tx.Where("name = ?", name).First(&coll).Error
+	var project Project
+	err := tx.Where("name = ?", name).First(&project).Error
 	if err == nil {
-		return coll.ID, nil
+		return project.ID, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return 0, err
 	}
-	coll = Project{Name: name, Options: []byte("{}"), Playbooks: []byte("[]"), Settings: []byte("{}")}
-	if err := tx.Create(&coll).Error; err != nil {
+	project = Project{Name: name, Options: []byte("{}"), Playbooks: []byte("[]"), Settings: []byte("{}")}
+	if err := tx.Create(&project).Error; err != nil {
 		return 0, fmt.Errorf("insert project %q: %w", name, err)
 	}
-	return coll.ID, nil
+	return project.ID, nil
 }

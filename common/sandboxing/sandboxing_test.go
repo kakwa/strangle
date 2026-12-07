@@ -122,13 +122,13 @@ var _ = Describe("Landlock isolation", func() {
 		}
 
 		server := filepath.Join(root, "server.yml")
-		collCfg := filepath.Join(root, "project.yml")
-		for _, p := range []string{server, collCfg} {
+		projectCfg := filepath.Join(root, "project.yml")
+		for _, p := range []string{server, projectCfg} {
 			Expect(os.WriteFile(p, []byte(""), 0o600)).ToNot(HaveOccurred())
 		}
 		manifests, err := Build(cfg.SandboxConfig{Enabled: true}, []cfg.ProjectConfig{{
 			Name: "test", Path: project, WorkingDir: project,
-		}}, server, collCfg, "")
+		}}, server, projectCfg, "")
 		Expect(err).ToNot(HaveOccurred())
 		m := manifests["test"]
 		m.Rules = append(m.Rules, Rule{Path: scratch, Mode: ModeRW, Kind: KindDir, Refer: true, ResolveUnix: true})
@@ -240,11 +240,11 @@ var _ = Describe("Build", func() {
 
 	It("keeps the project read-only even when it is listed as writable", func() {
 		root := GinkgoT().TempDir()
-		collDir := filepath.Join(root, "project")
-		Expect(os.MkdirAll(collDir, 0o700)).ToNot(HaveOccurred())
-		keyFile := filepath.Join(collDir, "site.auto.json")
+		projectDir := filepath.Join(root, "project")
+		Expect(os.MkdirAll(projectDir, 0o700)).ToNot(HaveOccurred())
+		keyFile := filepath.Join(projectDir, "site.auto.json")
 		project := cfg.ProjectConfig{
-			Name: "home", Path: collDir, WorkingDir: collDir,
+			Name: "home", Path: projectDir, WorkingDir: projectDir,
 			Playbooks: []cfg.PlaybookConfig{{
 				Name: "site",
 				Options: cfg.PlaybookOptions{SSH: cfg.SSHConfig{
@@ -254,7 +254,7 @@ var _ = Describe("Build", func() {
 		}
 		manifests, err := Build(cfg.SandboxConfig{
 			Enabled:  true,
-			Writable: []string{collDir},
+			Writable: []string{projectDir},
 		}, []cfg.ProjectConfig{project}, filepath.Join(root, "server.yml"), filepath.Join(root, "project.yml"), "")
 		Expect(err).ToNot(HaveOccurred())
 		m := manifests["home"]
@@ -262,11 +262,11 @@ var _ = Describe("Build", func() {
 		_, err = os.Stat(keyFile)
 		Expect(os.IsNotExist(err)).To(BeTrue(), "legacy host-key file exists or stat failed: %v", err)
 		for _, r := range m.Rules {
-			if r.Path == collDir {
+			if r.Path == projectDir {
 				Expect(r.Mode).To(Equal(ModeRO))
 				continue
 			}
-			Expect(r.Mode == ModeRW && strings.HasPrefix(r.Path, collDir+string(filepath.Separator))).
+			Expect(r.Mode == ModeRW && strings.HasPrefix(r.Path, projectDir+string(filepath.Separator))).
 				To(BeFalse(), "unexpected writable path inside project: %q", r.Path)
 		}
 	})

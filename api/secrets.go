@@ -103,13 +103,13 @@ func (s *Server) ListSecrets(c *echo.Context) error {
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownProject(c.Param("project"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	secrets, err := s.ctl.Store.ListSecrets(r.Context(), id)
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	items := make([]secretInfo, 0, len(secrets))
 	for _, s := range secrets {
@@ -147,27 +147,27 @@ func (s *Server) GetSecret(c *echo.Context) error {
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownProject(c.Param("project"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	name := c.Param("name")
 	// Companion names are store internals: they are rejected before any
 	// lookup, whether or not the companion record exists.
 	if store.IsReservedName(name) {
-		return apiStatus(http.StatusBadRequest, fmt.Errorf("secret %q: %w", name, store.ErrReservedSecretName))
+		return errReservedSecretName(name)
 	}
 	// A vault-type secret has no stored value and no version metadata: the
 	// detail carries only its KV path, the value stays in Vault.
 	secret, err := s.ctl.Store.Secret(r.Context(), id, name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownSecret(name)
 		}
 		if errors.Is(err, store.ErrReservedSecretName) {
-			return apiStatus(http.StatusBadRequest, err)
+			return errReservedSecretName(name)
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if s.authLogger != nil {
 		s.authLogger.Infow("secret detail read",
@@ -181,12 +181,12 @@ func (s *Server) GetSecret(c *echo.Context) error {
 	_, versionUUID, err := s.ctl.Store.ReadSecret(r.Context(), id, name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownSecret(name)
 		}
 		if errors.Is(err, store.ErrReservedSecretName) {
-			return apiStatus(http.StatusBadRequest, err)
+			return errReservedSecretName(name)
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	return c.JSON(http.StatusOK, secretDetailResponse{
 		Name: name, Type: secret.Type, UUID: versionUUID, UpdatedAt: secret.UpdatedAt,
@@ -217,13 +217,13 @@ func (s *Server) CreateSecret(c *echo.Context) error {
 	}
 	var req secretCreateRequest
 	if err := c.Bind(&req); err != nil {
-		return apiStatus(http.StatusBadRequest, err)
+		return errInvalidRequest(err.Error())
 	}
 	if req.Name == "" {
-		return apiStatus(http.StatusBadRequest, errors.New("name is required"))
+		return errInvalidSecretName("name is required")
 	}
 	if !cfg.ValidSecretName(req.Name) {
-		return apiStatus(http.StatusBadRequest, errors.New("invalid secret name (use letters, digits, '.', '_' or '-')"))
+		return errInvalidSecretName("invalid secret name (use letters, digits, '.', '_' or '-')")
 	}
 	secretType := req.Type
 	switch secretType {
@@ -231,37 +231,37 @@ func (s *Server) CreateSecret(c *echo.Context) error {
 		secretType = store.SecretTypeInternal
 	case store.SecretTypeInternal, store.SecretTypeVault:
 	default:
-		return apiStatus(http.StatusBadRequest, fmt.Errorf("unknown secret type %q (use %q or %q)", req.Type, store.SecretTypeInternal, store.SecretTypeVault))
+		return errUnknownSecretType(req.Type)
 	}
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownProject(c.Param("project"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if secretType == store.SecretTypeVault {
 		// A vault secret stores only the KV path of its value: no value and
 		// no version management, the value itself lives in Vault.
 		if req.Value != "" {
-			return apiStatus(http.StatusBadRequest, errors.New("vault secrets must not store a value; set only the path"))
+			return errInvalidVaultSecret("vault secrets must not store a value; set only the path")
 		}
 		if req.Setting != nil {
-			return apiStatus(http.StatusBadRequest, errors.New("vault secrets are not version-managed; omit the setting"))
+			return errInvalidVaultSecret("vault secrets are not version-managed; omit the setting")
 		}
 		path, perr := validateKVPath(req.Path)
 		if perr != nil {
-			return apiStatus(http.StatusBadRequest, perr)
+			return errInvalidVaultSecret(perr.Error())
 		}
 		secret := store.SecretRecord{ProjectID: id, Name: req.Name, Type: secretType, Path: path}
 		if err := s.ctl.Store.AddSecret(r.Context(), secret); err != nil {
 			if errors.Is(err, store.ErrSecretExists) {
-				return apiStatus(http.StatusConflict, err)
+				return errConflict(err.Error())
 			}
 			if errors.Is(err, store.ErrReservedSecretName) {
-				return apiStatus(http.StatusBadRequest, err)
+				return errReservedSecretName(req.Name)
 			}
-			return apiStatus(http.StatusInternalServerError, err)
+			return errInternal(err)
 		}
 		if s.authLogger != nil {
 			s.authLogger.Infow("secret stored",
@@ -275,21 +275,21 @@ func (s *Server) CreateSecret(c *echo.Context) error {
 		// first value from the generator.
 		value, err = req.Setting.Generate()
 		if err != nil {
-			return apiStatus(http.StatusBadRequest, err)
+			return errInvalidRequest(err.Error())
 		}
 	}
 	if value == "" {
-		return apiStatus(http.StatusBadRequest, errors.New("value is required (or a setting that generates one)"))
+		return errInvalidRequest("value is required (or a setting that generates one)")
 	}
 	secret := store.SecretRecord{ProjectID: id, Name: req.Name, Value: value}
 	if err := s.ctl.Store.AddSecret(r.Context(), secret); err != nil {
 		if errors.Is(err, store.ErrSecretExists) {
-			return apiStatus(http.StatusConflict, err)
+			return errConflict(err.Error())
 		}
 		if errors.Is(err, store.ErrReservedSecretName) {
-			return apiStatus(http.StatusBadRequest, err)
+			return errReservedSecretName(req.Name)
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if req.Setting != nil {
 		// Version-manage the freshly stored secret; on failure the secret
@@ -333,23 +333,23 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 	}
 	var req secretCreateRequest
 	if err := c.Bind(&req); err != nil {
-		return apiStatus(http.StatusBadRequest, err)
+		return errInvalidRequest(err.Error())
 	}
 	if req.Value == "" && req.Path == "" {
-		return apiStatus(http.StatusBadRequest, errors.New("value (internal type) or path (vault type) is required"))
+		return errInvalidRequest("value (internal type) or path (vault type) is required")
 	}
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownProject(c.Param("project"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	name := c.Param("name")
 	// Companion names are store internals: they are rejected before any
 	// lookup, whether or not the companion record exists.
 	if store.IsReservedName(name) {
-		return apiStatus(http.StatusBadRequest, fmt.Errorf("secret %q: %w", name, store.ErrReservedSecretName))
+		return errReservedSecretName(name)
 	}
 	// The stored type decides what the update may change: a vault secret is
 	// externally managed in Vault, so only its path can change; an internal
@@ -357,30 +357,30 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 	secret, err := s.ctl.Store.Secret(r.Context(), id, name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownSecret(name)
 		}
 		if errors.Is(err, store.ErrReservedSecretName) {
-			return apiStatus(http.StatusBadRequest, err)
+			return errReservedSecretName(name)
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if secret.Type == store.SecretTypeVault {
 		if req.Value != "" {
-			return apiStatus(http.StatusBadRequest, store.ErrVaultSecretManagedExternally)
+			return errVaultSecretExternallyManaged()
 		}
 		if req.Path == "" {
-			return apiStatus(http.StatusBadRequest, errors.New("path is required to update a vault secret"))
+			return errInvalidVaultSecret("path is required to update a vault secret")
 		}
 		path, perr := validateKVPath(req.Path)
 		if perr != nil {
-			return apiStatus(http.StatusBadRequest, perr)
+			return errInvalidVaultSecret(perr.Error())
 		}
 		updated, uerr := s.ctl.Store.UpdateSecretPath(r.Context(), id, name, path)
 		if uerr != nil {
 			if errors.Is(uerr, store.ErrNotFound) {
-				return apiStatus(http.StatusNotFound, uerr)
+				return errUnknownSecret(name)
 			}
-			return apiStatus(http.StatusInternalServerError, uerr)
+			return errInternal(uerr)
 		}
 		if s.authLogger != nil {
 			s.authLogger.Infow("secret path updated",
@@ -389,7 +389,7 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 		return c.JSON(http.StatusOK, secretDetailResponse{Name: name, Type: secret.Type, Path: updated.Path})
 	}
 	if req.Path != "" {
-		return apiStatus(http.StatusBadRequest, errors.New("path can only be set on vault-type secrets"))
+		return errInvalidRequest("path can only be set on vault-type secrets")
 	}
 	// A versioned secret rotates through the versioned path: the supplied
 	// value replaces the current one, the old value becomes a previous
@@ -398,9 +398,9 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 	_, found, err := s.ctl.Store.SecretSetting(r.Context(), id, name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownSecret(name)
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if found {
 		res, err := s.ctl.Store.RotateSecret(r.Context(), id, name, store.RotateOptions{
@@ -408,9 +408,9 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 		})
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return apiStatus(http.StatusNotFound, err)
+				return errUnknownSecret(name)
 			}
-			return apiStatus(http.StatusInternalServerError, err)
+			return errInternal(err)
 		}
 		if s.authLogger != nil {
 			s.authLogger.Infow("secret rotated",
@@ -422,9 +422,9 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 	// managed — the value is simply replaced.
 	if _, err := s.ctl.Store.UpdateSecret(r.Context(), id, name, req.Value); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownSecret(name)
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if s.authLogger != nil {
 		s.authLogger.Infow("secret rotated",
@@ -465,26 +465,26 @@ func (s *Server) RotateSecret(c *echo.Context) error {
 	var req RotateSecretRequest
 	// An empty body is fine: the value is generated from the setting.
 	if err := c.Bind(&req); err != nil && !errors.Is(err, io.EOF) {
-		return apiStatus(http.StatusBadRequest, err)
+		return errInvalidRequest(err.Error())
 	}
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownProject(c.Param("project"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	// A rotation setting is required for generation-based rotation.
 	if _, found, err := s.ctl.Store.SecretSetting(r.Context(), id, c.Param("name")); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownSecret(c.Param("name"))
 		}
 		if errors.Is(err, store.ErrReservedSecretName) {
-			return apiStatus(http.StatusBadRequest, err)
+			return errReservedSecretName(c.Param("name"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	} else if !found {
-		return apiStatus(http.StatusBadRequest, store.ErrNoRotationSetting)
+		return errNoRotationSetting(c.Param("name"))
 	}
 	res, err := s.ctl.Store.RotateSecret(r.Context(), id, c.Param("name"), store.RotateOptions{
 		Value:     req.Value,
@@ -492,9 +492,9 @@ func (s *Server) RotateSecret(c *echo.Context) error {
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownSecret(c.Param("name"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if s.authLogger != nil {
 		s.authLogger.Infow("secret rotated",
@@ -528,18 +528,18 @@ func (s *Server) DeleteSecret(c *echo.Context) error {
 	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownProject(c.Param("project"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if err := s.ctl.Store.DeleteSecret(r.Context(), id, c.Param("name")); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownSecret(c.Param("name"))
 		}
 		if errors.Is(err, store.ErrReservedSecretName) {
-			return apiStatus(http.StatusBadRequest, err)
+			return errReservedSecretName(c.Param("name"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if s.authLogger != nil {
 		s.authLogger.Infow("secret removed",

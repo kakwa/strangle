@@ -49,33 +49,33 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	e.GET(apiPrefix+"/projects/:project", s.GetProject)
 
 	// --- project resources ----------------------------------------------
-	coll := e.Group(apiPrefix + "/projects/:project")
-	coll.GET("/hosts", s.ListHosts)
-	coll.GET("/playbooks", s.ProjectPlaybooks)
-	coll.GET("/playbooks/:playbook/files/:kind", s.PlaybookFile)
-	coll.GET("/runs", s.ProjectRuns)
-	coll.GET("/runs/:run", s.ProjectRun)
-	coll.POST("/hook", s.Hook, asHook(s))
-	coll.GET("/ssh-keys", s.ListSSHKeys)
-	coll.POST("/ssh-keys", s.CreateSSHKey, asSecretManager(s))
-	coll.DELETE("/ssh-keys/:name", s.DeleteSSHKey, asSecretManager(s))
-	coll.GET("/secrets", s.ListSecrets)
-	coll.POST("/secrets", s.CreateSecret, asSecretManager(s))
-	coll.GET("/secrets/:name", s.GetSecret)
-	coll.PUT("/secrets/:name", s.UpdateSecret, asSecretManager(s))
-	coll.POST("/secrets/:name/rotate", s.RotateSecret, asSecretManager(s))
-	coll.DELETE("/secrets/:name", s.DeleteSecret, asSecretManager(s))
+	project := e.Group(apiPrefix + "/projects/:project")
+	project.GET("/hosts", s.ListHosts)
+	project.GET("/playbooks", s.ProjectPlaybooks)
+	project.GET("/playbooks/:playbook/files/:kind", s.PlaybookFile)
+	project.GET("/runs", s.ProjectRuns)
+	project.GET("/runs/:run", s.ProjectRun)
+	project.POST("/hook", s.Hook, asHook(s))
+	project.GET("/ssh-keys", s.ListSSHKeys)
+	project.POST("/ssh-keys", s.CreateSSHKey, asSecretManager(s))
+	project.DELETE("/ssh-keys/:name", s.DeleteSSHKey, asSecretManager(s))
+	project.GET("/secrets", s.ListSecrets)
+	project.POST("/secrets", s.CreateSecret, asSecretManager(s))
+	project.GET("/secrets/:name", s.GetSecret)
+	project.PUT("/secrets/:name", s.UpdateSecret, asSecretManager(s))
+	project.POST("/secrets/:name/rotate", s.RotateSecret, asSecretManager(s))
+	project.DELETE("/secrets/:name", s.DeleteSecret, asSecretManager(s))
 	// The version ticker is project-scoped: the client ticks a version UUID
 	// it holds for this project. No role gate: any authenticated identity
 	// may tick, machine accounts included.
-	coll.POST("/secret-tickers/:uuid", s.TickSecret)
+	project.POST("/secret-tickers/:uuid", s.TickSecret)
 
 	// --- host key resources -------------------------------------------------
 	// Host keys are stored per project: the pending/rejected list and the
 	// approve/reject patch live on the project, not on a playbook.
 	host := e.Group(apiPrefix + "/projects/:project/hosts/:host")
 	host.PATCH("", s.PatchHost, asUser(s))
-	coll.GET("/hostkeys", s.ListHostKeys)
+	project.GET("/hostkeys", s.ListHostKeys)
 
 	// --- playbook-scoped run resources -------------------------------------
 	playbook := e.Group(apiPrefix + "/projects/:project/playbooks/:playbook")

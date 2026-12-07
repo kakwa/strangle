@@ -3,6 +3,7 @@ module github.com/kakwa/strangle
 go 1.27
 
 require (
+	github.com/evanphx/json-patch/v5 v5.9.11
 	github.com/go-git/go-git/v6 v6.0.0-beta.1
 	github.com/go-ldap/ldap/v3 v3.4.15
 	github.com/gokrazy/rsync v0.3.10
@@ -10,6 +11,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/labstack/echo/v5 v5.4.7
 	github.com/landlock-lsm/go-landlock v0.11.2
+	github.com/moogar0880/problems v1.0.1
 	github.com/onsi/ginkgo/v2 v2.34.0
 	github.com/onsi/gomega v1.44.0
 	github.com/openbao/openbao/api/v2 v2.7.1

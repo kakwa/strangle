@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -55,37 +56,36 @@ func (s *Server) TickSecret(c *echo.Context) error {
 	var req tickRequest
 	if err := c.Bind(&req); err != nil {
 		if !errors.Is(err, io.EOF) {
-			return apiStatus(http.StatusBadRequest, err)
+			return errInvalidRequest(err.Error())
 		}
 		// An empty body is fine; the client is required either way.
 	}
 	if req.Client == "" {
-		return apiStatus(http.StatusBadRequest, errors.New("client is required"))
+		return errInvalidRequest("client is required")
 	}
 	projectID, name, err := s.ctl.Store.VersionOf(r.Context(), versionUUID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownSecret(fmt.Sprintf("unknown secret version %q", versionUUID))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	owner, err := s.ctl.Store.ProjectName(r.Context(), projectID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownSecret(fmt.Sprintf("unknown secret version %q for project %q", versionUUID, project.Name))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	if owner != project.Name {
-		return apiStatus(http.StatusNotFound,
-			errors.New("unknown UUID for this project"))
+		return errUnknownSecret(fmt.Sprintf("unknown secret version %q for project %q", versionUUID, project.Name))
 	}
 	res, err := s.ctl.Store.Tick(r.Context(), versionUUID, req.Client)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownSecret(fmt.Sprintf("unknown secret version %q", versionUUID))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	switch res.Status {
 	case store.TickCurrent:
@@ -104,5 +104,5 @@ func (s *Server) TickSecret(c *echo.Context) error {
 	case store.TickRetired:
 		return c.JSON(http.StatusGone, tickRetiredResponse{Current: res.Current})
 	}
-	return apiStatus(http.StatusInternalServerError, errors.New("unexpected tick status"))
+	return errInternal(errors.New("unexpected tick status"))
 }

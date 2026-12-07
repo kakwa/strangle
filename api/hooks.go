@@ -52,34 +52,34 @@ func (s *Server) hookOK(r *http.Request) bool {
 func (s *Server) Hook(c *echo.Context) error {
 	r := c.Request()
 	if s.ctl.Syncer == nil {
-		return apiStatus(http.StatusNotFound, errors.New("no git-backed project is configured"))
+		return errNoGitSyncConfigured()
 	}
 	if !s.hookOK(r) {
-		return apiStatus(http.StatusUnauthorized, errors.New("missing or invalid session or bearer token"))
+		return errNotAuthenticated()
 	}
 	if _, err := s.requireProject(c); err != nil {
 		return err
 	}
 	var req syncRequest
 	if err := c.Bind(&req); err != nil {
-		return apiStatus(http.StatusBadRequest, err)
+		return errInvalidRequest(err.Error())
 	}
-	coll := c.Param("project")
-	rev, changed, err := s.ctl.Syncer.Sync(r.Context(), coll, req.Branch)
+	project := c.Param("project")
+	rev, changed, err := s.ctl.Syncer.Sync(r.Context(), project, req.Branch)
 	if err != nil {
 		switch {
 		case errors.Is(err, project_manager.ErrUnknownTarget):
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownProject(project)
 		case errors.Is(err, project_manager.ErrNotGit):
-			return apiStatus(http.StatusBadRequest, err)
+			return errInvalidRequest(err.Error())
 		default:
-			return apiStatus(http.StatusBadGateway, err)
+			return errBadGateway(err)
 		}
 	}
 	if s.ctl.Applier != nil {
 		s.ctl.Applier.UpdateProjects(s.ctl.Syncer.Projects())
 	}
-	return c.JSON(http.StatusOK, syncResponse{Project: coll, Rev: rev, Changed: changed})
+	return c.JSON(http.StatusOK, syncResponse{Project: project, Rev: rev, Changed: changed})
 }
 
 // hookPath reports whether r is the project hook route. The static

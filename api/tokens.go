@@ -50,13 +50,13 @@ func tokenOwner(r *http.Request) string {
 // @Router  /api/v1/tokens [get]
 func (s *Server) ListTokens(c *echo.Context) error {
 	if s.authn.Tokens == nil {
-		return apiStatus(http.StatusServiceUnavailable, errors.New("token storage is not configured"))
+		return errTokenStorageNotConfigured()
 	}
 	r := c.Request()
 	owner := tokenOwner(r)
 	tokens, err := s.authn.Tokens.List(r.Context(), owner)
 	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	page, err := paginate(r, tokens, defaultListLimit,
 		func(t *auth.Token) cursorKey { return stringKey(t.Name) })
@@ -84,20 +84,20 @@ func (s *Server) ListTokens(c *echo.Context) error {
 // @Router  /api/v1/tokens [post]
 func (s *Server) CreateToken(c *echo.Context) error {
 	if s.authn.Tokens == nil {
-		return apiStatus(http.StatusServiceUnavailable, errors.New("token storage is not configured"))
+		return errTokenStorageNotConfigured()
 	}
 	r := c.Request()
 	owner := tokenOwner(r)
 	var req tokenCreateRequest
 	if err := c.Bind(&req); err != nil {
-		return apiStatus(http.StatusBadRequest, err)
+		return errInvalidRequest(err.Error())
 	}
 	raw, tok, err := s.authn.Tokens.Create(r.Context(), owner, req.Name, durationHours(req.TTLHours))
 	if err != nil {
 		if strings.Contains(err.Error(), "already exists") {
-			return apiStatus(http.StatusConflict, err)
+			return errConflict(err.Error())
 		}
-		return apiStatus(http.StatusBadRequest, err)
+		return errInvalidRequest(err.Error())
 	}
 	if s.authLogger != nil {
 		s.authLogger.Infow("API token created",
@@ -123,15 +123,15 @@ func (s *Server) CreateToken(c *echo.Context) error {
 // @Router  /api/v1/tokens/{name} [delete]
 func (s *Server) DeleteToken(c *echo.Context) error {
 	if s.authn.Tokens == nil {
-		return apiStatus(http.StatusServiceUnavailable, errors.New("token storage is not configured"))
+		return errTokenStorageNotConfigured()
 	}
 	r := c.Request()
 	owner := tokenOwner(r)
 	if err := s.authn.Tokens.Remove(r.Context(), owner, c.Param("name")); err != nil {
 		if errors.Is(err, auth.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
+			return errUnknownToken(c.Param("name"))
 		}
-		return apiStatus(http.StatusInternalServerError, err)
+		return errInternal(err)
 	}
 	return c.NoContent(http.StatusNoContent)
 }
