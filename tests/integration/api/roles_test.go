@@ -115,11 +115,11 @@ var _ = Describe("Role Settings Route Gating", func() {
 		})
 	}
 
-	It("names both admitted roles in the hook gate's 403", func() {
+	It("names the admitted roles in the hook gate's 403", func() {
 		carol := map[string]string{"Cookie": cookies["carol"].String()}
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/hook", `{}`, carol)
 		Expect(rec.Code).To(Equal(http.StatusForbidden))
-		Expect(rec.Body.String()).To(ContainSubstring("user or machine"))
+		Expect(rec.Body.String()).To(ContainSubstring("user, secret-manager, admin or machine"))
 	})
 
 	It("lets machine read, and reach the ticker and sync hook", func() {

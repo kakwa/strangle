@@ -27,14 +27,14 @@ type Server struct {
 	ctl        *controller.Controller
 	authn      *Authenticator
 	e          *echo.Echo
-	sessions   *auth.Sessions
+	sessions   auth.SessionStore
 	authOn     bool
 	authToken  string
 	logger     *zap.SugaredLogger
 	authLogger *zap.SugaredLogger
 }
 
-// Instanciate a server object with its deps
+// Instantiate a server object with its deps
 // Server needs to be initialized (Routes(), etc) and started separately
 func New(serverCfg *cfg.ServerConfig, ctl *controller.Controller, authn *Authenticator, logger *zap.Logger) *Server {
 	if ctl == nil {

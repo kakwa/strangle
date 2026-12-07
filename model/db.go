@@ -65,7 +65,7 @@ func queryLoggerFor(conf openConfig) gormlogger.Interface {
 	if conf.queryLogger == nil {
 		return gormlogger.Default.LogMode(gormlogger.Silent)
 	}
-	return newZapGormLogger(conf.queryLogger)
+	return logging.NewGormLogger(conf.queryLogger)
 }
 
 // Connection retry tuning for Open. A transient database outage (for example
@@ -135,7 +135,7 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	// trust decisions and run history with it.
 	if err := gdb.WithContext(ctx).AutoMigrate(
 		&UserRecord{}, &Project{}, &Host{},
-		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{},
+		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &SessionRecord{},
 		&SSHKeyRecord{}, &HostKeyRecord{}, &SecretRecord{}, &SecretVersionIndex{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)

@@ -1,15 +1,15 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"sync"
 	"time"
 )
 
-// SessionTTL is how long a UI session stays valid after it is created (and
-// after every request, since tokens are re-issued on login only).
+// SessionTTL is how long a UI session stays valid after it is created.
 const SessionTTL = 12 * time.Hour
 
 // Session is one authenticated UI login. Role is resolved from the
@@ -21,79 +21,33 @@ type Session struct {
 	Expires  time.Time
 }
 
-// Sessions is an in-memory session table for the lifetime of the master
-// process. Sessions do not survive a restart.
-type Sessions struct {
-	mu    sync.RWMutex
-	items map[string]*Session
-	now   func() time.Time
-	ttl   time.Duration
+// SessionStore stores UI sessions. Implementations must be safe for
+// concurrent use and must never store or return the raw session token value.
+// The production implementation is store.SessionStore on the sessions table.
+type SessionStore interface {
+	// Create stores a new session for username with the given role and
+	// returns its random token (shown once to the caller, stored only as a hash).
+	Create(ctx context.Context, username string, role Role) (string, error)
+	// Lookup returns the session for raw token, or ErrNotFound if the token
+	// is unknown or expired.
+	Lookup(ctx context.Context, raw string) (*Session, error)
+	// Destroy removes the session for raw token. Unknown tokens are ignored.
+	Destroy(ctx context.Context, raw string) error
+	Close() error
 }
 
-// NewSessions returns an empty session table with the default 12h TTL.
-func NewSessions() *Sessions {
-	return &Sessions{
-		items: make(map[string]*Session),
-		now:   time.Now,
-		ttl:   SessionTTL,
-	}
+// SessionKey is the stored form of a raw session token: its SHA-256 hex digest.
+// Stores keep only the key, never the raw value.
+func SessionKey(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
 }
 
-// Create stores a new session for username with the given role and returns
-// its random token.
-func (s *Sessions) Create(username string, role Role) string {
-	token := randomToken()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.items[token] = &Session{Username: username, Role: role, Expires: s.now().Add(s.ttl)}
-	s.pruneLocked()
-	return token
-}
-
-// Lookup returns the session for token, or nil if the token is unknown or
-// expired. Expired entries are removed on lookup.
-func (s *Sessions) Lookup(token string) *Session {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	sess, ok := s.items[token]
-	if !ok {
-		return nil
-	}
-	if s.now().After(sess.Expires) {
-		delete(s.items, token)
-		return nil
-	}
-	return sess
-}
-
-// Destroy removes token. Unknown tokens are ignored.
-func (s *Sessions) Destroy(token string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.items, token)
-}
-
-// Len returns the number of live (non-expired) sessions.
-func (s *Sessions) Len() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked()
-	return len(s.items)
-}
-
-func (s *Sessions) pruneLocked() {
-	now := s.now()
-	for tok, sess := range s.items {
-		if now.After(sess.Expires) {
-			delete(s.items, tok)
-		}
-	}
-}
-
-func randomToken() string {
+// NewSessionToken returns a fresh raw session token.
+func NewSessionToken() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		panic(fmt.Sprintf("auth: crypto/rand: %v", err))
+		return "", fmt.Errorf("auth: generate session token: %w", err)
 	}
-	return hex.EncodeToString(b)
+	return hex.EncodeToString(b), nil
 }

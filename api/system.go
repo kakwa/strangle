@@ -94,7 +94,10 @@ func (s *Server) Login(c *echo.Context) error {
 	// The role is fixed for the lifetime of the session; a role reassignment
 	// takes effect at the next login.
 	role := s.resolveRole(user.Name, nil)
-	token := s.sessions.Create(user.Name, role)
+	token, err := s.sessions.Create(c.Request().Context(), user.Name, role)
+	if err != nil {
+		return errInternal(err)
+	}
 	setSessionCookie(c, token)
 	if s.authLogger != nil {
 		s.authLogger.Infow("user logged in", "username", user.Name, "role", role)
@@ -133,7 +136,10 @@ func (s *Server) LoginLDAP(c *echo.Context) error {
 		return errInvalidCredentials()
 	}
 	role := s.resolveRole(id.Name, id.Groups)
-	token := s.sessions.Create(id.Name, role)
+	token, err := s.sessions.Create(c.Request().Context(), id.Name, role)
+	if err != nil {
+		return errInternal(err)
+	}
 	setSessionCookie(c, token)
 	if s.authLogger != nil {
 		s.authLogger.Infow("user logged in via ldap", "username", id.Name, "role", role)
@@ -194,7 +200,10 @@ func (s *Server) LoginOAuth2Callback(c *echo.Context) error {
 		return nil
 	}
 	role := s.resolveRole(id.Name, id.Groups)
-	token := s.sessions.Create(id.Name, role)
+	token, err := s.sessions.Create(c.Request().Context(), id.Name, role)
+	if err != nil {
+		return errInternal(err)
+	}
 	setSessionCookie(c, token)
 	if s.authLogger != nil {
 		s.authLogger.Infow("user logged in via oauth2", "username", id.Name, "role", role)
@@ -212,8 +221,8 @@ func (s *Server) LoginOAuth2Callback(c *echo.Context) error {
 // @Success 200 {object} statusResponse "Logged out"
 // @Router  /api/v1/logout [post]
 func (s *Server) Logout(c *echo.Context) error {
-	if c, err := c.Request().Cookie(SessionCookie); err == nil && s.sessions != nil {
-		s.sessions.Destroy(c.Value)
+	if ck, err := c.Request().Cookie(SessionCookie); err == nil && s.sessions != nil {
+		_ = s.sessions.Destroy(c.Request().Context(), ck.Value)
 	}
 	// The delete cookie must repeat the original attributes for the browser
 	// to match it.

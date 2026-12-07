@@ -12,15 +12,16 @@ import (
 
 // Authenticator holds the authentication dependencies the server talks to.
 // Every field may be nil when the corresponding feature is off: Users when
-// there is no account store, Tokens when no user API tokens are kept, Roles
-// when every identity resolves to admin, and LDAP or OAuth2 when that login
-// backend is not configured.
+// there is no account store, Tokens when no user API tokens are kept, Sessions
+// when session login is not used, Roles when every identity resolves to admin,
+// and LDAP or OAuth2 when that login backend is not configured.
 type Authenticator struct {
-	Users  auth.UserStore
-	Tokens auth.TokenStore
-	Roles  *auth.RoleSettings
-	LDAP   *auth.LDAPClient
-	OAuth2 *auth.OAuth2Client
+	Users    auth.UserStore
+	Tokens   auth.TokenStore
+	Sessions auth.SessionStore
+	Roles    *auth.RoleSettings
+	LDAP     *auth.LDAPClient
+	OAuth2   *auth.OAuth2Client
 }
 
 // Auth is the identity resolved for one request by the server's auth
@@ -34,11 +35,6 @@ type Auth struct {
 }
 
 type authKey struct{}
-
-// WithAuth attaches the resolved identity to a request context.
-func WithAuth(ctx context.Context, a Auth) context.Context {
-	return context.WithValue(ctx, authKey{}, a)
-}
 
 // FromRequest returns the identity attached by the auth middleware. The zero
 // value is returned when the middleware did not run (unit tests calling a
@@ -70,7 +66,7 @@ func (s *Server) initAuth() {
 	if s.sessions != nil {
 		return
 	}
-	s.sessions = auth.NewSessions()
+	s.sessions = s.authn.Sessions
 	local := s.cfg.Auth.Local.Enabled
 	if !local && !s.cfg.Auth.LDAP.Enabled && !s.cfg.Auth.OAuth2.Enabled {
 		s.authLogger.Fatalw("no authentication backend enabled",
@@ -119,34 +115,6 @@ func (s *Server) resolveAuth(r *http.Request) Auth {
 	return a
 }
 
-// authOpen lists the API endpoints reachable without a session.
-func (s *Server) authOpen(r *http.Request) bool {
-	// API docs are public but have no versioned alias beyond the spec itself.
-	// Swagger UI assets live under /api/docs/ and must be public too.
-	if r.Method == http.MethodGet && (r.URL.Path == "/api/docs" ||
-		strings.HasPrefix(r.URL.Path, "/api/docs/") ||
-		r.URL.Path == apiPrefix+"/openapi.json") {
-		return true
-	}
-	switch {
-	case r.Method == http.MethodGet && r.URL.Path == apiPrefix+"/health":
-		return true
-	case r.Method == http.MethodPost && r.URL.Path == apiPrefix+"/login":
-		return true
-	case r.Method == http.MethodPost && r.URL.Path == apiPrefix+"/login/ldap":
-		return true
-	case r.Method == http.MethodGet && r.URL.Path == apiPrefix+"/login/oauth2":
-		return true
-	case r.Method == http.MethodGet && r.URL.Path == apiPrefix+"/login/oauth2/callback":
-		return true
-	case r.Method == http.MethodPost && r.URL.Path == apiPrefix+"/logout":
-		return true
-	case r.Method == http.MethodGet && r.URL.Path == apiPrefix+"/me":
-		return true
-	}
-	return false
-}
-
 // sessionFrom resolves the session carried by the request cookie, if any.
 func (s *Server) sessionFrom(r *http.Request) (*auth.Session, bool) {
 	if s.sessions == nil {
@@ -156,8 +124,8 @@ func (s *Server) sessionFrom(r *http.Request) (*auth.Session, bool) {
 	if err != nil || c.Value == "" {
 		return nil, false
 	}
-	sess := s.sessions.Lookup(c.Value)
-	if sess == nil {
+	sess, err := s.sessions.Lookup(r.Context(), c.Value)
+	if err != nil || sess == nil {
 		return nil, false
 	}
 	return sess, true
@@ -190,57 +158,72 @@ func (s *Server) bearerTokenOK(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(token), []byte(s.authToken)) == 1
 }
 
-// authMiddleware resolves credentials once per request and rejects API
-// requests which need a user when none was found. Handlers read the resolved
-// identity through FromRequest.
+// authMiddleware resolves the identity once per request and attaches it to
+// the request context; handlers read it through FromRequest. Whether a
+// request is admitted is decided per route by the route table, not here.
 func (s *Server) authMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		r := c.Request()
 		a := s.resolveAuth(r)
-		r = r.WithContext(WithAuth(r.Context(), a))
-		c.SetRequest(r)
+		c.SetRequest(r.WithContext(context.WithValue(r.Context(), authKey{}, a)))
+		return next(c)
+	}
+}
 
-		if s.authOn && strings.HasPrefix(r.URL.Path, "/api/") &&
-			a.User == "" && !s.authOpen(r) && !s.hookOK(r) {
+// requireAuth rejects requests without a session user; the route table
+// applies it to every route that is not open.
+func (s *Server) requireAuth(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		if s.authOn && FromRequest(c.Request()).User == "" {
 			return errNotAuthenticated()
 		}
 		return next(c)
 	}
 }
 
-// requireRoleAny returns route-level middleware that admits the request when
-// the resolved identity's role is at least min, or exactly one of the extra
-// roles. The static machine token bypasses the gate: it is a configured
-// machine credential with operator standing, the same as before roles existed.
-// The extras exist for roles outside the rank order that a single route should
-// admit on top of a tier — the sync hook accepts the machine role, which sits
-// below user and must not reach the other user-gated routes.
-func requireRoleAny(min auth.Role, extra ...auth.Role) func(*Server) echo.MiddlewareFunc {
-	return func(s *Server) echo.MiddlewareFunc {
-		return func(next echo.HandlerFunc) echo.HandlerFunc {
-			return func(c *echo.Context) error {
-				id := FromRequest(c.Request())
-				if !id.StaticToken && !id.Role.AtLeast(min) {
-					for _, e := range extra {
-						if id.Role == e {
-							return next(c)
-						}
+// requireIdentity admits requests carrying a session or the static machine
+// token; the route table applies it to the hook route, which machine
+// accounts may reach without a session.
+func (s *Server) requireIdentity(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		id := FromRequest(c.Request())
+		if s.authOn && id.User == "" && !id.StaticToken {
+			return errNotAuthenticated()
+		}
+		return next(c)
+	}
+}
+
+// requireRole returns route-level middleware that admits the request when
+// the resolved identity's role is one of roles. The static machine token
+// bypasses the gate: it is a configured machine credential with operator
+// standing.
+func requireRole(roles ...auth.Role) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			id := FromRequest(c.Request())
+			if !id.StaticToken {
+				for _, r := range roles {
+					if id.Role == r {
+						return next(c)
 					}
-					return errInsufficientRole(roleNames(min, extra))
 				}
-				return next(c)
+				return errInsufficientRole(roleNames(roles))
 			}
+			return next(c)
 		}
 	}
 }
 
-// roleNames renders the admission set of a gate as "a or b" for the 403
+// roleNames renders the admitted roles of a gate as "a, b or c" for the 403
 // body.
-func roleNames(min auth.Role, extra []auth.Role) string {
-	names := make([]string, 0, len(extra)+1)
-	names = append(names, string(min))
-	for _, e := range extra {
-		names = append(names, string(e))
+func roleNames(roles []auth.Role) string {
+	if len(roles) == 0 {
+		return "any"
+	}
+	names := make([]string, len(roles))
+	for i, r := range roles {
+		names[i] = string(r)
 	}
 	if len(names) == 1 {
 		return names[0]

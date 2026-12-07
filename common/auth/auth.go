@@ -1,10 +1,10 @@
 // Package auth implements local UI authentication: argon2id password
-// hashing, store interfaces backed by PostgreSQL and in-memory server-side
-// sessions.
+// hashing and store interfaces backed by the database.
 //
 // Users are provisioned out of band (the `strangle-server user` subcommand),
-// not through the API. Sessions live in the master process only, so they do
-// not survive a restart: the UI asks for a login again afterwards.
+// not through the API. Sessions are stored in the database (only a hash of the
+// session token is persisted), so they survive a process restart until they
+// expire.
 package auth
 
 import (

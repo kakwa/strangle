@@ -3,7 +3,6 @@ package auth
 import (
 	"strings"
 	"testing"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -47,64 +46,24 @@ var _ = Describe("Password hashing", func() {
 	})
 })
 
-var _ = Describe("Sessions", func() {
-	It("creates a token that resolves to the user, role and length", func() {
-		s := NewSessions()
-		tok := s.Create("alice", RoleUser)
-		Expect(tok).ToNot(BeEmpty())
-		sess := s.Lookup(tok)
-		Expect(sess).ToNot(BeNil())
-		Expect(sess.Username).To(Equal("alice"))
-		Expect(sess.Role).To(Equal(RoleUser))
-		Expect(s.Len()).To(Equal(1))
-	})
-
-	It("returns nil for an unknown token", func() {
-		s := NewSessions()
-		Expect(s.Lookup("nope")).To(BeNil())
-	})
-
-	It("removes a token on destroy and ignores unknown tokens", func() {
-		s := NewSessions()
-		tok := s.Create("alice", RoleUser)
-		s.Destroy(tok)
-		Expect(s.Lookup(tok)).To(BeNil())
-		s.Destroy("nope") // must not panic
-	})
-
-	It("keeps two tokens independent", func() {
-		s := NewSessions()
-		a, b := s.Create("a", RoleUser), s.Create("b", RoleViewer)
-		s.Destroy(a)
-		Expect(s.Lookup(a)).To(BeNil())
-		Expect(s.Lookup(b)).ToNot(BeNil())
-		Expect(s.Len()).To(Equal(1))
-	})
-
-	It("expires a session once its TTL elapses", func() {
-		s := NewSessions()
-		s.ttl = time.Minute
-		var now time.Time
-		s.now = func() time.Time { return now }
-
-		tok := s.Create("alice", RoleAdmin)
-
-		now = now.Add(30 * time.Second)
-		Expect(s.Lookup(tok)).ToNot(BeNil())
-
-		now = now.Add(31 * time.Second)
-		Expect(s.Lookup(tok)).To(BeNil())
-		Expect(s.Len()).To(Equal(0))
+var _ = Describe("Session tokens", func() {
+	It("creates a token hash that is stable and not the raw value", func() {
+		raw, err := NewSessionToken()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(raw).To(HaveLen(64))
+		Expect(SessionKey(raw)).ToNot(Equal(raw))
+		Expect(SessionKey(raw)).To(Equal(SessionKey(raw)))
+		Expect(SessionKey("other")).ToNot(Equal(SessionKey(raw)))
 	})
 
 	It("issues 64-hex-char tokens that are all unique", func() {
-		s := NewSessions()
 		seen := map[string]bool{}
 		for i := 0; i < 100; i++ {
-			tok := s.Create("u", RoleUser)
-			Expect(len(tok)).To(Equal(64))
-			Expect(seen[tok]).To(BeFalse())
-			seen[tok] = true
+			raw, err := NewSessionToken()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(len(raw)).To(Equal(64))
+			Expect(seen[raw]).To(BeFalse())
+			seen[raw] = true
 		}
 	})
 })

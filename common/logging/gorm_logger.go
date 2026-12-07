@@ -1,4 +1,4 @@
-package store
+package logging
 
 import (
 	"context"
@@ -16,44 +16,44 @@ import (
 // level, mirroring the threshold gorm's own logger uses for slow SQL.
 const slowQueryThreshold = 200 * time.Millisecond
 
-// zapGormLogger adapts a zap logger to gorm's logging interface so SQL
-// statements and errors are emitted as structured entries. The verbosity is
-// controlled by the level the zap logger was built with (see the
-// database_logs configuration block): debug logs every statement, while warn
-// and above log only errors and slow queries.
-type zapGormLogger struct {
+// GormLogger adapts a zap logger to gorm's logging interface so SQL statements
+// and errors are emitted as structured entries. The verbosity is controlled by
+// the level the zap logger was built with (see the database_logs configuration
+// block): debug logs every statement, while warn and above log only errors and
+// slow queries.
+type GormLogger struct {
 	logger *zap.Logger
 }
 
-// newZapGormLogger returns a gorm logger backed by lg. A nil logger yields a
+// NewGormLogger returns a gorm logger backed by lg. A nil logger yields a
 // logger that discards everything, matching gorm's silent mode.
-func newZapGormLogger(lg *zap.Logger) *zapGormLogger {
+func NewGormLogger(lg *zap.Logger) *GormLogger {
 	if lg == nil {
 		lg = zap.NewNop()
 	}
-	return &zapGormLogger{logger: lg}
+	return &GormLogger{logger: lg}
 }
 
 // LogMode is a no-op: the level is fixed when the zap logger is built, so the
 // mode gorm asks for is ignored.
-func (l *zapGormLogger) LogMode(gormlogger.LogLevel) gormlogger.Interface { return l }
+func (l *GormLogger) LogMode(gormlogger.LogLevel) gormlogger.Interface { return l }
 
-func (l *zapGormLogger) Info(ctx context.Context, msg string, data ...interface{}) {
+func (l *GormLogger) Info(ctx context.Context, msg string, data ...interface{}) {
 	l.log(zap.InfoLevel, msg, data...)
 }
 
-func (l *zapGormLogger) Warn(ctx context.Context, msg string, data ...interface{}) {
+func (l *GormLogger) Warn(ctx context.Context, msg string, data ...interface{}) {
 	l.log(zap.WarnLevel, msg, data...)
 }
 
-func (l *zapGormLogger) Error(ctx context.Context, msg string, data ...interface{}) {
+func (l *GormLogger) Error(ctx context.Context, msg string, data ...interface{}) {
 	l.log(zap.ErrorLevel, msg, data...)
 }
 
 // log forwards one of gorm's Info/Warn/Error calls to zap. Gorm passes its
 // context values positionally, so they are folded into the message rather than
 // treated as key/value fields.
-func (l *zapGormLogger) log(level zapcore.Level, msg string, data ...interface{}) {
+func (l *GormLogger) log(level zapcore.Level, msg string, data ...interface{}) {
 	if !l.logger.Core().Enabled(level) {
 		return
 	}
@@ -68,7 +68,7 @@ func (l *zapGormLogger) log(level zapcore.Level, msg string, data ...interface{}
 // "record not found") are logged at error, slow statements at warn, and the
 // rest at debug so they only appear when the configured level is debug. The
 // statement is only fetched when it will actually be logged.
-func (l *zapGormLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
+func (l *GormLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
 	elapsed := time.Since(begin)
 	switch {
 	case err != nil && !errors.Is(err, gorm.ErrRecordNotFound):

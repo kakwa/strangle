@@ -231,6 +231,7 @@ func run(cmd *cobra.Command, args []string) error {
 	var st store.Store = d
 	var users auth.UserStore = d.Users()
 	var tokens auth.TokenStore = d.Tokens()
+	var sessions auth.SessionStore = d.Sessions()
 
 	apr := ansible_playbook_wrapper.NewAnsible(projectMgr.Projects(), mgr, st, lg)
 
@@ -265,8 +266,9 @@ func run(cmd *cobra.Command, args []string) error {
 	// the LDAP and OAuth2 clients are only built when their blocks are
 	// enabled.
 	authn := &api.Authenticator{
-		Users:  users,
-		Tokens: tokens,
+		Users:    users,
+		Tokens:   tokens,
+		Sessions: sessions,
 	}
 	if conf.Server.Auth.Roles.Enabled() {
 		rs, rerr := auth.NewRoleSettings(conf.Server.Auth.Roles.Default, conf.Server.Auth.Roles.Users, conf.Server.Auth.Roles.Groups)
