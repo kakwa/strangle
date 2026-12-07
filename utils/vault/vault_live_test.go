@@ -13,8 +13,8 @@ import (
 	"os"
 	"sync"
 
-	"github.com/kakwa/strangle/utils/vault"
 	"github.com/kakwa/strangle/tests/testutil"
+	"github.com/kakwa/strangle/utils/vault"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )

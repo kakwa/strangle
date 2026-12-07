@@ -18,7 +18,7 @@ SWAG := $(GO) tool swag
 # Search dirs are listed explicitly: with Go packages under api/, controller/,
 # model/, config/, auth/, utils/ and cmd/, swag would see duplicate type names when
 # starting from the repository root and generate mangled schema names.
-SWAG_ARGS := init --v3.1 -g openapi_general.go -d ./api,./controller,./model,./config,./common,./cmd,./tests -o ./api/docs --parseDependency
+SWAG_ARGS := init --v3.1 -g openapi_general.go -d ./api,./controller,./model,./config,./auth,./utils,./cmd,./tests -o ./api/docs --parseDependency
 LINT := $(GO) tool golangci-lint
 VULN := $(GO) tool govulncheck
 GINKGO := $(GO) tool ginkgo
