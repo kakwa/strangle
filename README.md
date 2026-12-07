@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/kakwa/strangle/actions/workflows/ci.yml/badge.svg)](https://github.com/kakwa/strangle/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/kakwa/strangle/branch/main/graph/badge.svg)](https://codecov.io/gh/kakwa/strangle)
-<img src="assets/strangle_logo.svg" alt="Strangle logo" width="160" align="right" /> 
+<img src="ui/public/assets/strangle_logo.svg" alt="Strangle logo" width="160" align="right" /> 
 
 Strangle is an Ansible control server that keeps your infrastructure in sync with your playbooks.
 
