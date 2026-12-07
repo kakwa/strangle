@@ -36,6 +36,14 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	e.GET(apiPrefix+"/me", s.Me)
 	// GET /api/v1/openapi.json is registered with the docs routes in api.go.
 
+	// --- API tokens --------------------------------------------------------
+	// Tokens are global credentials of their owner: they work against every
+	// project, so the routes are not nested under one.
+	tokens := e.Group(apiPrefix + "/tokens")
+	tokens.GET("", s.ListTokens)
+	tokens.POST("", s.CreateToken, asAdmin(s))
+	tokens.DELETE("/:name", s.DeleteToken, asAdmin(s))
+
 	// --- projects --------------------------------------------------------
 	e.GET(apiPrefix+"/projects", s.ListProjects)
 	e.GET(apiPrefix+"/projects/:project", s.GetProject)
@@ -48,9 +56,6 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	coll.GET("/runs", s.ProjectRuns)
 	coll.GET("/runs/:run", s.ProjectRun)
 	coll.POST("/hook", s.Hook, asHook(s))
-	coll.GET("/tokens", s.ListTokens)
-	coll.POST("/tokens", s.CreateToken, asAdmin(s))
-	coll.DELETE("/tokens/:name", s.DeleteToken, asAdmin(s))
 	coll.GET("/ssh-keys", s.ListSSHKeys)
 	coll.POST("/ssh-keys", s.CreateSSHKey, asSecretManager(s))
 	coll.DELETE("/ssh-keys/:name", s.DeleteSSHKey, asSecretManager(s))
@@ -61,9 +66,8 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	coll.POST("/secrets/:name/rotate", s.RotateSecret, asSecretManager(s))
 	coll.DELETE("/secrets/:name", s.DeleteSecret, asSecretManager(s))
 	// The version ticker is project-scoped: the client ticks a version UUID
-	// it holds for this project, and the project-access middleware applies.
-	// No role gate: any authenticated identity may tick, machine accounts
-	// included.
+	// it holds for this project. No role gate: any authenticated identity
+	// may tick, machine accounts included.
 	coll.POST("/secret-tickers/:uuid", s.TickSecret)
 
 	// --- host key resources -------------------------------------------------

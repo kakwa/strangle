@@ -39,7 +39,7 @@ Content-Type: application/json
 | `410 {"current":"<uuid>"}`                     | Retired; re-fetch.                           |
 | `404`                                          | Unknown project, or UUID not of this project |
 
-The UUID is a handle, not a credential. Ticks are idempotent, debounced for 30 seconds per client/version, and never read the value. The route is project-scoped, so project access is enforced by the middleware.
+The UUID is a handle, not a credential. Ticks are idempotent, debounced for 30 seconds per client/version, and never read the value.
 
 ## Rotation lifecycle
 

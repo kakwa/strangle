@@ -108,10 +108,3 @@ var _ = Describe("Sessions", func() {
 		}
 	})
 })
-
-var _ = Describe("ProjectMembership", func() {
-	It("keys by project", func() {
-		m := ProjectMembership{Username: "alice", Project: "web"}
-		Expect(m.Key()).To(Equal("web"))
-	})
-})

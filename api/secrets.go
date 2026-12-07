@@ -93,7 +93,6 @@ func validateKVPath(path string) (string, error) {
 // @Success 200 {object} secretListResponse "Stored secrets (values are never returned)"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project"
 // @Router  /api/v1/projects/{project}/secrets [get]
 func (s *Server) ListSecrets(c *echo.Context) error {
@@ -138,7 +137,6 @@ func (s *Server) ListSecrets(c *echo.Context) error {
 // @Param   name path string true "Secret name"
 // @Success 200 {object} secretDetailResponse "Secret identity, version UUID and vault path (values are never returned)"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project or secret"
 // @Router  /api/v1/projects/{project}/secrets/{name} [get]
 func (s *Server) GetSecret(c *echo.Context) error {

@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"net/http"
 	"path"
@@ -72,7 +71,7 @@ func (s *Server) Routes() *echo.Echo {
 
 	e := echo.New()
 	e.HTTPErrorHandler = apiErrorHandler
-	e.Use(s.authMiddleware, s.projectAccessMiddleware())
+	e.Use(s.authMiddleware)
 
 	s.registerAPIRoutes(e)
 
@@ -175,151 +174,4 @@ func spaHandler(fsys fs.FS) http.Handler {
 		}
 		http.ServeFileFS(w, r, fsys, "index.html")
 	})
-}
-
-// projectIn resolves a project by its globally unique name.
-func (s *Server) projectIn(name string) (cfg.ProjectConfig, bool) {
-	if s.ctl.Applier == nil {
-		return cfg.ProjectConfig{}, false
-	}
-	t, ok := s.ctl.Applier.Project(name)
-	return t, ok
-}
-
-// requireProject resolves the project of a route, answering a 404
-// status error for an unknown name.
-func (s *Server) requireProject(c *echo.Context) (cfg.ProjectConfig, error) {
-	coll := c.Param("project")
-	t, ok := s.projectIn(coll)
-	if !ok {
-		return cfg.ProjectConfig{}, apiStatus(http.StatusNotFound, unknownProject(coll))
-	}
-	return t, nil
-}
-
-// projectScope returns the project of a scoped route, or a 404 status
-// error for an unknown name. Every registered project route has the
-// project parameter.
-func (s *Server) projectScope(c *echo.Context) (string, error) {
-	coll := c.Param("project")
-	if coll == "" {
-		return "", nil
-	}
-	if _, ok := s.projectIn(coll); !ok {
-		return "", apiStatus(http.StatusNotFound, unknownProject(coll))
-	}
-	return coll, nil
-}
-
-func unknownProject(project string) error {
-	return fmt.Errorf("unknown project %q", project)
-}
-
-// restricted reports whether project memberships are in effect.
-func (s *Server) restricted(ctx context.Context) bool {
-	if !s.authOn || s.authn.Access == nil {
-		return false
-	}
-	any, err := s.authn.Access.HasAny(ctx)
-	if err != nil {
-		return true
-	}
-	return any
-}
-
-// accessibleTargets returns the projects the caller may see. A nil set
-// means unrestricted; an empty set means nothing is visible. Bearer tokens
-// are additionally limited to the projects they were created for.
-func (s *Server) accessibleTargets(ctx context.Context, r *http.Request) map[string]bool {
-	identity := FromRequest(r)
-	// scoped limits a bearer token to the projects it was created for;
-	// nil means the caller is not scope-limited.
-	var scoped map[string]bool
-	if len(identity.TokenScopes) > 0 {
-		scoped = make(map[string]bool, len(identity.TokenScopes))
-		for _, s := range identity.TokenScopes {
-			scoped[s.Project] = true
-		}
-	}
-	if !s.restricted(ctx) {
-		return scoped
-	}
-	user, ok := UserFrom(r)
-	if !ok {
-		// No resolvable user: a scoped token keeps its own scope, anything
-		// else sees nothing.
-		if scoped == nil {
-			return map[string]bool{}
-		}
-		return scoped
-	}
-	memberships, err := s.authn.Access.List(ctx, user)
-	if err != nil {
-		return map[string]bool{}
-	}
-	out := make(map[string]bool, len(memberships))
-	for _, m := range memberships {
-		if scoped == nil || scoped[m.Project] {
-			out[m.Project] = true
-		}
-	}
-	return out
-}
-
-// targetVisible reports whether a record of project project is visible.
-func targetVisible(allowed map[string]bool, project string) bool {
-	return allowed == nil || allowed[project]
-}
-
-// MayUse reports whether the caller may access one project. A scoped
-// bearer token only works for its own project; the static token is a
-// machine identity allowed on the hook route only. It is used by the
-// server's project-access middleware.
-func (s *Server) MayUse(ctx context.Context, r *http.Request, project string) bool {
-	identity := FromRequest(r)
-	if len(identity.TokenScopes) > 0 {
-		found := false
-		for _, s := range identity.TokenScopes {
-			if s.Project == project {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	if !s.restricted(ctx) {
-		return true
-	}
-	if user, ok := UserFrom(r); ok {
-		allowed, err := s.authn.Access.Allows(ctx, user, project)
-		return err == nil && allowed
-	}
-	return identity.StaticToken && hookPath(r)
-}
-
-// playbookScope validates the <project>/<playbook> path components named in
-// the URL and reports a 404 when the playbook is unknown.
-func (s *Server) playbookScope(c *echo.Context) error {
-	if _, err := s.requireProject(c); err != nil {
-		return err
-	}
-	project, playbook := c.Param("project"), c.Param("playbook")
-	if s.ctl.Applier != nil && !s.ctl.Applier.KnownPlaybook(project, playbook) {
-		return apiStatus(http.StatusNotFound, fmt.Errorf("unknown playbook %q for project %q", playbook, project))
-	}
-	return nil
-}
-
-func playbookInfos(configs []cfg.PlaybookConfig) []playbookInfo {
-	pbs := make([]playbookInfo, 0, len(configs))
-	for _, pb := range configs {
-		pbs = append(pbs, playbookInfo{
-			Name:      pb.Name,
-			Playbook:  strings.TrimPrefix(pb.Playbook, "./"),
-			Inventory: strings.TrimPrefix(pb.Inventory, "./"),
-		})
-	}
-	return pbs
 }

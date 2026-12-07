@@ -16,8 +16,9 @@ import { createToken, fetchTokens, removeToken } from './auth'
 import { asArray } from './api'
 import { fmtAgo, fmtTime } from './format'
 
-// TokensView is project-scoped: there is no global token list anymore.
-export function TokensView({ project }) {
+// TokensView manages the caller's global API tokens: one token works against
+// every project.
+export function TokensView() {
   const [tokens, setTokens] = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [name, setName] = useState('')
@@ -27,14 +28,13 @@ export function TokensView({ project }) {
   const [created, setCreated] = useState(null)
 
   const refresh = useCallback(async () => {
-    if (!project) return
     try {
-      setTokens(asArray(await fetchTokens(project)))
+      setTokens(asArray(await fetchTokens()))
       setLoadError(null)
     } catch (err) {
       setLoadError(err.message)
     }
-  }, [project])
+  }, [])
 
   useEffect(() => {
     setTokens(null)
@@ -49,7 +49,7 @@ export function TokensView({ project }) {
     setBusy(true)
     setError(null)
     try {
-      setCreated(await createToken(project, trimmed, Number(ttlHours) || 0))
+      setCreated(await createToken(trimmed, Number(ttlHours) || 0))
       setName('')
       setTtlHours('')
       await refresh()
@@ -63,20 +63,12 @@ export function TokensView({ project }) {
   const remove = async (t) => {
     setError(null)
     try {
-      await removeToken(project, t.name)
+      await removeToken(t.name)
       if (created && created.token && created.token.name === t.name) setCreated(null)
       await refresh()
     } catch (err) {
       setError(err.message)
     }
-  }
-
-  if (!project) {
-    return (
-      <Alert color="gray" title="No project selected">
-        Select a project to manage its API tokens.
-      </Alert>
-    )
   }
 
   if (tokens === null && loadError) {
@@ -90,13 +82,10 @@ export function TokensView({ project }) {
   return (
     <Stack gap="md">
       <Card withBorder>
-        <Group justify="space-between" mb="xs">
-          <Title order={4}>Your API tokens</Title>
-          <Text size="xs" c="dimmed">{project}</Text>
-        </Group>
+        <Title order={4} mb="xs">Your API tokens</Title>
         <Text size="sm" c="dimmed" mb="md">
           A token authenticates <Code>/api/v1</Code> requests as your account
-          for this project. Send it as <Code>Authorization: Bearer st_…</Code>
+          for every project. Send it as <Code>Authorization: Bearer st_…</Code>
           {' '}or as an <Code>X-Strangle-Token</Code> header.
         </Text>
         <form onSubmit={create}>

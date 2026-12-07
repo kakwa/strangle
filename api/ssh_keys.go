@@ -56,7 +56,6 @@ func sshKeyFingerprint(priv, passphrase string) string {
 // @Success 200 {object} sshKeyListResponse "Stored keys (material is never returned)"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project"
 // @Router  /api/v1/projects/{project}/ssh-keys [get]
 func (s *Server) ListSSHKeys(c *echo.Context) error {

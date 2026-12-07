@@ -9,13 +9,11 @@ import (
 	"time"
 )
 
-// Token is one API credential owned by a user and scoped to one project.
-// The raw value is returned exactly once, at creation; afterwards only its
-// hash is known. An empty Project denotes a legacy, unscoped token; it keeps
-// full access.
+// Token is one API credential owned by a user. Tokens are global: a token
+// works against every project. The raw value is returned exactly once, at
+// creation; afterwards only its hash is known.
 type Token struct {
 	Owner      string     `json:"-"` // the user the token belongs to
-	Project    string     `json:"project"`
 	Name       string     `json:"name"`
 	Prefix     string     `json:"prefix"` // first chars of the raw value, for display
 	CreatedAt  time.Time  `json:"created_at"`
@@ -27,21 +25,20 @@ type Token struct {
 // use and must never store or return the raw token value. The production
 // implementation is db.TokenStore on PostgreSQL.
 type TokenStore interface {
-	// Create generates a new token for owner under the given name, scoped to
-	// one project, and returns the raw value (shown once) and the stored
-	// record. ttl <= 0 means the token never expires. It fails if the owner
-	// already has a token with that name in the same scope.
-	Create(ctx context.Context, owner, project, name string, ttl time.Duration) (string, *Token, error)
+	// Create generates a new token for owner under the given name and
+	// returns the raw value (shown once) and the stored record. ttl <= 0
+	// means the token never expires. It fails if the owner already has a
+	// token with that name.
+	Create(ctx context.Context, owner, name string, ttl time.Duration) (string, *Token, error)
 	// Lookup validates a raw token (from an Authorization header, say) and
 	// returns its record, or ErrNotFound. It records the use.
 	Lookup(ctx context.Context, raw string) (*Token, error)
-	// List returns owner's tokens sorted by name. An empty project
-	// disables that filter, so administrative CLI commands can list all
-	// tokens of a user (or of every user).
-	List(ctx context.Context, owner, project string) ([]*Token, error)
-	// Remove deletes owner's token with the given name in the given scope,
-	// or ErrNotFound.
-	Remove(ctx context.Context, owner, project, name string) error
+	// List returns owner's tokens sorted by name. An empty owner lists
+	// the ownerless tokens, created when token management ran without a
+	// user identity.
+	List(ctx context.Context, owner string) ([]*Token, error)
+	// Remove deletes owner's token with the given name, or ErrNotFound.
+	Remove(ctx context.Context, owner, name string) error
 	Close() error
 }
 

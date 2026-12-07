@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
 	"github.com/labstack/echo/v5"
 )
@@ -37,6 +39,34 @@ type playbookInfo struct {
 	UnreachableHosts int        `json:"unreachable_hosts"`
 }
 
+// playbookInfos copies the configured playbooks of a project into list
+// summaries, dropping the "./" prefix the configuration uses for relative
+// paths.
+func playbookInfos(configs []cfg.PlaybookConfig) []playbookInfo {
+	pbs := make([]playbookInfo, 0, len(configs))
+	for _, pb := range configs {
+		pbs = append(pbs, playbookInfo{
+			Name:      pb.Name,
+			Playbook:  strings.TrimPrefix(pb.Playbook, "./"),
+			Inventory: strings.TrimPrefix(pb.Inventory, "./"),
+		})
+	}
+	return pbs
+}
+
+// requirePlaybook validates the {project}/{playbook} path components named in
+// the URL, reporting a 404 when either is unknown.
+func (s *Server) requirePlaybook(c *echo.Context) error {
+	if _, err := s.requireProject(c); err != nil {
+		return err
+	}
+	project, playbook := c.Param("project"), c.Param("playbook")
+	if s.ctl.Applier != nil && !s.ctl.Applier.KnownPlaybook(project, playbook) {
+		return apiStatus(http.StatusNotFound, fmt.Errorf("unknown playbook %q for project %q", playbook, project))
+	}
+	return nil
+}
+
 // ProjectPlaybooks godoc
 //
 // @ID      get_projects_project_playbooks
@@ -52,24 +82,22 @@ type playbookInfo struct {
 // @Success 200 {object} playbookListResponse "Playbooks"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks [get]
 func (s *Server) ProjectPlaybooks(c *echo.Context) error {
 	r := c.Request()
-	coll, err := s.projectScope(c)
+	t, err := s.requireProject(c)
 	if err != nil {
 		return err
 	}
-	t, _ := s.projectIn(coll)
 	runs, err := s.ctl.Store.ListRuns(r.Context(), 0)
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
 	latest := map[string]store.RunRecord{}
 	for _, run := range runs {
-		if run.Project != coll {
+		if run.Project != t.Name {
 			continue
 		}
 		if cur, ok := latest[run.Playbook]; !ok || run.FinishedAt.After(cur.FinishedAt) {
@@ -132,7 +160,6 @@ type playbookFileResponse struct {
 // @Success 200 {object} playbookFileResponse
 // @Failure 400 {object} apiError "invalid file kind"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project, playbook or file"
 // @Failure 413 {object} apiError "file too large"
 // @Failure 500 {object} apiError "could not read file"
@@ -241,12 +268,11 @@ func newRunInfo(run store.RunRecord) runInfo {
 // @Success 200 {object} runListResponse
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/runs [get]
 func (s *Server) ProjectRuns(c *echo.Context) error {
-	coll, err := s.projectScope(c)
+	t, err := s.requireProject(c)
 	if err != nil {
 		return err
 	}
@@ -256,7 +282,7 @@ func (s *Server) ProjectRuns(c *echo.Context) error {
 	}
 	infos := make([]runInfo, 0, len(runs))
 	for _, run := range runs {
-		if run.Project != coll {
+		if run.Project != t.Name {
 			continue
 		}
 		infos = append(infos, newRunInfo(run))
@@ -282,12 +308,11 @@ func (s *Server) ProjectRuns(c *echo.Context) error {
 // @Success 200 {object} runDetailResponse
 // @Failure 400 {object} apiError "invalid run ID"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown run"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/runs/{run} [get]
 func (s *Server) ProjectRun(c *echo.Context) error {
-	coll, err := s.projectScope(c)
+	t, err := s.requireProject(c)
 	if err != nil {
 		return err
 	}
@@ -302,7 +327,7 @@ func (s *Server) ProjectRun(c *echo.Context) error {
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	if run.Project != coll {
+	if run.Project != t.Name {
 		return apiStatus(http.StatusNotFound, store.ErrNotFound)
 	}
 	tasks, err := s.runTasksOf(c, run)

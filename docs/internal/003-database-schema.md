@@ -14,12 +14,11 @@ projects 1─* hosts 1─* host_runs *─1 runs
     ├─* host_keys
     └─* secret_version_index (logical, project_id)
 
-users 1─* project_members
 users *─* groups (through group_users)
-api_tokens → one project name (no foreign key)
+api_tokens → owner is a username (no foreign key)
 ```
 
-Foreign keys cascade on delete unless noted. Deleting a project removes its hosts, runs, secrets, SSH keys and host-key decisions. `api_tokens` and `project_members` reference project names, not IDs.
+Foreign keys cascade on delete unless noted. Deleting a project removes its hosts, runs, secrets, SSH keys and host-key decisions. `api_tokens.owner` references a username, not a user ID.
 
 ## Tables
 
@@ -38,8 +37,7 @@ Foreign keys cascade on delete unless noted. Deleting a project removes its host
 | `users`                | `id`, `name` unique, `hash`                                                                                                                                                                              | argon2id PHC hash.                                                                    |
 | `groups`               | `id`, `name` unique                                                                                                                                                                                      | Unused by authorization.                                                              |
 | `group_users`          | `user_record_id`, `group_id`                                                                                                                                                                             | Primary key `(user_record_id, group_id)`.                                             |
-| `project_members`      | `id`, `username`, `project`                                                                                                                                                                              | Unique `(username, project)`. No rows means all authenticated users see all projects. |
-| `api_tokens`           | `id`, `owner`, `project`, `name`, `token_hash`, `prefix`, `created_at`, `expires_at`, `last_used_at`                                                                                                     | Unique hash; unique `(owner, project, name)`.                                         |
+| `api_tokens`           | `id`, `owner`, `name`, `token_hash`, `prefix`, `created_at`, `expires_at`, `last_used_at`                                                                                                                | SHA-256 hash of the raw value; unique hash; unique `(owner, name)`.                    |
 
 Reserved secret companions (`__setting__`, `__metadata__`, `__old_values__`) live in `secrets` and are hidden from the normal API. See [secret rotation](005-secret-rotation.md).
 

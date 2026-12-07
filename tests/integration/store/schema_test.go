@@ -23,8 +23,8 @@ func assertContains(t GinkgoTInterface, got, want string) {
 var _ = Describe("Schema", func() {
 	// TestProjectSchema checks that project.yml is mirrored into the
 	// projects table, that a reload overwrites the previous content and that
-	// the user/group many-to-many table is migrated.
-	It("mirrors project.yml into the projects table and migrates membership tables", func() {
+	// the retired membership tables are not created.
+	It("mirrors project.yml into the projects table and does not create membership tables", func() {
 		ctx := context.Background()
 		dsn := testutil.TestDSN(GinkgoT(), "schema")
 		d, err := store.Open(ctx, dsn)
@@ -56,7 +56,11 @@ var _ = Describe("Schema", func() {
 		Expect(playbooks).To(Equal("[]"))
 
 		var count int
-		Expect(conn.QueryRow(`SELECT COUNT(*) FROM project_members`).Scan(&count)).To(Succeed())
+		// The project membership layer is gone: there is no project_members
+		// table left.
+		Expect(conn.QueryRow(`SELECT COUNT(*) FROM information_schema.tables
+			WHERE table_name = 'project_members'`).Scan(&count)).To(Succeed())
+		Expect(count).To(BeZero())
 		// The DB group layer is gone: roles are resolved from configuration, so
 		// there is no group table left.
 		Expect(conn.QueryRow(`SELECT COUNT(*) FROM information_schema.tables

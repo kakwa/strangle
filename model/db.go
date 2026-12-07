@@ -135,7 +135,7 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*DB, error) {
 	// trust decisions and run history with it.
 	if err := gdb.WithContext(ctx).AutoMigrate(
 		&UserRecord{}, &Project{}, &Host{},
-		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{}, &ProjectMemberRecord{},
+		&RunRecord{}, &HostRun{}, &TaskState{}, &TaskRunResult{}, &TokenRecord{},
 		&SSHKeyRecord{}, &HostKeyRecord{}, &SecretRecord{}, &SecretVersionIndex{},
 	); err != nil {
 		return nil, fmt.Errorf("migrate schema: %w", err)

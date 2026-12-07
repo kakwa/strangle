@@ -102,8 +102,8 @@ var _ = Describe("Role Settings Route Gating", func() {
 		{"POST", "/api/v1/projects/home/secrets", `{"name":"db_password","value":"x"}`},
 		{"PUT", "/api/v1/projects/home/secrets/db_password", `{"value":"x"}`},
 		{"POST", "/api/v1/projects/home/secrets/db_password/rotate", `{}`},
-		{"POST", "/api/v1/projects/home/tokens", `{"name":"ci"}`},
-		{"DELETE", "/api/v1/projects/home/tokens/ci", ""},
+		{"POST", "/api/v1/tokens", `{"name":"ci"}`},
+		{"DELETE", "/api/v1/tokens/ci", ""},
 		{"POST", "/api/v1/projects/home/ssh-keys", `{"name":"k","private_key":"x"}`},
 		{"DELETE", "/api/v1/projects/home/ssh-keys/k", ""},
 	} {
@@ -164,7 +164,7 @@ var _ = Describe("Role Settings Route Gating", func() {
 		method, path, body string
 	}{
 		{"POST", "/api/v1/projects/home/secrets", `{"name":"db_password","value":"x"}`},
-		{"POST", "/api/v1/projects/home/tokens", `{"name":"ci"}`},
+		{"POST", "/api/v1/tokens", `{"name":"ci"}`},
 		{"POST", "/api/v1/projects/home/ssh-keys", `{"name":"k","private_key":"x"}`},
 	} {
 		It("refuses bob's "+tc.method+" "+tc.path+" with 403", func() {
@@ -184,7 +184,7 @@ var _ = Describe("Role Settings Route Gating", func() {
 		rec = postJSON(GinkgoT(), s, "/api/v1/projects/home/ssh-keys",
 			`{"name":"k","private_key":"not-a-key"}`, dave)
 		Expect(rec.Code).To(Equal(http.StatusBadRequest), "past the role gate: %s", rec.Body.String())
-		rec = postJSON(GinkgoT(), s, "/api/v1/projects/home/tokens", `{"name":"ci"}`, dave)
+		rec = postJSON(GinkgoT(), s, "/api/v1/tokens", `{"name":"ci"}`, dave)
 		Expect(rec.Code).To(Equal(http.StatusForbidden), "body %s", rec.Body.String())
 	})
 
@@ -193,7 +193,7 @@ var _ = Describe("Role Settings Route Gating", func() {
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
 			`{"name":"other_secret","value":"hunter2"}`, alice)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
-		rec = postJSON(GinkgoT(), s, "/api/v1/projects/home/tokens", `{"name":"ci"}`, alice)
+		rec = postJSON(GinkgoT(), s, "/api/v1/tokens", `{"name":"ci"}`, alice)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 	})
 })
@@ -251,7 +251,7 @@ var _ = Describe("Bearer Token Role Resolution", func() {
 		seedUser(GinkgoT(), st.Users(), "bob", "s3cret")
 		// Seed bob's token directly: creating one through the API needs the
 		// admin role, which is exactly the gate under test.
-		raw, _, err := st.Tokens().Create(context.Background(), "bob", "home", "bob-ci", time.Hour)
+		raw, _, err := st.Tokens().Create(context.Background(), "bob", "bob-ci", time.Hour)
 		Expect(err).ToNot(HaveOccurred())
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},

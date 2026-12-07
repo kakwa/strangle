@@ -1,6 +1,6 @@
 # 002. Authentication and access
 
-Strangle has local accounts, browser sessions, project-scoped API tokens, and optional LDAP or OAuth2 logins. Every identity resolves to one of five roles — **admin**, **secret-manager**, **user**, **machine** and **viewer** — configured under `auth.roles` in `server.yml`.
+Strangle has local accounts, browser sessions, global API tokens, and optional LDAP or OAuth2 logins. Every identity resolves to one of five roles — **admin**, **secret-manager**, **user**, **machine** and **viewer** — configured under `auth.roles` in `server.yml`.
 
 ## When authentication is on
 
@@ -35,17 +35,17 @@ Login sets the `strangle_session` cookie (`HttpOnly`, `SameSite=Lax`, 12 hours).
 
 ## API tokens
 
-Tokens are bearer credentials scoped to one project, managed through the API (the **admin** role) or the UI's token screen:
+Tokens are bearer credentials for their owner's account, valid against every project. They are managed through the API or the UI's token screen:
 
 ```http
-POST   /api/v1/projects/edge/tokens
+POST   /api/v1/tokens
 {"name": "ci", "ttl_hours": 72}
 
-GET    /api/v1/projects/edge/tokens
-DELETE /api/v1/projects/edge/tokens/ci
+GET    /api/v1/tokens
+DELETE /api/v1/tokens/ci
 ```
 
-The raw value is returned once, in the create response; only its SHA-256 digest is stored. Send it as:
+`GET` is open to every authenticated identity (each sees only their own tokens); `POST` and `DELETE` require the **admin** role. The raw value is returned once, in the create response; only its SHA-256 digest is stored. Send it as:
 
 ```http
 Authorization: Bearer st_...
@@ -57,12 +57,6 @@ X-Strangle-Token: st_...
 ### Static hook token
 
 `auth.token` is a machine credential accepted only by `POST /api/v1/projects/{project}/hook`. It is never a user identity. `auth.cli_token` is only a client-side setting for out-of-band API clients; the server ignores it.
-
-## Project access
-
-Memberships are rows in the `project_members` table, managed directly in the database; there is no API or UI for them.
-
-While no membership exists, every authenticated user sees every project. After the first membership is created, users see only their projects. Project tokens are always restricted to their own project.
 
 ## Roles
 
@@ -94,7 +88,7 @@ The roles, most to least privileged:
 
 An identity's role is the **highest** of its default, its `users` entry and its groups' entries; a mapping never downgrades an identity. `machine` ranks just above `viewer` so that an explicit machine mapping survives the resolution against a viewer default. Roles apply to sessions (frozen at login, re-evaluated at the next login) and to bearer tokens (resolved from the token owner on every request; tokens carry no groups). When `auth.roles` is absent, every authenticated identity is admin, i.e. roles are not in effect.
 
-Route gates: `user` or better is required to trigger runs and to patch/accept host keys; `secret-manager` or better is required to manage secrets and SSH keys; `admin` is required to manage API tokens; the sync hook admits `user` or better **or** `machine`. The ticker has no role gate — any authenticated identity may tick, including machine accounts; the route is project-scoped, so project access is enforced as on every other project route. All read routes are open to every authenticated role. A rejected request gets `403` naming the required role(s).
+Route gates: `user` or better is required to trigger runs and to patch/accept host keys; `secret-manager` or better is required to manage secrets and SSH keys; `admin` is required to manage API tokens; the sync hook admits `user` or better **or** `machine`. The ticker has no role gate — any authenticated identity may tick, including machine accounts. All read routes are open to every authenticated role. A rejected request gets `403` naming the required role(s).
 
 ## LDAP login
 

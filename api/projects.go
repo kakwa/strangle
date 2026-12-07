@@ -1,10 +1,11 @@
 package api
 
 import (
-	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 
+	"github.com/kakwa/strangle/config"
 	"github.com/labstack/echo/v5"
 )
 
@@ -27,20 +28,34 @@ type projectListResponse struct {
 	Links listLinks     `json:"_links"`
 }
 
-// visibleProjects returns the projects the caller may see, as a flat
-// list. A scoped bearer token only ever sees the project it was created
-// for.
-func (s *Server) visibleProjects(r *http.Request) []projectInfo {
+// projectByName resolves a project by its globally unique name.
+func (s *Server) projectByName(name string) (cfg.ProjectConfig, bool) {
+	if s.ctl.Applier == nil {
+		return cfg.ProjectConfig{}, false
+	}
+	return s.ctl.Applier.Project(name)
+}
+
+// requireProject resolves the project named in the route's {project}
+// parameter, answering a 404 status error for an unknown name. Every
+// registered project route carries the parameter.
+func (s *Server) requireProject(c *echo.Context) (cfg.ProjectConfig, error) {
+	name := c.Param("project")
+	t, ok := s.projectByName(name)
+	if !ok {
+		return cfg.ProjectConfig{}, apiStatus(http.StatusNotFound, fmt.Errorf("unknown project %q", name))
+	}
+	return t, nil
+}
+
+// visibleProjects returns all projects as a flat list.
+func (s *Server) visibleProjects() []projectInfo {
 	out := []projectInfo{}
 	if s.ctl.Applier == nil {
 		return out
 	}
-	allowed := s.accessibleTargets(r.Context(), r)
 	for _, name := range s.ctl.Applier.ProjectNames() {
-		if allowed != nil && !allowed[name] {
-			continue
-		}
-		t, ok := s.ctl.Applier.Project(name)
+		t, ok := s.projectByName(name)
 		if !ok {
 			continue
 		}
@@ -68,7 +83,7 @@ func (s *Server) visibleProjects(r *http.Request) []projectInfo {
 // @Failure 401 {object} apiError "not authenticated"
 // @Router  /api/v1/projects [get]
 func (s *Server) ListProjects(c *echo.Context) error {
-	page, err := paginate(c.Request(), s.visibleProjects(c.Request()), defaultListLimit,
+	page, err := paginate(c.Request(), s.visibleProjects(), defaultListLimit,
 		func(col projectInfo) cursorKey { return stringKey(col.Name) })
 	if err != nil {
 		return err
@@ -87,7 +102,6 @@ func (s *Server) ListProjects(c *echo.Context) error {
 // @Param   project path string true "Project (project) name"
 // @Success 200 {object} projectDetailResponse "Project"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project"
 // @Router  /api/v1/projects/{project} [get]
 func (s *Server) GetProject(c *echo.Context) error {
@@ -95,16 +109,13 @@ func (s *Server) GetProject(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if !s.MayUse(c.Request().Context(), c.Request(), t.Name) {
-		return apiStatus(http.StatusForbidden, errors.New("access to this project is denied"))
-	}
 	return c.JSON(http.StatusOK, projectDetailResponse{
 		Name:      t.Name,
 		Playbooks: playbookInfos(t.Playbooks),
-		Links: map[string]string{
+		Links: map[string]string{ //nolint:gosec // G101: keys are link labels, not credentials
 			"hosts":     "/api/v1/projects/" + t.Name + "/hosts",
 			"playbooks": "/api/v1/projects/" + t.Name + "/playbooks",
-			"tokens":    "/api/v1/projects/" + t.Name + "/tokens",
+			"tokens":    "/api/v1/tokens",
 			"secrets":   "/api/v1/projects/" + t.Name + "/secrets",
 			"hook":      "/api/v1/projects/" + t.Name + "/hook",
 		},

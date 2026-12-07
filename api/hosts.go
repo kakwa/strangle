@@ -87,13 +87,12 @@ func mergeLatestRun(record *store.HostRecord, run store.HostRunRecord) {
 // @Success 200 {object} hostListResponse "Hosts"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/hosts [get]
 func (s *Server) ListHosts(c *echo.Context) error {
 	r := c.Request()
-	coll, err := s.projectScope(c)
+	t, err := s.requireProject(c)
 	if err != nil {
 		return err
 	}
@@ -101,14 +100,10 @@ func (s *Server) ListHosts(c *echo.Context) error {
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	allowed := map[string]bool{coll: true}
-	if s.restricted(r.Context()) {
-		allowed = s.accessibleTargets(r.Context(), r)
-	}
 	group := r.URL.Query().Get("group")
 	filtered := make([]store.HostRecord, 0, len(hosts))
 	for _, h := range hosts {
-		if h.Project == coll && targetVisible(allowed, h.Project) &&
+		if h.Project == t.Name &&
 			matchFilter(r, h.Name) && hostGroupMatch(h.Groups, group) {
 			filtered = append(filtered, h)
 		}
@@ -125,7 +120,7 @@ func (s *Server) ListHosts(c *echo.Context) error {
 		byName[filtered[i].Name] = i
 	}
 	for _, run := range allRuns {
-		if run.Limit == "" || run.Project != coll || !targetVisible(allowed, run.Project) {
+		if run.Limit == "" || run.Project != t.Name {
 			continue
 		}
 		pos, ok := byName[run.Limit]
@@ -177,13 +172,12 @@ func hostGroupMatch(hostGroups []string, group string) bool {
 // @Success 200 {object} hostRunListResponse "Host runs"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project or playbook"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs [get]
 func (s *Server) HostRuns(c *echo.Context) error {
 	r := c.Request()
-	if err := s.playbookScope(c); err != nil {
+	if err := s.requirePlaybook(c); err != nil {
 		return err
 	}
 	coll, playbook := c.Param("project"), c.Param("playbook")
@@ -195,13 +189,9 @@ func (s *Server) HostRuns(c *echo.Context) error {
 	if err != nil {
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	allowed := map[string]bool{coll: true}
-	if s.restricted(r.Context()) {
-		allowed = s.accessibleTargets(r.Context(), r)
-	}
 	filtered := make([]store.HostRunRecord, 0, len(runs))
 	for _, run := range runs {
-		if run.Project == coll && run.Playbook == playbook && targetVisible(allowed, run.Project) {
+		if run.Project == coll && run.Playbook == playbook {
 			filtered = append(filtered, run)
 		}
 	}
@@ -218,7 +208,7 @@ func (s *Server) HostRuns(c *echo.Context) error {
 	}
 	for _, run := range allRuns {
 		if seen[run.ID] || run.Project != coll || run.Playbook != playbook ||
-			run.Limit != c.Param("host") || !targetVisible(allowed, run.Project) {
+			run.Limit != c.Param("host") {
 			continue
 		}
 		filtered = append(filtered, syntheticHostRun(run, c.Param("host")))
@@ -246,7 +236,6 @@ func (s *Server) HostRuns(c *echo.Context) error {
 // @Success 200 {object} hostKeyListResponse "Host keys awaiting a decision"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project"
 // @Router  /api/v1/projects/{project}/hostkeys [get]
 func (s *Server) ListHostKeys(c *echo.Context) error {

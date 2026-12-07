@@ -13,35 +13,25 @@ import (
 
 // Authenticator holds the authentication dependencies the server talks to.
 // Every field may be nil when the corresponding feature is off: Users when
-// there is no account store, Tokens when no user API tokens are kept, Access
-// when projects are not restricted by membership, Roles when every identity
-// resolves to admin, and LDAP or OAuth2 when that login backend is not
-// configured.
+// there is no account store, Tokens when no user API tokens are kept, Roles
+// when every identity resolves to admin, and LDAP or OAuth2 when that login
+// backend is not configured.
 type Authenticator struct {
 	Users  auth.UserStore
 	Tokens auth.TokenStore
-	Access auth.ProjectAccess
 	Roles  *auth.RoleSettings
 	LDAP   *auth.LDAPClient
 	OAuth2 *auth.OAuth2Client
 }
 
 // Auth is the identity resolved for one request by the server's auth
-// middleware. TokenScopes narrows a bearer token's access to the projects
-// it was created for; an empty slice means an unscoped (CLI) token. Role
-// is the permission level enforced by the role-gated routes; it is admin
-// when roles are not in effect.
+// middleware. Role is the permission level enforced by the role-gated
+// routes; it is admin when roles are not in effect.
 type Auth struct {
 	User        string
 	SessionUser string
 	StaticToken bool
-	TokenScopes []TokenScope
 	Role        auth.Role
-}
-
-// TokenScope names one project a bearer token may access.
-type TokenScope struct {
-	Project string
 }
 
 type authKey struct{}
@@ -105,8 +95,7 @@ func (s *Server) initAuth() {
 
 // resolveAuth checks the credentials carried by r. A session wins over a
 // bearer token; both are checked before the static token so a token endpoint
-// never mistakes the machine credential for a user. Project-scoped user
-// tokens add a scope restriction to the resolved identity.
+// never mistakes the machine credential for a user.
 //
 // The role: a session carries the role fixed at login time; a bearer token
 // resolves its owner's role on every request (no group claims are stored
@@ -122,9 +111,6 @@ func (s *Server) resolveAuth(r *http.Request) Auth {
 		if tok, err := s.authn.Tokens.Lookup(r.Context(), raw); err == nil {
 			a.User = tok.Owner
 			a.Role = s.authn.Roles.Resolve(tok.Owner, nil)
-			if tok.Project != "" {
-				a.TokenScopes = []TokenScope{{Project: tok.Project}}
-			}
 		}
 	}
 	a.StaticToken = s.bearerTokenOK(r)
@@ -220,24 +206,6 @@ func (s *Server) authMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 			return apiStatus(http.StatusUnauthorized, errors.New("not authenticated"))
 		}
 		return next(c)
-	}
-}
-
-// projectAccessMiddleware applies the project membership (and token
-// scope) check to routes whose pattern carries the project path
-// parameter. Routes without a project scope keep filtering per record in
-// their handler. It runs after authMiddleware, so MayUse sees the resolved
-// identity.
-func (s *Server) projectAccessMiddleware() echo.MiddlewareFunc {
-	return func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c *echo.Context) error {
-			r := c.Request()
-			project := c.Param("project")
-			if project != "" && !s.MayUse(r.Context(), r, project) {
-				return apiStatus(http.StatusForbidden, errors.New("access to this project is denied"))
-			}
-			return next(c)
-		}
 	}
 }
 

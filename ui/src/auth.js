@@ -39,31 +39,31 @@ export async function logout() {
   }
 }
 
-// --- API tokens (project-scoped self-service) ------------------------------
+// --- API tokens (global self-service) --------------------------------------
 //
-// A token belongs to one project, so every URL carries that scope. The raw
-// value is returned exactly once, at creation; only a display prefix is
-// stored.
+// A token is a global credential for the caller's account: it works against
+// every project. The raw value is returned exactly once, at creation; only a
+// display prefix is stored.
 
-function tokenPath(project, suffix = '') {
-  return `${V1}/projects/${encodeURIComponent(project)}/tokens${suffix}`
+function tokenPath(suffix = '') {
+  return `${V1}/tokens${suffix}`
 }
 
 function apiError(res) {
   return res.json().catch(() => ({})).then((body) => body.error || `HTTP ${res.status}`)
 }
 
-// fetchTokens lists the caller's tokens for one project. Throws with the
-// server's message on 403/503 (no user account / no database).
-export async function fetchTokens(project) {
-  const res = await fetch(tokenPath(project))
+// fetchTokens lists the caller's tokens. Throws with the server's message on
+// 403/503 (no user account / no database).
+export async function fetchTokens() {
+  const res = await fetch(tokenPath())
   if (!res.ok) throw new Error(await apiError(res))
   return res.json()
 }
 
 // createToken returns { raw, token }; raw is the bearer value, shown once.
-export async function createToken(project, name, ttlHours) {
-  const res = await fetch(tokenPath(project), {
+export async function createToken(name, ttlHours) {
+  const res = await fetch(tokenPath(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, ttl_hours: ttlHours || 0 }),
@@ -73,8 +73,8 @@ export async function createToken(project, name, ttlHours) {
 }
 
 // removeToken revokes one by name; a 404 (already gone) is not an error.
-export async function removeToken(project, name) {
-  const res = await fetch(tokenPath(project, `/${encodeURIComponent(name)}`), {
+export async function removeToken(name) {
+  const res = await fetch(tokenPath(`/${encodeURIComponent(name)}`), {
     method: 'DELETE',
   })
   if (!res.ok && res.status !== 404) throw new Error(await apiError(res))

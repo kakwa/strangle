@@ -28,14 +28,14 @@ func newTokenTestServer(t GinkgoTInterface, d *store.DB, serverCfg *cfg.ServerCo
 }
 
 var _ = Describe("Token CRUD With Session", func() {
-	It("creates, scopes, and revokes tokens while keeping the raw value out of listings", func() {
+	It("creates and revokes tokens while keeping the raw value out of listings", func() {
 		d := testutil.OpenDB(GinkgoT(), "server")
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
 		s := newTokenTestServer(GinkgoT(), d, &cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}})
 
 		c := loginCookie(GinkgoT(), s, "alice", "s3cret")
 		h := map[string]string{"Cookie": c.String()}
-		base := "/api/v1/projects/home/tokens"
+		base := "/api/v1/tokens"
 
 		// Empty at first.
 		rec := getWith(GinkgoT(), s, base, h)
@@ -43,7 +43,7 @@ var _ = Describe("Token CRUD With Session", func() {
 		list, _ := decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
 		Expect(list).To(BeEmpty())
 
-		// Create returns the raw value exactly once, scoped to the URL.
+		// Create returns the raw value exactly once.
 		rec = postJSON(GinkgoT(), s, base, `{"name":"ci"}`, h)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 		var created struct {
@@ -54,9 +54,8 @@ var _ = Describe("Token CRUD With Session", func() {
 		Expect(created.Raw).To(HavePrefix(auth.TokenPrefix))
 		Expect(created.Token).ToNot(BeNil())
 		Expect(created.Token.Name).To(Equal("ci"))
-		Expect(created.Token.Project).To(Equal("home"))
 
-		// Duplicate names conflict within the same scope.
+		// Duplicate names conflict for the same owner.
 		Expect(postJSON(GinkgoT(), s, base, `{"name":"ci"}`, h).Code).To(Equal(http.StatusConflict))
 
 		// The listing shows the stored record, never the raw value.
@@ -65,29 +64,29 @@ var _ = Describe("Token CRUD With Session", func() {
 		list, _ = decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
 		Expect(list).To(HaveLen(1))
 		Expect(list[0].Name).To(Equal("ci"))
-		Expect(list[0].Project).To(Equal("home"))
 		Expect(rec.Body.String()).ToNot(ContainSubstring(created.Raw))
 
-		// A token with the same name in another project is a different scope.
-		other := "/api/v1/projects/edge/tokens"
-		rec = postJSON(GinkgoT(), s, other, `{"name":"ci"}`, h)
-		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
-		rec = getWith(GinkgoT(), s, other, h)
+		// Tokens are personal: another user's listing is empty and the same
+		// name is free for the other owner.
+		seedUser(GinkgoT(), d.Users(), "bob", "s3cret")
+		bob := loginCookie(GinkgoT(), s, "bob", "s3cret")
+		bh := map[string]string{"Cookie": bob.String()}
+		rec = getWith(GinkgoT(), s, base, bh)
+		Expect(rec.Code).To(Equal(http.StatusOK))
 		list, _ = decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
-		Expect(list).To(HaveLen(1))
-		Expect(list[0].Project).To(Equal("edge"))
+		Expect(list).To(BeEmpty())
+		Expect(postJSON(GinkgoT(), s, base, `{"name":"ci"}`, bh).Code).To(Equal(http.StatusCreated))
 
-		// Revoke both scoped tokens.
+		// Revoke both personal tokens.
 		Expect(deleteWith(GinkgoT(), s, base+"/ci", h).Code).To(Equal(http.StatusNoContent))
 		Expect(deleteWith(GinkgoT(), s, base+"/ci", h).Code).To(Equal(http.StatusNotFound))
-		Expect(deleteWith(GinkgoT(), s, other+"/ci", h).Code).To(Equal(http.StatusNoContent))
+		Expect(deleteWith(GinkgoT(), s, base+"/ci", bh).Code).To(Equal(http.StatusNoContent))
 		rec = getWith(GinkgoT(), s, base, h)
 		list, _ = decodeList[*auth.Token](GinkgoT(), rec.Body.Bytes())
 		Expect(list).To(BeEmpty())
 
-		// Bad input and unknown projects are rejected.
+		// Bad input is rejected.
 		Expect(postJSON(GinkgoT(), s, base, `{not json`, h).Code).To(Equal(http.StatusBadRequest))
-		Expect(getWith(GinkgoT(), s, "/api/v1/projects/nope/tokens", h).Code).To(Equal(http.StatusNotFound))
 	})
 })
 
@@ -96,7 +95,7 @@ var _ = Describe("Token User Requirement", func() {
 		d := testutil.OpenDB(GinkgoT(), "server")
 		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
 		s := newTokenTestServer(GinkgoT(), d, &cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}})
-		path := "/api/v1/projects/home/tokens"
+		path := "/api/v1/tokens"
 
 		// With users configured, unauthenticated requests are rejected by the
 		// auth middleware before the handler runs.
@@ -107,7 +106,7 @@ var _ = Describe("Token User Requirement", func() {
 	})
 })
 
-var _ = Describe("Token Bearer Project Scope", func() {
+var _ = Describe("Token Bearer", func() {
 	var (
 		d   *store.DB
 		s   *api.Server
@@ -123,31 +122,21 @@ var _ = Describe("Token Bearer Project Scope", func() {
 
 		var err error
 		var tok *auth.Token
-		raw, tok, err = d.Tokens().Create(context.Background(), "alice", "home", "cli", 0)
+		raw, tok, err = d.Tokens().Create(context.Background(), "alice", "cli", 0)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(tok.Project).To(Equal("home"))
+		Expect(tok.Owner).To(Equal("alice"))
 		h = map[string]string{"Authorization": "Bearer " + raw}
 	})
 
-	It("authenticates with the user token and scopes reads to its project", func() {
+	It("authenticates with the user token across every project", func() {
 		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/hosts", h).Code).To(Equal(http.StatusOK))
-		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/tokens", h).Code).To(Equal(http.StatusOK))
+		Expect(getWith(GinkgoT(), s, "/api/v1/projects/edge/hosts", h).Code).To(Equal(http.StatusOK))
+		Expect(getWith(GinkgoT(), s, "/api/v1/tokens", h).Code).To(Equal(http.StatusOK))
 		rec := getWith(GinkgoT(), s, "/api/v1/projects", h)
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		projects, _ := decodeList[projectInfo](GinkgoT(), rec.Body.Bytes())
-		Expect(projects).To(HaveLen(1))
-		Expect(projects[0].Name).To(Equal("home"))
+		Expect(projects).To(HaveLen(2))
 	})
-
-	for _, p := range []string{
-		"/api/v1/projects/edge/hosts",
-		"/api/v1/projects/edge/tokens",
-		"/api/v1/projects/edge",
-	} {
-		It("denies access to "+p, func() {
-			Expect(getWith(GinkgoT(), s, p, h).Code).To(Equal(http.StatusForbidden))
-		})
-	}
 
 	It("accepts the webhook-style X-Strangle-Token header", func() {
 		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/hosts",
@@ -164,7 +153,7 @@ var _ = Describe("Token Bearer Project Scope", func() {
 	})
 
 	It("rejects a revoked bearer value", func() {
-		Expect(d.Tokens().Remove(context.Background(), "alice", "home", "cli")).To(Succeed())
+		Expect(d.Tokens().Remove(context.Background(), "alice", "cli")).To(Succeed())
 		Expect(getWith(GinkgoT(), s, "/api/v1/projects/home/hosts", h).Code).To(Equal(http.StatusUnauthorized))
 	})
 })
@@ -181,7 +170,7 @@ var _ = Describe("Static Token Token Management", func() {
 			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
 	})
 
-	const path = "/api/v1/projects/home/tokens"
+	const path = "/api/v1/tokens"
 	for _, tc := range []struct {
 		name string
 		h    map[string]string
@@ -203,7 +192,7 @@ var _ = Describe("Token Management Without User Identity", func() {
 		// user account.
 		d := testutil.OpenDB(GinkgoT(), "server")
 		s := newTokenTestServer(GinkgoT(), d, &cfg.ServerConfig{AuthDisable: true})
-		path := "/api/v1/projects/home/tokens"
+		path := "/api/v1/tokens"
 
 		Expect(getWith(GinkgoT(), s, path, nil).Code).To(Equal(http.StatusOK))
 		Expect(postJSON(GinkgoT(), s, path, `{"name":"x"}`, nil).Code).To(Equal(http.StatusCreated))
@@ -223,7 +212,7 @@ var _ = Describe("Token Management With Auth Disabled", func() {
 			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
 
 		Expect(doGet(GinkgoT(), s, "/api/v1/me").Code).To(Equal(http.StatusOK))
-		path := "/api/v1/projects/home/tokens"
+		path := "/api/v1/tokens"
 		Expect(postJSON(GinkgoT(), s, path, `{"name":"ci"}`, nil).Code).To(Equal(http.StatusCreated))
 		rec := getWith(GinkgoT(), s, path, nil)
 		Expect(rec.Code).To(Equal(http.StatusOK))
@@ -239,7 +228,7 @@ var _ = Describe("Token Management Without Store", func() {
 		// No users, no tokens: auth is off, the endpoints report that token
 		// storage is unavailable instead of panicking.
 		s := newTestServer(GinkgoT())
-		path := "/api/v1/projects/home/tokens"
+		path := "/api/v1/tokens"
 
 		Expect(getWith(GinkgoT(), s, path, nil).Code).To(Equal(http.StatusServiceUnavailable))
 		Expect(postJSON(GinkgoT(), s, path, `{"name":"x"}`, nil).Code).To(Equal(http.StatusServiceUnavailable))

@@ -50,12 +50,6 @@ type openAPIDoc struct {
 
 var echoParamPattern = regexp.MustCompile(`:([\w]+)`)
 
-type openAPINoEnqueuer struct{}
-
-func (openAPINoEnqueuer) EnqueueRun(context.Context, string, string, uint64, bool) (string, error) {
-	return "1", nil
-}
-
 type openAPIExecutor struct{}
 
 func (openAPIExecutor) RunPlaybook(context.Context, string, string, string, []string, bool, ...string) (ansible_playbook_wrapper.Result, error) {

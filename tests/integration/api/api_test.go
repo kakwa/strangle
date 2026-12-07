@@ -171,7 +171,7 @@ var _ = Describe("Project Resources", func() {
 		wantLinks := map[string]string{
 			"hosts":     "/api/v1/projects/edge/hosts",
 			"playbooks": "/api/v1/projects/edge/playbooks",
-			"tokens":    "/api/v1/projects/edge/tokens",
+			"tokens":    "/api/v1/tokens",
 			"secrets":   "/api/v1/projects/edge/secrets",
 			"hook":      "/api/v1/projects/edge/hook",
 		}

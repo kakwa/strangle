@@ -403,14 +403,14 @@ function projectDetail(project) {
 //
 // With a user configured, every /api/v1/* request needs a valid session
 // cookie except health, login, logout and me. The single account is
-// admin/secret. User tokens are scoped to one project.
+// admin/secret. User tokens are global: one token works against every project.
 
 const SESSION_COOKIE = 'strangle_session'
 const USERS = { admin: 'secret' }
 const SESSION_TTL_MS = 12 * HOUR
 const sessions = new Map() // token -> { username, expires }
 const TOKEN_PREFIX = 'st_'
-const tokens = new Map() // raw -> { name, owner, project, prefix, ... }
+const tokens = new Map() // raw -> { name, owner, prefix, ... }
 
 function parseCookies(header) {
   const out = {}
@@ -1137,6 +1137,51 @@ function handleApi(req, res, url) {
     return json(res, 405, { error: 'method not allowed' })
   }
 
+  // Global API tokens: self-service for the caller's own credentials, which
+  // work against every project.
+  const tokenDel = p.match(/^\/api\/v1\/tokens\/([^/]+)$/)
+  if (p === `${V1}/tokens` || tokenDel) {
+    if (p === `${V1}/tokens` && req.method === 'GET') {
+      const mine = [...tokens.values()]
+        .filter((t) => t.owner === me.username
+          && (!t.expires_at || Date.now() < new Date(t.expires_at).getTime()))
+        .sort((a, b) => a.name.localeCompare(b.name))
+      return json(res, 200, paged(url, mine.map(publicToken)))
+    }
+    if (p === `${V1}/tokens` && req.method === 'POST') {
+      return readJSON(req, res, (body) => {
+        const name = typeof body.name === 'string' ? body.name.trim() : ''
+        if (!name) return json(res, 400, { error: 'name is required' })
+        const dup = [...tokens.values()].some((t) =>
+          t.owner === me.username && t.name === name,
+        )
+        if (dup) return json(res, 409, { error: `token "${name}" already exists` })
+        const raw = TOKEN_PREFIX + randomBytes(32).toString('hex')
+        const rec = {
+          name, owner: me.username,
+          prefix: raw.slice(0, TOKEN_PREFIX.length + 8),
+          created_at: new Date().toISOString(), last_used_at: null,
+        }
+        const ttl = Number(body.ttl_hours) || 0
+        if (ttl > 0) rec.expires_at = new Date(Date.now() + ttl * HOUR).toISOString()
+        tokens.set(raw, rec)
+        return json(res, 201, { raw, token: publicToken(rec) })
+      })
+    }
+    if (tokenDel && req.method === 'DELETE') {
+      const name = decodeURIComponent(tokenDel[1])
+      for (const [raw, t] of tokens) {
+        if (t.owner === me.username && t.name === name) {
+          tokens.delete(raw)
+          res.writeHead(204)
+          return res.end()
+        }
+      }
+      return json(res, 404, { error: `token "${name}" not found` })
+    }
+    return json(res, 405, { error: 'method not allowed' })
+  }
+
   const sub = p.match(/^\/api\/v1\/projects\/([^/]+)\/([^/]+(?:\/[^/]+)?)$/)
   if (sub) {
     const project = decodeURIComponent(sub[1])
@@ -1155,48 +1200,6 @@ function handleApi(req, res, url) {
       return json(res, 200, { status: 'ok' })
     }
 
-    // Project-scoped API tokens.
-    if (resource === 'tokens') {
-      if (req.method === 'GET') {
-        const mine = [...tokens.values()]
-          .filter((t) => t.owner === me.username && t.project === project
-            && (!t.expires_at || Date.now() < new Date(t.expires_at).getTime()))
-          .sort((a, b) => a.name.localeCompare(b.name))
-        return json(res, 200, paged(url, mine.map(publicToken)))
-      }
-      if (req.method === 'POST') {
-        return readJSON(req, res, (body) => {
-          const name = typeof body.name === 'string' ? body.name.trim() : ''
-          if (!name) return json(res, 400, { error: 'name is required' })
-          const dup = [...tokens.values()].some((t) =>
-            t.owner === me.username && t.project === project && t.name === name,
-          )
-          if (dup) return json(res, 409, { error: `token "${name}" already exists` })
-          const raw = TOKEN_PREFIX + randomBytes(32).toString('hex')
-          const rec = {
-            name, owner: me.username, project,
-            prefix: raw.slice(0, TOKEN_PREFIX.length + 8),
-            created_at: new Date().toISOString(), last_used_at: null,
-          }
-          const ttl = Number(body.ttl_hours) || 0
-          if (ttl > 0) rec.expires_at = new Date(Date.now() + ttl * HOUR).toISOString()
-          tokens.set(raw, rec)
-          return json(res, 201, { raw, token: publicToken(rec) })
-        })
-      }
-    }
-    const tokenDel = resource.match(/^tokens\/([^/]+)$/)
-    if (req.method === 'DELETE' && tokenDel) {
-      const name = decodeURIComponent(tokenDel[1])
-      for (const [raw, t] of tokens) {
-        if (t.owner === me.username && t.project === project && t.name === name) {
-          tokens.delete(raw)
-          res.writeHead(204)
-          return res.end()
-        }
-      }
-      return json(res, 404, { error: `token "${name}" not found` })
-    }
   }
 
   return json(res, 404, { error: `unknown API route ${p}` })

@@ -231,7 +231,6 @@ func run(cmd *cobra.Command, args []string) error {
 	var st store.Store = d
 	var users auth.UserStore = d.Users()
 	var tokens auth.TokenStore = d.Tokens()
-	var access auth.ProjectAccess = d.Access()
 
 	apr := ansible_playbook_wrapper.NewAnsible(collMgr.Projects(), mgr, st, lg)
 
@@ -268,7 +267,6 @@ func run(cmd *cobra.Command, args []string) error {
 	authn := &api.Authenticator{
 		Users:  users,
 		Tokens: tokens,
-		Access: access,
 	}
 	if conf.Server.Auth.Roles.Enabled() {
 		rs, rerr := auth.NewRoleSettings(conf.Server.Auth.Roles.Default, conf.Server.Auth.Roles.Users, conf.Server.Auth.Roles.Groups)

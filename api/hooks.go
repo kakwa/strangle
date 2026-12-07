@@ -65,9 +65,6 @@ func (s *Server) Hook(c *echo.Context) error {
 		return apiStatus(http.StatusBadRequest, err)
 	}
 	coll := c.Param("project")
-	if !s.MayUse(r.Context(), r, coll) {
-		return apiStatus(http.StatusForbidden, errors.New("access to this project is denied"))
-	}
 	rev, changed, err := s.ctl.Syncer.Sync(r.Context(), coll, req.Branch)
 	if err != nil {
 		switch {

@@ -128,36 +128,19 @@ func playbookName(i int) string {
 }
 
 // seedUser is a local UI account. Its password is always its own login, which
-// keeps the test credentials easy to remember. Projects lists the
-// project names the account may use; grants are stored as explicit
-// project memberships because that is what the API checks.
+// keeps the test credentials easy to remember.
 type seedUser struct {
-	Name     string
-	Projects []string
+	Name string
 }
 
-// usersFor builds the three accounts: access to every project, to one
-// project and to two projects. With fewer than two projects, "two"
-// covers all of them; with more, it covers the first two.
-func usersFor(names []string) []seedUser {
-	two := names
-	if len(two) > 2 {
-		two = two[:2]
-	}
+// usersFor builds the three accounts. There is no per-project access
+// control, so the accounts carry no grants.
+func usersFor() []seedUser {
 	return []seedUser{
-		{Name: "admin", Projects: names},
-		{Name: "one", Projects: names[:1]},
-		{Name: "two", Projects: two},
+		{Name: "admin"},
+		{Name: "one"},
+		{Name: "two"},
 	}
-}
-
-func inProjects(names []string, name string) bool {
-	for _, n := range names {
-		if n == name {
-			return true
-		}
-	}
-	return false
 }
 
 // plan builds the whole dataset shape without touching the database. It is
@@ -274,10 +257,10 @@ func seed(ctx context.Context, o options) error {
 		}
 		log.Printf("wrote config for %d projects to %s", len(specs), o.ConfigDir)
 	}
-	if err := seedUsers(ctx, d, specs); err != nil {
+	if err := seedUsers(ctx, d); err != nil {
 		return err
 	}
-	log.Printf("created 3 users (password = login) with project grants")
+	log.Printf("created 3 users (password = login)")
 
 	//nolint:gosec // deterministic test data, not security-sensitive
 	rng := rand.New(rand.NewSource(o.Seed + 1))
@@ -373,29 +356,15 @@ func generateRuns(ctx context.Context, d *store.DB, o options, specs []projectSp
 	return runs, failed, hostRunRows, nil
 }
 
-// seedUsers creates the UI accounts and their project grants. Once any
-// membership exists, the API restricts every user to explicit grants, so the
-// admin account needs a grant for every seeded project.
-func seedUsers(ctx context.Context, d *store.DB, specs []projectSpec) error {
-	names := make([]string, 0, len(specs))
-	for _, coll := range specs {
-		names = append(names, coll.Name)
-	}
-	for _, u := range usersFor(names) {
+// seedUsers creates the local UI accounts.
+func seedUsers(ctx context.Context, d *store.DB) error {
+	for _, u := range usersFor() {
 		hash, err := auth.HashPassword(u.Name) // password == login
 		if err != nil {
 			return fmt.Errorf("hash password for user %q: %w", u.Name, err)
 		}
 		if err := d.Users().CreateUser(ctx, u.Name, hash); err != nil {
 			return fmt.Errorf("create user %q: %w", u.Name, err)
-		}
-		for _, coll := range specs {
-			if !inProjects(u.Projects, coll.Name) {
-				continue
-			}
-			if err := d.Access().Add(ctx, u.Name, coll.Name); err != nil {
-				return fmt.Errorf("grant %q access to %s: %w", u.Name, coll.Name, err)
-			}
 		}
 	}
 	return nil

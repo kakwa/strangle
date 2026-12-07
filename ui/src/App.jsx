@@ -466,7 +466,7 @@ function AppInner({ onLogout }) {
             <Route
               path="/tokens"
               element={
-                <TokensView project={selectedProject} />
+                <TokensView />
               }
             />
 

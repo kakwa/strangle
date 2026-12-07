@@ -20,12 +20,10 @@ func TestSeed(t *testing.T) {
 }
 
 type datasetCounts struct {
-	projects int
-	hosts    int
-	runs     int
-	failed   int
-	// grants maps username -> project -> number of projects granted.
-	grants    map[string]map[string]int
+	projects  int
+	hosts     int
+	runs      int
+	failed    int
 	passwords map[string]bool
 }
 
@@ -59,17 +57,9 @@ func openAndList(ctx context.Context, dsn string) (datasetCounts, error) {
 	if err != nil {
 		return out, err
 	}
-	out.grants, out.passwords = map[string]map[string]int{}, map[string]bool{}
+	out.passwords = map[string]bool{}
 	for _, u := range users {
-		out.grants[u.Name] = map[string]int{}
 		out.passwords[u.Name] = auth.VerifyPassword(u.Hash, u.Name)
-	}
-	memberships, err := d.Access().List(ctx, "")
-	if err != nil {
-		return out, err
-	}
-	for _, m := range memberships {
-		out.grants[m.Username][m.Project]++
 	}
 	return out, nil
 }
@@ -185,15 +175,9 @@ var _ = Describe("Seed", func() {
 		Expect(data.failed).To(BeNumerically(">=", 1))
 		Expect(data.failed).To(BeNumerically("<", data.runs))
 
-		Expect(data.grants).To(HaveLen(3))
+		Expect(data.passwords).To(HaveLen(3))
 		for _, name := range []string{"admin", "one", "two"} {
 			Expect(data.passwords[name]).To(BeTrue(), "user %q password is not its login", name)
 		}
-		checkGrants := func(user string, want map[string]int) {
-			Expect(data.grants[user]).To(Equal(want), "user %q grants", user)
-		}
-		checkGrants("admin", map[string]int{"c01": 1, "c02": 1, "c03": 1, "c04": 1, "c05": 1})
-		checkGrants("one", map[string]int{"c01": 1})
-		checkGrants("two", map[string]int{"c01": 1, "c02": 1})
 	})
 })

@@ -15,7 +15,7 @@ controller/
   ssh/                       SSH, certificates, host-key policies
 common/
   anonymizer/   secret masking
-  auth/         accounts, sessions, tokens, access
+  auth/         accounts, sessions, tokens, roles
   cipher/       AES-GCM at-rest encryption (`strangle:`-prefixed values)
   jobprotocol/  master/worker RPC types
   logging/      zap logger

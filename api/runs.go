@@ -49,7 +49,7 @@ func bindRunTrigger(c *echo.Context) (runTriggerRequest, error) {
 // mark that exact record as running. limit is normally empty; a host-scoped
 // trigger passes the host from the URL.
 func (s *Server) triggerRun(c *echo.Context, limit string) error {
-	if err := s.playbookScope(c); err != nil {
+	if err := s.requirePlaybook(c); err != nil {
 		return err
 	}
 	if s.ctl.Store == nil {
@@ -115,7 +115,7 @@ func (s *Server) triggerRun(c *echo.Context, limit string) error {
 // project/playbook. When host is set, the run must also have a per-host
 // result for that host.
 func (s *Server) scopedRunDetail(c *echo.Context, host string) (store.RunRecord, error) {
-	if err := s.playbookScope(c); err != nil {
+	if err := s.requirePlaybook(c); err != nil {
 		return store.RunRecord{}, err
 	}
 	if s.ctl.Store == nil {
@@ -269,12 +269,11 @@ func (s *Server) TriggerPlaybookRun(c *echo.Context) error {
 // @Success 200 {object} runListResponse "Runs"
 // @Failure 400 {object} apiError "invalid limit or cursor"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown project or playbook"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs [get]
 func (s *Server) PlaybookRuns(c *echo.Context) error {
-	if err := s.playbookScope(c); err != nil {
+	if err := s.requirePlaybook(c); err != nil {
 		return err
 	}
 	if s.ctl.Store == nil {
@@ -314,7 +313,6 @@ func (s *Server) PlaybookRuns(c *echo.Context) error {
 // @Success 200 {object} runDetailResponse "Run with task results"
 // @Failure 400 {object} apiError "invalid run ID"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown run"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs/{run} [get]
@@ -369,7 +367,6 @@ func (s *Server) TriggerHostRun(c *echo.Context) error {
 // @Success 200 {object} runDetailResponse "Run with the host's task results"
 // @Failure 400 {object} apiError "invalid run ID"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown run or host"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run} [get]
@@ -441,7 +438,6 @@ func numericIDFrom(c *echo.Context) uint64 {
 // @Success 200 {object} taskRunListResponse "Tasks"
 // @Failure 400 {object} apiError "invalid limit, cursor or run ID"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown run"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/runs/{run}/tasks [get]
@@ -466,7 +462,6 @@ func (s *Server) PlaybookRunTasks(c *echo.Context) error {
 // @Success 200 {object} taskRunListResponse "Tasks"
 // @Failure 400 {object} apiError "invalid limit, cursor or run ID"
 // @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
 // @Failure 404 {object} apiError "unknown run or host"
 // @Failure 500 {object} apiError "store error"
 // @Router  /api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks [get]
