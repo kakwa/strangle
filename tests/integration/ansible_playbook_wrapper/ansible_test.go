@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
+	"github.com/kakwa/strangle/utils/logging"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 

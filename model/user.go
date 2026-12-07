@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/auth"
 	"gorm.io/gorm"
 )
 

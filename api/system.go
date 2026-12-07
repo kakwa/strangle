@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/auth"
 	"github.com/labstack/echo/v5"
 )
 

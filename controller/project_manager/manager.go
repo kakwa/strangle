@@ -12,9 +12,9 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller/project_manager/git"
+	"github.com/kakwa/strangle/utils/logging"
 	"go.uber.org/zap"
 )
 

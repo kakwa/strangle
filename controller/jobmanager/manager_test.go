@@ -18,10 +18,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/kakwa/strangle/common/logging"
-	"github.com/kakwa/strangle/common/sandboxing"
 	"github.com/kakwa/strangle/controller/jobworker"
+	"github.com/kakwa/strangle/controller/sandbox"
 	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangle/utils/logging"
 )
 
 // TestMain lets the test binary double as the fake worker process: the

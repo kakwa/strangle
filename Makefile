@@ -16,7 +16,7 @@ CONTAINER ?= $(shell command -v podman >/dev/null 2>&1 && test -S "$${XDG_RUNTIM
 COMPOSE := $(CONTAINER) compose -f docker-compose/docker-compose.yml
 SWAG := $(GO) tool swag
 # Search dirs are listed explicitly: with Go packages under api/, controller/,
-# model/, config/, common/ and cmd/, swag would see duplicate type names when
+# model/, config/, auth/, utils/ and cmd/, swag would see duplicate type names when
 # starting from the repository root and generate mangled schema names.
 SWAG_ARGS := init --v3.1 -g openapi_general.go -d ./api,./controller,./model,./config,./common,./cmd,./tests -o ./api/docs --parseDependency
 LINT := $(GO) tool golangci-lint

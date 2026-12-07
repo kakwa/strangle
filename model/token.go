@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/auth"
 	"gorm.io/gorm"
 )
 

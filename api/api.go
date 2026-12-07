@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/common/auth"
-	"github.com/kakwa/strangle/common/logging"
+	"github.com/kakwa/strangle/auth"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/ui"
+	"github.com/kakwa/strangle/utils/logging"
 	"github.com/labstack/echo/v5"
 	echoSwagger "github.com/swaggo/echo-swagger/v2"
 	swag "github.com/swaggo/swag/v2"

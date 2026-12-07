@@ -23,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/auth"
 	"github.com/robfig/cron/v3"
 	"gopkg.in/yaml.v3"
 )
@@ -598,7 +598,7 @@ func (s *ServerConfig) validateEncryption() error {
 }
 
 // validateLogLevel applies the default and checks the level against the
-// values accepted by common/logging. "warning" is accepted as an alias for
+// values accepted by utils/logging. "warning" is accepted as an alias for
 // "warn" and normalized to it.
 func validateLogLevel(where, field string, level *string, def string) error {
 	if *level == "" {

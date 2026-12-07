@@ -47,9 +47,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/kakwa/strangle/common/cipher"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangle/utils/cipher"
 )
 
 type options struct {

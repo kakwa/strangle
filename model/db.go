@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kakwa/strangle/common/cipher"
-	"github.com/kakwa/strangle/common/logging"
+	"github.com/kakwa/strangle/utils/cipher"
+	"github.com/kakwa/strangle/utils/logging"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"

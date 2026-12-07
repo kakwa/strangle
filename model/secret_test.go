@@ -76,7 +76,7 @@ var _ = Describe("pushOldValue", func() {
 
 	It("stores a structured secret as a single element", func() {
 		// A secret whose value is itself a JSON document is stored as one string
-		// element; the whole document is what the anonymizer must mask.
+		// element; the whole document is what the redactor must mask.
 		first := `{"user":"bob","pass":"s3cr3t"}`
 		history := pushOldValue("", first)
 		history = pushOldValue(history, `{"user":"bob","pass":"newer"}`)

@@ -9,8 +9,8 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/openbao/openbao/api/v2"
 
-	"github.com/kakwa/strangle/common/vault"
 	"github.com/kakwa/strangle/config"
+	"github.com/kakwa/strangle/utils/vault"
 )
 
 // VaultClient builds a live vault.Client from the test environment for the

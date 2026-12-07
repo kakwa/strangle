@@ -8,9 +8,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/kakwa/strangle/common/anonymizer"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	store "github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangle/utils/redact"
 	"go.uber.org/zap"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -107,15 +107,15 @@ var _ = Describe("scrubValues", func() {
 
 var _ = Describe("redact", func() {
 	It("masks a secret in a string", func() {
-		Expect(redact(anonymizer.New("hunter2"), "the password is hunter2 here")).To(Equal("the password is ****** here"))
+		Expect(redactString(redact.New("hunter2"), "the password is hunter2 here")).To(Equal("the password is ****** here"))
 	})
 
-	It("leaves the string unchanged without an anonymizer", func() {
-		Expect(redact(nil, "clean")).To(Equal("clean"))
+	It("leaves the string unchanged without a redactor", func() {
+		Expect(redactString(nil, "clean")).To(Equal("clean"))
 	})
 
 	It("masks repeated occurrences", func() {
-		Expect(redact(anonymizer.New("a"), "a b a")).To(Equal("****** b ******"))
+		Expect(redactString(redact.New("a"), "a b a")).To(Equal("****** b ******"))
 	})
 })
 
@@ -134,7 +134,7 @@ func resultFixture() *ansible_playbook_wrapper.Result {
 var _ = Describe("redactResult", func() {
 	It("masks secret material out of every displayable field", func() {
 		result := resultFixture()
-		redactResult(result, anonymizer.New("s3cr3t", "bob"))
+		redactResult(result, redact.New("s3cr3t", "bob"))
 
 		Expect(result.DisplayTail).To(Equal("tail with ******"))
 		Expect(result.Errors[0].Message).To(Equal("error mentions ******"))
@@ -152,7 +152,7 @@ var _ = Describe("redactResult", func() {
 })
 
 var _ = Describe("injectSecrets", func() {
-	It("writes the resolved secrets to a private file and builds the anonymizer", func() {
+	It("writes the resolved secrets to a private file and builds the redactor", func() {
 		provider := &fakeProvider{secrets: map[string]string{
 			"plain": "hunter2",
 			"json":  `{"user":"bob","pass":"s3cr3t"}`,

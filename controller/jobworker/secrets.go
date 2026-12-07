@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/common/anonymizer"
-	"github.com/kakwa/strangle/common/vault"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
 	"github.com/kakwa/strangle/model"
+	"github.com/kakwa/strangle/utils/redact"
+	"github.com/kakwa/strangle/utils/vault"
 )
 
 // secretVariable is the name under which a run's declared secrets are injected
@@ -83,10 +83,10 @@ func (p *storedSecretProvider) Secret(ctx context.Context, project, name string)
 // value histories, so a rotated secret keeps being masked after rotation. A
 // declared secret that is not stored for the project is an error: the run must
 // not proceed with a hole in the variables the playbook expects.
-func (s *Server) injectSecrets(req RunArgs) (args []string, anon *anonymizer.Anonymizer, cleanup func(), err error) {
+func (s *Server) injectSecrets(req RunArgs) (args []string, anon *redact.Anonymizer, cleanup func(), err error) {
 	cleanup = func() {}
 	if len(req.Secrets) == 0 {
-		return req.Args, anonymizer.New(), cleanup, nil
+		return req.Args, redact.New(), cleanup, nil
 	}
 	if s.secrets == nil {
 		return nil, nil, cleanup, fmt.Errorf("secrets are declared but the worker has no store to resolve them")
@@ -134,7 +134,7 @@ func (s *Server) injectSecrets(req RunArgs) (args []string, anon *anonymizer.Ano
 
 	raws = append(raws, s.oldValues(ctx, req.Project, values)...)
 	injected := append(append([]string{}, req.Args...), "--extra-vars", "@"+f.Name())
-	return injected, anonymizer.New(scrubValues(raws)...), cleanup, nil
+	return injected, redact.New(scrubValues(raws)...), cleanup, nil
 }
 
 // oldValues returns the stored old-value histories of the resolved secrets. A
@@ -246,9 +246,9 @@ func collectStringLeaves(v any, add func(string)) {
 	}
 }
 
-// redact masks every known secret out of s. It is a no-op when the anonymizer
+// redact masks every known secret out of s. It is a no-op when the redactor
 // holds no secrets, so runs without secrets skip the work.
-func redact(a *anonymizer.Anonymizer, s string) string {
+func redactString(a *redact.Anonymizer, s string) string {
 	if !a.HasSecrets() {
 		return s
 	}
@@ -260,7 +260,7 @@ func redact(a *anonymizer.Anonymizer, s string) string {
 // diffs and errors, and any fact that echoes a secret. The masked result is
 // what crosses the wire and is persisted, so secret values never reach the
 // store.
-func redactResult(result *ansible_playbook_wrapper.Result, a *anonymizer.Anonymizer) {
+func redactResult(result *ansible_playbook_wrapper.Result, a *redact.Anonymizer) {
 	if !a.HasSecrets() {
 		return
 	}

@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 
 	"github.com/kakwa/strangle/api"
-	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/auth"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"

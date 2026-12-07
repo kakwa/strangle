@@ -1,4 +1,4 @@
-package anonymizer
+package redact
 
 import (
 	"strings"

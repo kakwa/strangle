@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/kakwa/strangle/common/auth"
+	"github.com/kakwa/strangle/auth"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
 	"github.com/spf13/cobra"

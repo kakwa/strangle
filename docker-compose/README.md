@@ -75,7 +75,7 @@ loaded into the `ssh_keys` table — one row per project — by the loader tool
 ## Running the integration tests
 
 The integration suites (`tests/integration/...`, plus the live-Vault tests in
-`common/vault`) need a live PostgreSQL and Vault. `make test` and
+`utils/vault`) need a live PostgreSQL and Vault. `make test` and
 `make coverage` set this up automatically through
 [`scripts/run-with-deps.sh`](../scripts/run-with-deps.sh):
 

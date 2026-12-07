@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/kakwa/strangle/common/jobprotocol"
-	"github.com/kakwa/strangle/common/logging"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	"github.com/kakwa/strangle/controller/jobprotocol"
 	"github.com/kakwa/strangle/controller/ssh"
+	"github.com/kakwa/strangle/utils/logging"
 	"go.uber.org/zap"
 )
 
@@ -131,7 +131,7 @@ func (s *Server) RunPlaybook(req RunArgs) RunReply {
 	redactResult(&result, anon)
 	reply := RunReply{
 		ExitCode: result.ExitCode,
-		Error:    redact(anon, errorString(err)),
+		Error:    redactString(anon, errorString(err)),
 		Facts:    result.Facts,
 		Errors:   result.Errors,
 	}

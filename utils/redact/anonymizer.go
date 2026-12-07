@@ -1,7 +1,7 @@
-// Package anonymizer removes secret values from free-form text such as logs,
+// Package redact removes secret values from free-form text such as logs,
 // traces, command output and diffs, so no password (current or previous) is
 // ever visible in clear text.
-package anonymizer
+package redact
 
 import (
 	"sort"
@@ -41,7 +41,7 @@ func New(values ...string) *Anonymizer {
 }
 
 // Anonymize returns s with every occurrence of each secret replaced by Mask.
-// It is a no-op when the anonymizer holds no secrets.
+// It is a no-op when the redact holds no secrets.
 func (a *Anonymizer) Anonymize(s string) string {
 	if a == nil || len(a.secrets) == 0 {
 		return s

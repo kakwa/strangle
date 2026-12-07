@@ -1,6 +1,6 @@
 package jobmanager
 
-import "github.com/kakwa/strangle/common/jobprotocol"
+import "github.com/kakwa/strangle/controller/jobprotocol"
 
 // The RPC message types are shared with the worker side of the connection.
 type (
