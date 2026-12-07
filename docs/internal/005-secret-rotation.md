@@ -1,6 +1,6 @@
 # 005. Secret rotation design
 
-Versioned secrets use reserved companions named `__name__<KEY>`. They are system-managed: never listed, exported or editable through the normal API. Deleting a secret deletes its companions.
+Versioned secrets use reserved companions named `__name__<KEY>`. They are system-managed: never listed or editable through the normal API. Deleting a secret deletes its companions.
 
 ## Companions
 
@@ -23,7 +23,7 @@ Generators: `{ "kind": "random", "length": 32, "charset": "alnum" }`; kinds are 
 
 ## Reading and ticker
 
-`GET /api/v1/projects/{project}/secrets/{name}` returns `{"value": "...", "uuid": "..."}` and updates `last_read`.
+`GET /api/v1/projects/{project}/secrets/{name}` returns the identity plus `{"uuid": "..."}` for versioned secrets and updates `last_read`; the value is never returned.
 
 ```http
 POST /api/v1/projects/{project}/secret-tickers/{uuid}

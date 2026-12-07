@@ -8,21 +8,19 @@ import (
 	"strings"
 
 	"github.com/kakwa/strangle/common/auth"
-	"github.com/kakwa/strangle/common/vault"
 	"github.com/labstack/echo/v5"
 )
 
 // Authenticator holds the authentication dependencies the server talks to.
 // Every field may be nil when the corresponding feature is off: Users when
 // there is no account store, Tokens when no user API tokens are kept, Access
-// when projects are not restricted by membership, Vault when vault-type
-// secrets cannot be read, Roles when every identity resolves to admin, and
-// LDAP or OAuth2 when that login backend is not configured.
+// when projects are not restricted by membership, Roles when every identity
+// resolves to admin, and LDAP or OAuth2 when that login backend is not
+// configured.
 type Authenticator struct {
 	Users  auth.UserStore
 	Tokens auth.TokenStore
 	Access auth.ProjectAccess
-	Vault  *vault.Client
 	Roles  *auth.RoleSettings
 	LDAP   *auth.LDAPClient
 	OAuth2 *auth.OAuth2Client

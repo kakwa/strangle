@@ -34,15 +34,15 @@ GET    /api/v1/projects/{project}/secrets/{name}
 PUT    /api/v1/projects/{project}/secrets/{name}
 DELETE /api/v1/projects/{project}/secrets/{name}
 POST   /api/v1/projects/{project}/secrets/{name}/rotate
-GET    /api/v1/projects/{project}/secrets/export
 ```
 
+The API never returns secret values: requests carry the values, responses only the identity (name, type, vault path, version UUID, update time).
+
 - **List** returns name, type, vault path and update time; never values.
-- **Create** takes `name` and an internal `value`; the response includes the value once.
-- **Get one** returns the value and, for versioned secrets, the version UUID. Reads are logged.
+- **Create** takes `name` and an internal `value`; the response never includes the value.
+- **Get one** returns the identity and, for versioned secrets, the version UUID; never the value. Reads are logged.
 - **Update** replaces an internal value or a vault path.
 - **Delete** removes the secret and its history.
-- **Export** returns all project secrets with values.
 - **Rotate** creates a new version from the generator or an explicit `value`.
 
 ```sh

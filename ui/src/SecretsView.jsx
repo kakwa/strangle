@@ -20,18 +20,17 @@ import { fmtTime } from './format'
 
 // SecretsView is project-scoped: it stores, rotates and deletes the secret
 // values that playbooks reference through the `secrets:` list in strangle.yml.
-// A value is shown exactly once, on creation and on rotation, and again only
-// through the explicit export below; the list never carries values.
+// The API never returns values: the view only confirms the identity of a
+// stored or rotated secret and manages the rows in the list.
 export function SecretsView({ project }) {
   const [secrets, setSecrets] = useState(null)
   const [loadError, setLoadError] = useState(null)
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(null) // 'create' | 'export' | a rotated name
+  const [busy, setBusy] = useState(null) // 'create' | a rotated name
   const [error, setError] = useState(null)
-  const [created, setCreated] = useState(null) // { name, value }
+  const [created, setCreated] = useState(null) // { name, kind: 'stored' | 'rotated' }
   const [rotateTarget, setRotateTarget] = useState(null) // { name, value }
-  const [exported, setExported] = useState(null) // { project, secrets }
   const [refresh, setRefresh] = useState(0)
 
   const base = project ? projectPath(project, 'secrets') : null
@@ -39,7 +38,6 @@ export function SecretsView({ project }) {
   useEffect(() => {
     setSecrets(null)
     setCreated(null)
-    setExported(null)
     if (!base) return undefined
     let active = true
     const load = async () => {
@@ -70,7 +68,7 @@ export function SecretsView({ project }) {
         body: JSON.stringify({ name: name.trim(), value }),
       })
       if (!res.ok) throw await requestError(res)
-      setCreated(await readJSON(res))
+      setCreated({ name: name.trim(), kind: 'stored' })
       setName('')
       setValue('')
       setRefresh((n) => n + 1)
@@ -96,7 +94,7 @@ export function SecretsView({ project }) {
         },
       )
       if (!res.ok) throw await requestError(res)
-      setCreated(await readJSON(res))
+      setCreated({ name: rotateTarget.name, kind: 'rotated' })
       setRotateTarget(null)
       setRefresh((n) => n + 1)
     } catch (err) {
@@ -117,21 +115,6 @@ export function SecretsView({ project }) {
       if (!res.ok) throw await requestError(res)
       if (created && created.name === secretName) setCreated(null)
       setRefresh((n) => n + 1)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const exportAll = async () => {
-    if (!base || busy) return
-    setBusy('export')
-    setError(null)
-    try {
-      const res = await fetch(`${base}/export`)
-      if (!res.ok) throw await requestError(res)
-      setExported(await readJSON(res))
     } catch (err) {
       setError(err.message)
     } finally {
@@ -186,14 +169,11 @@ export function SecretsView({ project }) {
       </Card>
 
       {created && (
-        <Alert color="teal" title={`Secret ${created.name} stored`} icon={<IconLock size={16} />}>
-          <Group align="flex-start" gap="sm">
-            <Text size="sm">
-              Copy the value now — it is shown exactly once and can never be
-              recovered except through the export below:
-            </Text>
-            <Code copyable>{created.value}</Code>
-          </Group>
+        <Alert color="teal" title={`Secret ${created.name} ${created.kind}`} icon={<IconLock size={16} />}>
+          <Text size="sm">
+            The API never returns secret values, so the value you entered
+            cannot be read back.
+          </Text>
         </Alert>
       )}
 
@@ -296,31 +276,6 @@ export function SecretsView({ project }) {
         </Card>
       )}
 
-      <Card withBorder>
-        <Group justify="space-between" align="flex-start">
-          <Group gap="sm" align="center">
-            <Title order={5}>Export</Title>
-            <Text size="xs" c="dimmed">
-              Every secret of the project, values included.
-            </Text>
-          </Group>
-          <Button
-            size="xs"
-            variant="light"
-            color="indigo"
-            loading={busy === 'export'}
-            disabled={busy !== null && busy !== 'export'}
-            onClick={exportAll}
-          >
-            Export secrets
-          </Button>
-        </Group>
-        {exported && (
-          <pre style={{ marginTop: 12, fontSize: 12, overflowX: 'auto' }}>
-            {JSON.stringify(exported, null, 2)}
-          </pre>
-        )}
-      </Card>
     </Stack>
   )
 }

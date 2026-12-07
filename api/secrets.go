@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,18 +8,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kakwa/strangle/common/vault"
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
 	"github.com/labstack/echo/v5"
 )
 
-// Secret management endpoints. Secret values are shown once, on creation and
-// on rotation, and again only through the explicit export endpoint: list and
-// detail responses never carry values, and the worker resolves declared names
-// from the store at run time. A vault-type secret is the exception to value
-// storage: its row holds only the KV path of the value, and the value itself
-// is read from the configured Vault (or OpenBao) KV v2 mount on demand.
+// Secret management endpoints. The API never returns secret values: every
+// response carries only the secret's identity, type, KV path, version UUID
+// and update time, and the worker resolves declared names from the store at
+// run time. A vault-type secret is the exception to value storage: its row
+// holds only the KV path of the value, and the value itself stays in the
+// configured Vault (or OpenBao) KV v2 mount, read by the worker at run time.
 
 type secretInfo struct {
 	Name string `json:"name"`
@@ -52,16 +50,17 @@ type secretCreateRequest struct {
 	Setting *store.Setting `json:"setting,omitempty"`
 }
 
-// secretValueResponse is the create/rotation response. The value is shown
-// once; the API never returns it again except through the export endpoint.
-// UUID identifies the current version of a versioned secret; clients keep it
-// next to the cached value and report usage through the ticker. Path is
-// echoed by the vault-secret path update, whose response carries no value.
-type secretValueResponse struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-	UUID  string `json:"uuid,omitempty"`
-	Path  string `json:"path,omitempty"`
+// secretDetailResponse is the response of the single-secret endpoints. The
+// API never returns secret values: the response carries the secret's
+// identity and type, the KV path of a vault-type secret, the current version
+// UUID of a versioned internal secret (clients keep it and report usage
+// through the ticker), and the update time.
+type secretDetailResponse struct {
+	Name      string    `json:"name"`
+	Type      string    `json:"type,omitempty"`
+	Path      string    `json:"path,omitempty"`
+	UUID      string    `json:"uuid,omitempty"`
+	UpdatedAt time.Time `json:"updated_at,omitempty"`
 }
 
 // validateKVPath checks a KV v2 path relative to the configured KV mount: it
@@ -78,36 +77,6 @@ func validateKVPath(path string) (string, error) {
 		}
 	}
 	return trimmed, nil
-}
-
-// vaultValue resolves the value of a vault-type secret from the configured
-// Vault KV store. The KV secret at the path holds one key per secret name,
-// matching the shape the worker expects at run time. On failure it returns
-// the HTTP status to answer with: 503 when the server has no vault block,
-// 404 when the KV secret or key is missing, 502 for any other Vault error.
-func (s *Server) vaultValue(ctx context.Context, rec store.SecretRecord) (string, int, error) {
-	if s.authn.Vault == nil {
-		return "", http.StatusServiceUnavailable, errors.New("vault is not configured (server: vault block)")
-	}
-	data, err := s.authn.Vault.ReadKV(ctx, rec.Path)
-	if err != nil {
-		if errors.Is(err, vault.ErrNotFound) {
-			return "", http.StatusNotFound, fmt.Errorf("no secrets stored at vault path %q", rec.Path)
-		}
-		return "", http.StatusBadGateway, err
-	}
-	value, ok := data[rec.Name]
-	if !ok {
-		return "", http.StatusNotFound, fmt.Errorf("vault secret %q: no key %q at path %q", rec.Name, rec.Name, rec.Path)
-	}
-	return value, 0, nil
-}
-
-// secretExportResponse is the payload of the export endpoint: every secret of
-// the project with its value.
-type secretExportResponse struct {
-	Project string            `json:"project"`
-	Secrets map[string]string `json:"secrets"`
 }
 
 // ListSecrets godoc
@@ -160,19 +129,17 @@ func (s *Server) ListSecrets(c *echo.Context) error {
 // GetSecret godoc
 //
 // @ID      get_projects_project_secrets_name
-// @Summary Read one secret of a project
+// @Summary Read the detail of one secret of a project
 // @Tags    secrets
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
 // @Param   name path string true "Secret name"
-// @Success 200 {object} secretValueResponse "Value and current version UUID"
+// @Success 200 {object} secretDetailResponse "Secret identity, version UUID and vault path (values are never returned)"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown project or secret, or no KV secret at the path (vault type)"
-// @Failure 502 {object} apiError "Vault error (vault type)"
-// @Failure 503 {object} apiError "vault is not configured (vault type)"
+// @Failure 404 {object} apiError "unknown project or secret"
 // @Router  /api/v1/projects/{project}/secrets/{name} [get]
 func (s *Server) GetSecret(c *echo.Context) error {
 	r := c.Request()
@@ -192,8 +159,8 @@ func (s *Server) GetSecret(c *echo.Context) error {
 	if store.IsReservedName(name) {
 		return apiStatus(http.StatusBadRequest, fmt.Errorf("secret %q: %w", name, store.ErrReservedSecretName))
 	}
-	// A vault-type secret has no stored value and no version metadata: its
-	// value is read from the configured Vault KV store at its path.
+	// A vault-type secret has no stored value and no version metadata: the
+	// detail carries only its KV path, the value stays in Vault.
 	secret, err := s.ctl.Store.Secret(r.Context(), id, name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -204,18 +171,16 @@ func (s *Server) GetSecret(c *echo.Context) error {
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	if secret.Type == store.SecretTypeVault {
-		value, status, err := s.vaultValue(r.Context(), secret)
-		if err != nil {
-			return apiStatus(status, err)
-		}
-		if s.authLogger != nil {
-			s.authLogger.Infow("secret read",
-				"project", c.Param("project"), "secret", name, "type", "vault")
-		}
-		return c.JSON(http.StatusOK, secretValueResponse{Name: name, Value: value})
+	if s.authLogger != nil {
+		s.authLogger.Infow("secret detail read",
+			"project", c.Param("project"), "secret", name, "type", secret.Type)
 	}
-	value, versionUUID, err := s.ctl.Store.ReadSecret(r.Context(), id, name)
+	if secret.Type == store.SecretTypeVault {
+		return c.JSON(http.StatusOK, secretDetailResponse{
+			Name: name, Type: secret.Type, Path: secret.Path, UpdatedAt: secret.UpdatedAt,
+		})
+	}
+	_, versionUUID, err := s.ctl.Store.ReadSecret(r.Context(), id, name)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return apiStatus(http.StatusNotFound, err)
@@ -225,12 +190,8 @@ func (s *Server) GetSecret(c *echo.Context) error {
 		}
 		return apiStatus(http.StatusInternalServerError, err)
 	}
-	if s.authLogger != nil {
-		s.authLogger.Infow("secret read",
-			"project", c.Param("project"), "secret", c.Param("name"))
-	}
-	return c.JSON(http.StatusOK, secretValueResponse{
-		Name: name, Value: value, UUID: versionUUID,
+	return c.JSON(http.StatusOK, secretDetailResponse{
+		Name: name, Type: secret.Type, UUID: versionUUID, UpdatedAt: secret.UpdatedAt,
 	})
 }
 
@@ -244,7 +205,7 @@ func (s *Server) GetSecret(c *echo.Context) error {
 // @Security userBearer
 // @Param   project path string true "Project (project) name"
 // @Param   request body secretCreateRequest true "secret details"
-// @Success 201 {object} secretValueResponse "Created; the value is shown once (internal type only)"
+// @Success 201 {object} secretDetailResponse "Created (values are never returned)"
 // @Failure 400 {object} apiError "invalid request"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
@@ -308,7 +269,7 @@ func (s *Server) CreateSecret(c *echo.Context) error {
 			s.authLogger.Infow("secret stored",
 				"project", c.Param("project"), "secret", req.Name, "type", "vault")
 		}
-		return c.JSON(http.StatusCreated, secretValueResponse{Name: req.Name, Path: path})
+		return c.JSON(http.StatusCreated, secretDetailResponse{Name: req.Name, Type: secretType, Path: path})
 	}
 	value := req.Value
 	if value == "" && req.Setting != nil {
@@ -347,7 +308,7 @@ func (s *Server) CreateSecret(c *echo.Context) error {
 			"project", c.Param("project"), "secret", req.Name)
 	}
 	_, versionUUID, _ := s.ctl.Store.ReadSecret(r.Context(), id, req.Name)
-	return c.JSON(http.StatusCreated, secretValueResponse{Name: req.Name, Value: value, UUID: versionUUID})
+	return c.JSON(http.StatusCreated, secretDetailResponse{Name: req.Name, Type: secretType, UUID: versionUUID})
 }
 
 // UpdateSecret godoc
@@ -361,7 +322,7 @@ func (s *Server) CreateSecret(c *echo.Context) error {
 // @Param   project path string true "Project (project) name"
 // @Param   name path string true "Secret name"
 // @Param   request body secretCreateRequest true "new value (internal) or new path (vault)"
-// @Success 200 {object} secretValueResponse "Rotated; the value is shown once (vault type: path updated, no value)"
+// @Success 200 {object} secretDetailResponse "Rotated (values are never returned)"
 // @Failure 400 {object} apiError "invalid request"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
@@ -427,7 +388,7 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 			s.authLogger.Infow("secret path updated",
 				"project", c.Param("project"), "secret", name)
 		}
-		return c.JSON(http.StatusOK, secretValueResponse{Name: name, Path: updated.Path})
+		return c.JSON(http.StatusOK, secretDetailResponse{Name: name, Type: secret.Type, Path: updated.Path})
 	}
 	if req.Path != "" {
 		return apiStatus(http.StatusBadRequest, errors.New("path can only be set on vault-type secrets"))
@@ -457,9 +418,7 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 			s.authLogger.Infow("secret rotated",
 				"project", c.Param("project"), "secret", name)
 		}
-		return c.JSON(http.StatusOK, secretValueResponse{
-			Name: name, Value: res.Value, UUID: res.UUID,
-		})
+		return c.JSON(http.StatusOK, secretDetailResponse{Name: name, Type: secret.Type, UUID: res.UUID})
 	}
 	// Legacy path: the secret has no rotation setting and stays manually
 	// managed — the value is simply replaced.
@@ -473,7 +432,7 @@ func (s *Server) UpdateSecret(c *echo.Context) error {
 		s.authLogger.Infow("secret rotated",
 			"project", c.Param("project"), "secret", name)
 	}
-	return c.JSON(http.StatusOK, secretValueResponse{Name: name, Value: req.Value})
+	return c.JSON(http.StatusOK, secretDetailResponse{Name: name, Type: secret.Type})
 }
 
 // RotateSecretRequest is the optional body of the admin rotate endpoint. A
@@ -494,7 +453,7 @@ type RotateSecretRequest struct {
 // @Param   project path string true "Project (project) name"
 // @Param   name path string true "Secret name"
 // @Param   request body RotateSecretRequest false "optional explicit value"
-// @Success 200 {object} secretValueResponse "Rotated; the value is shown once"
+// @Success 200 {object} secretDetailResponse "Rotated (values are never returned)"
 // @Failure 400 {object} apiError "invalid request"
 // @Failure 401 {object} apiError "not authenticated"
 // @Failure 403 {object} apiError "access denied"
@@ -543,8 +502,8 @@ func (s *Server) RotateSecret(c *echo.Context) error {
 		s.authLogger.Infow("secret rotated",
 			"project", c.Param("project"), "secret", c.Param("name"), "forced", res.Forced)
 	}
-	return c.JSON(http.StatusOK, secretValueResponse{
-		Name: c.Param("name"), Value: res.Value, UUID: res.UUID,
+	return c.JSON(http.StatusOK, secretDetailResponse{
+		Name: c.Param("name"), Type: store.SecretTypeInternal, UUID: res.UUID,
 	})
 }
 
@@ -589,60 +548,4 @@ func (s *Server) DeleteSecret(c *echo.Context) error {
 			"project", c.Param("project"), "secret", c.Param("name"))
 	}
 	return c.NoContent(http.StatusNoContent)
-}
-
-// ExportSecrets godoc
-//
-// @ID      get_projects_project_secrets_export
-// @Summary Export every secret stored for a project
-// @Tags    secrets
-// @Produce json
-// @Security sessionCookie
-// @Security userBearer
-// @Param   project path string true "Project (project) name"
-// @Success 200 {object} secretExportResponse "All secrets, values included"
-// @Failure 401 {object} apiError "not authenticated"
-// @Failure 403 {object} apiError "access denied"
-// @Failure 404 {object} apiError "unknown project, or no KV secret at the path (vault type)"
-// @Failure 502 {object} apiError "Vault error (vault type)"
-// @Failure 503 {object} apiError "vault is not configured (vault type)"
-// @Router  /api/v1/projects/{project}/secrets/export [get]
-func (s *Server) ExportSecrets(c *echo.Context) error {
-	r := c.Request()
-	if _, err := s.requireProject(c); err != nil {
-		return err
-	}
-	id, err := s.ctl.Store.ProjectID(r.Context(), c.Param("project"))
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return apiStatus(http.StatusNotFound, err)
-		}
-		return apiStatus(http.StatusInternalServerError, err)
-	}
-	secrets, err := s.ctl.Store.ListSecrets(r.Context(), id)
-	if err != nil {
-		return apiStatus(http.StatusInternalServerError, err)
-	}
-	values := make(map[string]string, len(secrets))
-	for _, rec := range secrets {
-		if rec.Type == store.SecretTypeVault {
-			// A vault secret's value is read from the configured Vault KV
-			// store, not from the row.
-			value, status, verr := s.vaultValue(r.Context(), rec)
-			if verr != nil {
-				return apiStatus(status, verr)
-			}
-			values[rec.Name] = value
-			continue
-		}
-		values[rec.Name] = rec.Value
-	}
-	if s.authLogger != nil {
-		s.authLogger.Infow("secrets exported",
-			"project", c.Param("project"), "count", len(secrets))
-	}
-	return c.JSON(http.StatusOK, secretExportResponse{
-		Project: c.Param("project"),
-		Secrets: values,
-	})
 }

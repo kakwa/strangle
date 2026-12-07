@@ -24,8 +24,8 @@ import (
 
 // Reserved companion name prefixes. A secret named "db_password" carries its
 // system-managed state in three sibling records whose names start with these
-// prefixes; those siblings are never listed, exported or manageable through
-// the normal secret API.
+// prefixes; those siblings are never listed or manageable through the normal
+// secret API.
 const (
 	SettingPrefix  = "__setting__"
 	MetadataPrefix = "__metadata__"

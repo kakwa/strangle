@@ -15,7 +15,7 @@ vault:
   ca_cert_file: /etc/ssl/vault-ca.pem          # optional
 ```
 
-The block is active when `addr` is set. Without it, vault secrets can be created and listed but reading returns `503`.
+The block is active when `addr` is set. Without it the API still stores, lists and details vault-type secrets — it never reads values — but the worker cannot resolve them at run time.
 
 Strangle logs in through AppRole and caches the token until shortly before lease expiry. The role needs read access to the used paths:
 
@@ -48,14 +48,7 @@ Content-Type: application/json
 
 - Create stores only name, type and path.
 - Update changes the path; a vault secret accepts no `value`.
-- List never returns the value.
-- Detail and export resolve values on demand.
-
-| Condition                | Response |
-| ------------------------ | -------- |
-| Missing KV secret or key | `404`    |
-| Vault not configured     | `503`    |
-| Other Vault error        | `502`    |
+- List and detail never return the value: detail answers with the path, so the API needs no Vault connection at all.
 
 The worker resolves values at run time and injects them as `strangle_secrets.<name>`. See [Secrets](005-secrets.md).
 

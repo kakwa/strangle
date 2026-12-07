@@ -251,17 +251,6 @@ func run(cmd *cobra.Command, args []string) error {
 	if collMgr.HasGit() {
 		syncer = collMgr
 	}
-	// The optional Vault block configures the Vault (or OpenBao) KV v2
-	// backend that vault-type secrets are read from. An absent block leaves
-	// the client nil: vault-type secrets then fail to resolve, and the API
-	// cannot read or export them.
-	var vaultClient *vault.Client
-	if conf.Server.Vault.Enabled() {
-		vaultClient, err = vault.New(conf.Server.Vault)
-		if err != nil {
-			return fail("failed to initialize Vault client: %w", err)
-		}
-	}
 	// The controller macro groups the components the API talks to.
 	ctl := &controller.Controller{
 		Applier:  apr,
@@ -280,7 +269,6 @@ func run(cmd *cobra.Command, args []string) error {
 		Users:  users,
 		Tokens: tokens,
 		Access: access,
-		Vault:  vaultClient,
 	}
 	if conf.Server.Auth.Roles.Enabled() {
 		rs, rerr := auth.NewRoleSettings(conf.Server.Auth.Roles.Default, conf.Server.Auth.Roles.Users, conf.Server.Auth.Roles.Groups)

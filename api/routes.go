@@ -56,8 +56,6 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	coll.DELETE("/ssh-keys/:name", s.DeleteSSHKey, asSecretManager(s))
 	coll.GET("/secrets", s.ListSecrets)
 	coll.POST("/secrets", s.CreateSecret, asSecretManager(s))
-	coll.GET("/secrets/export", s.ExportSecrets)
-	// Static /secrets/export takes precedence over /secrets/:name in Echo v5.
 	coll.GET("/secrets/:name", s.GetSecret)
 	coll.PUT("/secrets/:name", s.UpdateSecret, asSecretManager(s))
 	coll.POST("/secrets/:name/rotate", s.RotateSecret, asSecretManager(s))

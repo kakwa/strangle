@@ -11,6 +11,7 @@ import (
 	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/controller"
 	"github.com/kakwa/strangle/controller/ansible_playbook_wrapper"
+	store "github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/tests/testutil"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -19,8 +20,9 @@ import (
 
 // newSecretsTestServer builds a server over the standard two-project
 // configuration with the projects synced into the store, so the
-// project-scoped secret endpoints resolve their project IDs.
-func newSecretsTestServer(t GinkgoTInterface) *api.Server {
+// project-scoped secret endpoints resolve their project IDs. It returns the
+// store as well, for direct lookups.
+func newSecretsTestServer(t GinkgoTInterface) (*api.Server, *store.DB) {
 	t.Helper()
 	st := testutil.OpenDB(t, "secrets")
 	if err := st.SyncProjects(context.Background(), testProjects); err != nil {
@@ -28,13 +30,15 @@ func newSecretsTestServer(t GinkgoTInterface) *api.Server {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
-	return api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
+	s := api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st}, nil, zap.NewNop())
+	return s, st
 }
 
 var _ = Describe("Secret CRUD", func() {
-	It("creates, rotates, exports, and deletes secrets without leaking values in listings", func() {
-		s := newSecretsTestServer(GinkgoT())
+	It("creates, rotates, and deletes secrets without ever returning values", func() {
+		s, st := newSecretsTestServer(GinkgoT())
 		base := "/api/v1/projects/home/secrets"
+		ctx := context.Background()
 
 		// Empty at first; the listing never carries values.
 		rec := doGet(GinkgoT(), s, base)
@@ -42,13 +46,20 @@ var _ = Describe("Secret CRUD", func() {
 		list, _ := decodeList[secretEntry](GinkgoT(), rec.Body.Bytes())
 		Expect(list).To(BeEmpty())
 
-		// Create returns the value exactly once.
+		// Create confirms the name and type; the value is never returned.
 		rec = postJSON(GinkgoT(), s, base, `{"name":"db_creds","value":"hunter2"}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
+		Expect(rec.Body.String()).ToNot(ContainSubstring("hunter2"))
 		var created secretValue
 		Expect(json.NewDecoder(rec.Body).Decode(&created)).To(Succeed())
 		Expect(created.Name).To(Equal("db_creds"))
-		Expect(created.Value).To(Equal("hunter2"))
+		Expect(created.Type).To(Equal("internal"))
+		// The value was stored, though.
+		pid, err := st.ProjectID(ctx, "home")
+		Expect(err).ToNot(HaveOccurred())
+		stored, _, err := st.ReadSecret(ctx, pid, "db_creds")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(stored).To(Equal("hunter2"))
 
 		// A duplicate name conflicts within the same project; the same name in
 		// another project is a different scope.
@@ -67,25 +78,16 @@ var _ = Describe("Secret CRUD", func() {
 		Expect(list[0].UpdatedAt).ToNot(BeZero())
 		Expect(rec.Body.String()).ToNot(ContainSubstring("hunter2"))
 
-		// Rotation replaces the value and shows the new one once.
+		// Rotation replaces the value; the response never carries it.
 		rec = putJSON(GinkgoT(), s, base+"/db_creds", `{"name":"ignored","value":"s3cr3t-v2"}`, nil)
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
+		Expect(rec.Body.String()).ToNot(ContainSubstring("s3cr3t-v2"))
 		var rotated secretValue
 		Expect(json.NewDecoder(rec.Body).Decode(&rotated)).To(Succeed())
 		Expect(rotated.Name).To(Equal("db_creds"))
-		Expect(rotated.Value).To(Equal("s3cr3t-v2"))
-
-		// Export returns every stored value for the project.
-		rec = doGet(GinkgoT(), s, base+"/export")
-		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
-		var export secretExport
-		Expect(json.NewDecoder(rec.Body).Decode(&export)).To(Succeed())
-		Expect(export.Project).To(Equal("home"))
-		Expect(export.Secrets["db_creds"]).To(Equal("s3cr3t-v2"))
-		rec = doGet(GinkgoT(), s, edge+"/export")
-		var edgeExport secretExport
-		Expect(json.NewDecoder(rec.Body).Decode(&edgeExport)).To(Succeed())
-		Expect(edgeExport.Secrets["db_creds"]).To(Equal("edge-value"))
+		stored, _, err = st.ReadSecret(ctx, pid, "db_creds")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(stored).To(Equal("s3cr3t-v2"))
 
 		// Delete removes the secret; a second delete is a 404.
 		Expect(deleteWith(GinkgoT(), s, base+"/db_creds", nil).Code).To(Equal(http.StatusNoContent))
@@ -101,7 +103,7 @@ var _ = Describe("Secret Input Validation", func() {
 	var s *api.Server
 
 	BeforeEach(func() {
-		s = newSecretsTestServer(GinkgoT())
+		s, _ = newSecretsTestServer(GinkgoT())
 	})
 
 	base := "/api/v1/projects/home/secrets"
@@ -131,8 +133,6 @@ var _ = Describe("Secret Input Validation", func() {
 			To(Equal(http.StatusNotFound))
 		Expect(deleteWith(GinkgoT(), s, base+"/nope", nil).Code).
 			To(Equal(http.StatusNotFound))
-		Expect(doGet(GinkgoT(), s, "/api/v1/projects/nope/secrets/export").Code).
-			To(Equal(http.StatusNotFound))
 	})
 })
 
@@ -160,21 +160,18 @@ var _ = Describe("Secret Session Requirement", func() {
 	})
 })
 
-// secretEntry is the list/detail form of a secret: name and updated_at only.
+// secretEntry is the list form of a secret: name and updated_at only.
 type secretEntry struct {
 	Name      string    `json:"name"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// secretValue is the create/rotation response, the only non-export response
-// that carries the value.
+// secretValue is the create/rotation/detail response: the API never returns
+// secret values, so it carries the identity, type, version UUID and the
+// vault path of a vault-type secret.
 type secretValue struct {
 	Name  string `json:"name"`
-	Value string `json:"value"`
-}
-
-// secretExport is the export endpoint payload.
-type secretExport struct {
-	Project string            `json:"project"`
-	Secrets map[string]string `json:"secrets"`
+	Type  string `json:"type"`
+	UUID  string `json:"uuid"`
+	Path  string `json:"path"`
 }
