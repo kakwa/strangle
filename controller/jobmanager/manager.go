@@ -332,7 +332,7 @@ func (m *Manager) start(s *slot) error {
 	_ = os.Remove(s.socket)
 
 	args := []string{"worker", "--socket", s.socket, "--worker-id", strconv.Itoa(s.id),
-		"-s", m.serverConfig, "-c", m.projectConfig}
+		"-s", m.serverConfig, "-p", m.projectConfig}
 	if s.manifest != "" {
 		args = append(args, "--sandbox", s.manifest)
 	}

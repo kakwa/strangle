@@ -1,7 +1,7 @@
 # The Ansible projects of the docker-compose test stack (project.yml).
 # Start the server from the repository root with:
 #
-#   ./bin/strangle-server serve -s tests/server.yml -c tests/project.yml
+#   ./bin/strangle-server serve -s tests/server.yml -p tests/project.yml
 #
 # Each entry points at a project directory in this directory; each project
 # directory carries its own strangle.yml with its named playbooks. Relative

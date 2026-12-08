@@ -31,7 +31,7 @@ database:
 # in the database. Required: the server refuses to start without it. The
 # value below is a development placeholder — generate your own with
 # `openssl rand -base64 32` and keep it secret. See
-# docs/009-encryption-at-rest.md.
+# docs/007-encryption-at-rest.md.
 encryption:
   key: RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw=
 
@@ -47,11 +47,6 @@ workers: 2
 # this file's directory. Defaults to "workdir" next to this file.
 workdir: ../tests/workdir/
 
-# Webhook token for the git-project hook endpoint. When set, the project
-# hook (POST /api/v1/projects/{project}/hook) without a UI
-# session requires the token: `Authorization: Bearer <token>` or the
-# `X-Strangle-Token` header.
-#
 # Run the API open, bypassing authentication entirely. Unless it is set, at
 # least one login backend below must be enabled (local, LDAP or OAuth2) or
 # the server refuses to start. Use only for local/dev setups. Without a user
@@ -63,8 +58,6 @@ auth_disable: true
 # auth:
 #   local:
 #     enabled: true        # local user login; the default is off
-#   token: change-me       # webhook token, only accepted by project hooks
-#   cli_token: st_...      # user API token for out-of-band API clients
 #   ldap:
 #     enabled: true        # LDAP login; url and base_dn become required
 #     url: ldap://ldap.example.com
@@ -86,7 +79,7 @@ auth_disable: true
 # when addr is set; without it, vault-type secrets can be created and listed
 # but resolving them fails. The AppRole needs read access to the used KV
 # paths, e.g. `path "secret/data/projects/*" { capabilities = ["read"] }`.
-# See docs/006-secrets-vault.md.
+# See docs/005-secrets-vault.md.
 # vault:
 #   addr: https://vault.example.com   # required
 #   namespace: ""                     # optional

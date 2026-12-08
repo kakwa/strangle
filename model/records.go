@@ -237,9 +237,10 @@ type Store interface {
 	// rotation has come due, across all projects.
 	ListDueRotations(ctx context.Context, now time.Time) ([]DueRotation, error)
 	// CheckSilence returns the versioned secrets that have had no read or
-	// tick for quietFor, across all projects. Silence only alerts; it never
-	// rotates.
-	CheckSilence(ctx context.Context, quietFor time.Duration, now time.Time) ([]SilentSecret, error)
+	// tick for their own rotation.silence window, across all projects.
+	// Only secrets with a positive silence window are considered. Silence
+	// only alerts; it never rotates.
+	CheckSilence(ctx context.Context, now time.Time) ([]SilentSecret, error)
 	// ListHostKeys returns all host keys of one project, in host order.
 	ListHostKeys(ctx context.Context, projectID uint64) ([]HostKeyRecord, error)
 	// SaveHostKey inserts or replaces the host key record of one host in a

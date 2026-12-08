@@ -32,7 +32,8 @@ func userCmd() *cobra.Command {
 	// the server file to find the DSN.
 	var serverConfigPath string
 	cmd.PersistentFlags().StringVarP(&serverConfigPath, "server-config", "s",
-		"config/server.yml", "path to the server configuration file")
+		"", "path to the server configuration file")
+	_ = cmd.MarkPersistentFlagRequired("server-config")
 	var password string
 	var passwordStdin bool
 

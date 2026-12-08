@@ -5,15 +5,13 @@ Start with the task you want to accomplish.
 ## User guides
 
 - [001. Server configuration](001-server-configuration.md) — `server.yml`, database, auth, encryption, workers, retention, sandboxing, TLS.
-- [002. Authentication and access](002-authentication.md) — accounts, sessions, tokens, roles, LDAP and OAuth2, project access.
-- [003. Projects and playbooks](003-projects.md) — `project.yml`, `strangle.yml`, schedules, git, options.
-- [004. SSH](004-ssh.md) — transport, keys, certificates, host-key trust.
-- [005. Secrets](005-secrets.md) — declaring, storing, masking, rotating.
-- [006. Vault secrets](006-secrets-vault.md) — Vault/OpenBao KV v2 backend.
-- [007. Facts](007-facts.md) — stored per-host facts, cross-host `external_facts` and limitations.
-- [008. Web UI](008-web-ui.md) — screens and development.
-- [009. Encryption at rest](009-encryption-at-rest.md) — symmetric encryption of stored secrets and SSH keys.
-- [010. API error model](010-problems.md) — RFC 9457 problem documents and their type URLs.
+- [002. Projects and playbooks](002-projects.md) — `project.yml`, `strangle.yml`, schedules, git, options.
+- [003. SSH](003-ssh.md) — transport, keys, certificates, host-key trust, cloud-init bootstrap.
+- [004. Secrets](004-secrets.md) — declaring, storing, masking, rotating.
+- [005. Vault secrets](005-secrets-vault.md) — Vault/OpenBao KV v2 backend.
+- [006. Facts](006-facts.md) — stored per-host facts, cross-host `external_facts` and limitations.
+- [007. Encryption at rest](007-encryption-at-rest.md) — symmetric encryption of stored secrets and SSH keys.
+- [999. API error model](999-problems.md) — RFC 9457 problem documents and their type URLs.
 
 ## Internal documentation
 

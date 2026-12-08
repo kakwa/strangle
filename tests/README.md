@@ -13,19 +13,20 @@ containers and the shared SSH key are documented in
 [`../docker-compose/README.md`](../docker-compose/README.md).
 
 - [`server.yml`](server.yml), [`server-oauth.yml`](server-oauth.yml), [`server-ldap.yml`](server-ldap.yml) and [`project.yml`](project.yml) — the dedicated
-  server and project configuration for the stack. They use **SQLite** by
-  default (the PostgreSQL DSN is left commented) and point at the two
-  projects below. Start the server from the repository root:
+  server and project configuration for the stack. They use the compose
+  stack's **PostgreSQL** by default (`make start-deps` creates the
+  `strangle` database on first start; the SQLite DSN is left commented) and
+  point at the two projects below. Start the server from the repository root:
 
   ```sh
   # auth disabled (open)
-  ./bin/strangle-server serve -s tests/server.yml -c tests/project.yml
+  ./bin/strangle-server serve -s tests/server.yml -p tests/project.yml
 
   # or with Keycloak (OAuth2/OIDC) login pre-enabled
-  ./bin/strangle-server serve -s tests/server-oauth.yml -c tests/project.yml
+  ./bin/strangle-server serve -s tests/server-oauth.yml -p tests/project.yml
 
   # or with LDAP login pre-enabled (docker-compose OpenLDAP)
-  ./bin/strangle-server serve -s tests/server-ldap.yml -c tests/project.yml
+  ./bin/strangle-server serve -s tests/server-ldap.yml -p tests/project.yml
   ```
 
   [`server-oauth.yml`](server-oauth.yml) is the auth-enabled variant: it logs in
@@ -34,14 +35,13 @@ containers and the shared SSH key are documented in
   `secret-manager`, `user`, `machine`, `viewer`. Each user carries a matching
   Keycloak realm role exposed as the `roles` userinfo claim; the role
   mapping is claim-based via `auth.oauth2.groups_claim` + `auth.roles.groups`
-  (not per-user). See [../docs/002-authentication.md](../docs/002-authentication.md).
+  (not per-user).
 
   [`server-ldap.yml`](server-ldap.yml) is the LDAP auth-enabled variant: it logs in
   against the docker-compose OpenLDAP directory (`dc=example,dc=com`). The
   seeded example user is `uid=strangle` / `strangle` (see
   `docker-compose/ldap/ldif/50-bootstrap.ldif`). Group/role mapping is configured
-  via `auth.roles.groups` (empty by default in the example). See
-  [../docs/002-authentication.md](../docs/002-authentication.md).
+  via `auth.roles.groups` (empty by default in the example).
 
 - [`stack-multi/`](stack-multi) — project with **three hosts** (node-1..3).
   Its `apply` playbook always reports **changed** (it rewrites a marker file
@@ -61,14 +61,13 @@ containers and the shared SSH key are documented in
   | `all`     | all of the above, in order (the default)                      |
 
   ```sh
-  # From the repository root, against the default SQLite database:
+  # From the repository root, against the compose stack's PostgreSQL
+  # (make start-deps creates the strangle database on first start):
   go run ./tests/stackload
 
-  # A fresh database (removes the SQLite file first):
-  go run ./tests/stackload -reset
-
-  # Against PostgreSQL instead:
-  go run ./tests/stackload -dsn 'postgres://postgres@127.0.0.1:5432/strangle'
+  # Against a SQLite file instead (removes the file first for a fresh
+  # database):
+  go run ./tests/stackload -dsn tests/strangle-test.db -reset
   ```
 
   The steps are idempotent and safe to re-run. `dataset` syncs the projects
@@ -97,10 +96,19 @@ internal secret, injected as `strangle_secrets.marker_secret`); the value is
 redacted in the persisted run output. `stack-single` ends with a genuine
 `fail` task on node-4 (`failed_hosts: 1`, `unreachable_hosts: 0`).
 
-The test database is disposable: if you ever hit `database disk image is
-malformed` (see the SQLite note at the bottom of this file), stop the server,
-`rm` `tests/strangle-test.db*` and `tests/workdir`, and re-run
-`go run ./tests/stackload`.
+The test database is disposable. With the default PostgreSQL, stop the
+server, drop and recreate the `strangle` database, and re-run
+`go run ./tests/stackload` (`WITH (FORCE)` detaches any connections the
+stopped server left behind):
+
+```sh
+docker exec strangle-postgres psql -U postgres -c 'DROP DATABASE IF EXISTS strangle WITH (FORCE)'
+docker exec strangle-postgres createdb -O postgres strangle
+```
+
+(Or reset the whole stack, volumes included: `docker compose -f
+docker-compose/docker-compose.yml down -v && make start-deps`. With the
+SQLite alternative, see the note at the bottom of this file.)
 
 The nodes need a Python interpreter for Ansible modules; the image built by
 [`../docker-compose/Dockerfile.node`](../docker-compose/Dockerfile.node)
@@ -118,14 +126,15 @@ though SSH itself works.
   localhost. Add it to `project.yml` as a project pointing at
   `tests/demo` to run it.
 - [`ssh/`](ssh) — inventory and playbook for the Go-managed SSH transport;
-  see [`../docs/004-ssh.md`](../docs/004-ssh.md).
+  see [`../docs/003-ssh.md`](../docs/003-ssh.md).
 - [`sandbox/validate/`](sandbox/validate) — project and playbook that
   verify Landlock isolation; see its [README](sandbox/validate/README.md).
 
 ## SQLite note
 
-The default test database is a single SQLite file (`tests/strangle-test.db`)
-shared by the master process, the worker children and the queue. Both the
+If you point a test configuration at the SQLite alternative
+(`tests/strangle-test.db`) instead of the compose stack's PostgreSQL, the
+file is shared by the master process, the worker children and the queue. Both the
 store (GORM) and the queue (River) open it with the same pragmas — `busy_timeout`,
 `foreign_keys`, `journal_mode(WAL)` and `_txlock=immediate` (see
 `model/dialect.go` and `controller/jobqueue/riverqueue.go`); the two pools must

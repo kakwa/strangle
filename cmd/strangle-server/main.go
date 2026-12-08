@@ -79,8 +79,10 @@ func serveCmd() *cobra.Command {
 		Short: "Start the strangle server (master process).",
 		RunE:  run,
 	}
-	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "config/server.yml", "path to the server configuration file")
-	cmd.Flags().StringVarP(&projectConfigPath, "project-config", "p", "config/project.yml", "path to the project configuration file")
+	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "", "path to the server configuration file")
+	cmd.Flags().StringVarP(&projectConfigPath, "project-config", "p", "", "path to the project configuration file")
+	_ = cmd.MarkFlagRequired("server-config")
+	_ = cmd.MarkFlagRequired("project-config")
 	return cmd
 }
 
@@ -94,12 +96,14 @@ func workerCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&socketPath, "socket", "", "unix socket path to serve the worker JSON-RPC API on (required)")
 	cmd.Flags().IntVar(&workerID, "worker-id", -1, "stable id of the worker slot assigned by the master (required)")
-	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "config/server.yml", "path to the server configuration file")
-	cmd.Flags().StringVarP(&projectConfigPath, "project-config", "c", "config/project.yml", "path to the project configuration file")
+	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "", "path to the server configuration file")
+	cmd.Flags().StringVarP(&projectConfigPath, "project-config", "p", "", "path to the project configuration file")
 	cmd.Flags().StringVar(&sandboxManifestPath, "sandbox", "", "Landlock manifest written by the master (internal use)")
 	cmd.Flags().StringVar(&runtimeDir, "runtime-dir", "", "per-project runtime directory for this worker's Ansible plugins and SSH bridge lock (internal use)")
 	_ = cmd.MarkFlagRequired("socket")
 	_ = cmd.MarkFlagRequired("worker-id")
+	_ = cmd.MarkFlagRequired("server-config")
+	_ = cmd.MarkFlagRequired("project-config")
 	return cmd
 }
 
@@ -286,7 +290,7 @@ func run(cmd *cobra.Command, args []string) error {
 			BindPassword:  conf.Server.Auth.LDAP.BindPassword,
 			GroupBaseDN:   conf.Server.Auth.LDAP.GroupBaseDN,
 			GroupUserAttr: conf.Server.Auth.LDAP.GroupUserAttr,
-			SkipVerify:    conf.Server.Auth.LDAP.SkipVerify,
+			SkipTLSVerify: conf.Server.Auth.LDAP.SkipTLSVerify,
 			CAFile:        conf.Server.Auth.LDAP.CAFile,
 		})
 		if lerr != nil {
@@ -305,7 +309,8 @@ func run(cmd *cobra.Command, args []string) error {
 			RedirectURL:   conf.Server.Auth.OAuth2.RedirectURL,
 			UsernameClaim: conf.Server.Auth.OAuth2.UsernameClaim,
 			GroupsClaim:   conf.Server.Auth.OAuth2.GroupsClaim,
-			SkipVerify:    conf.Server.Auth.OAuth2.SkipVerify,
+			SkipTLSVerify: conf.Server.Auth.OAuth2.SkipTLSVerify,
+			CAFile:        conf.Server.Auth.OAuth2.CAFile,
 		})
 		if oerr != nil {
 			return fail("failed to initialize OAuth2 client: %w", oerr)
@@ -325,7 +330,7 @@ func run(cmd *cobra.Command, args []string) error {
 	cleanupDone := housekeeping.Start(ctx,
 		housekeeping.NewHostCleanup(st, conf.Server.HostCleanup, projectMgr.Projects, dbLG.Desugar()))
 	rotationDone := housekeeping.Start(ctx,
-		housekeeping.NewRotation(st, conf.Server.Rotation, dbLG.Desugar()))
+		housekeeping.NewRotation(st, dbLG.Desugar()))
 
 	// The queue runs on its own context, not the signal context: a SIGTERM
 	// must not hard-cancel in-flight runs; Stop drains them.

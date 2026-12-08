@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"net/http"
 	"strings"
 
@@ -30,7 +29,6 @@ type Authenticator struct {
 type Auth struct {
 	User        string
 	SessionUser string
-	StaticToken bool
 	Role        auth.Role
 }
 
@@ -107,8 +105,7 @@ func (s *Server) loginBackends() []string {
 }
 
 // resolveAuth checks the credentials carried by r. A session wins over a
-// bearer token; both are checked before the static token so a token endpoint
-// never mistakes the machine credential for a user.
+// bearer token.
 //
 // The role: a session carries the role fixed at login time; a bearer token
 // resolves its owner's role on every request (no group claims are stored
@@ -126,7 +123,6 @@ func (s *Server) resolveAuth(r *http.Request) Auth {
 			a.Role = s.authn.Roles.Resolve(tok.Owner, nil)
 		}
 	}
-	a.StaticToken = s.bearerTokenOK(r)
 	if !s.authOn {
 		a.Role = auth.RoleAdmin
 	}
@@ -164,18 +160,6 @@ func bearerTokenValue(r *http.Request) (string, bool) {
 	return token, true
 }
 
-// bearerTokenOK reports whether r carries the static configured API token.
-func (s *Server) bearerTokenOK(r *http.Request) bool {
-	if s.authToken == "" {
-		return false
-	}
-	token, ok := bearerTokenValue(r)
-	if !ok {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(token), []byte(s.authToken)) == 1
-}
-
 // authMiddleware resolves the identity once per request and attaches it to
 // the request context; handlers read it through FromRequest. Whether a
 // request is admitted is decided per route by the route table, not here.
@@ -199,36 +183,18 @@ func (s *Server) requireAuth(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-// requireIdentity admits requests carrying a session or the static machine
-// token; the route table applies it to the hook route, which machine
-// accounts may reach without a session.
-func (s *Server) requireIdentity(next echo.HandlerFunc) echo.HandlerFunc {
-	return func(c *echo.Context) error {
-		id := FromRequest(c.Request())
-		if s.authOn && id.User == "" && !id.StaticToken {
-			return errNotAuthenticated()
-		}
-		return next(c)
-	}
-}
-
 // requireRole returns route-level middleware that admits the request when
-// the resolved identity's role is one of roles. The static machine token
-// bypasses the gate: it is a configured machine credential with operator
-// standing.
+// the resolved identity's role is one of roles.
 func requireRole(roles ...auth.Role) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			id := FromRequest(c.Request())
-			if !id.StaticToken {
-				for _, r := range roles {
-					if id.Role == r {
-						return next(c)
-					}
+			for _, r := range roles {
+				if id.Role == r {
+					return next(c)
 				}
-				return errInsufficientRole(roleNames(roles))
 			}
-			return next(c)
+			return errInsufficientRole(roleNames(roles))
 		}
 	}
 }

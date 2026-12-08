@@ -33,6 +33,11 @@ services:
     image: postgres:16
     container_name: strangle-postgres
     environment:
+      # Created on first initialization: the dedicated test configurations
+      # (tests/server*.yml) point at this database. The default "postgres"
+      # database is kept for the integration test suites, which create and
+      # drop their own per-test databases (tests/testutil).
+      POSTGRES_DB: strangle
       POSTGRES_HOST_AUTH_METHOD: trust
     ports:
       - "5432:5432"

@@ -430,8 +430,11 @@ var _ = Describe("Secret versioning", func() {
 		conn := testutil.SQLDB(GinkgoT(), dsn)
 		home := seedProject(GinkgoT(), d, "home")
 
-		addVersionedSecret(GinkgoT(), d, home, "db_password", "v0", versionSetting(2, 7*24*time.Hour))
-		// A zero-period secret is never due.
+		dbSetting := versionSetting(2, 7*24*time.Hour)
+		dbSetting.Rotation.Silence = store.Duration(24 * time.Hour)
+		addVersionedSecret(GinkgoT(), d, home, "db_password", "v0", dbSetting)
+		// A zero-period secret is never due and carries no silence window, so
+		// it is neither due nor ever reported as silent.
 		manual := versionSetting(2, 7*24*time.Hour)
 		manual.Rotation.Period = 0
 		addVersionedSecret(GinkgoT(), d, home, "manual", "v0", manual)
@@ -459,21 +462,22 @@ var _ = Describe("Secret versioning", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(due).To(BeEmpty())
 
-		// Silence: never-used secrets have no baseline and are not reported; a
-		// secret that was read and then goes quiet is.
-		sil, err := d.CheckSilence(ctx, 24*time.Hour, time.Now().UTC())
+		// Silence: a never-used secret has no baseline and is not reported; a
+		// secret that was read and then goes quiet past its own window is.
+		sil, err := d.CheckSilence(ctx, time.Now().UTC())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(sil).To(BeEmpty())
 		_, _, err = d.ReadSecret(ctx, home, "db_password")
 		Expect(err).ToNot(HaveOccurred())
-		sil, err = d.CheckSilence(ctx, 24*time.Hour, time.Now().UTC())
+		sil, err = d.CheckSilence(ctx, time.Now().UTC())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(sil).To(BeEmpty())
-		sil, err = d.CheckSilence(ctx, 24*time.Hour, time.Now().UTC().Add(25*time.Hour))
+		sil, err = d.CheckSilence(ctx, time.Now().UTC().Add(25*time.Hour))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(sil).To(HaveLen(1))
 		Expect(sil[0].ProjectID).To(Equal(home))
 		Expect(sil[0].Name).To(Equal("db_password"))
+		Expect(sil[0].SilentFor).To(Equal(24 * time.Hour))
 	})
 
 	// TestSecretDeletionRemovesCompanions checks the deletion invariant: removing

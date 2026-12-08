@@ -21,11 +21,12 @@
 //	         project, under the name "deploy"
 //	all      everything above, in order (the default)
 //
-// Examples (from the repository root):
+// Examples (from the repository root, against the compose stack's
+// PostgreSQL by default):
 //
-//	go run ./tests/stackload                 # everything: init + dataset + keys
-//	go run ./tests/stackload init -reset     # delete and recreate the SQLite file
-//	go run ./tests/stackload keys -dsn 'postgres://postgres@127.0.0.1:5432/strangle'
+//	go run ./tests/stackload                              # everything: init + dataset + keys
+//	go run ./tests/stackload -dsn tests/strangle-test.db # against a SQLite file instead
+//	go run ./tests/stackload keys                        # just the key, into the default database
 //
 // The dataset step resolves the same configuration files the server reads,
 // so load it with the config the server is running (the defaults here match
@@ -98,8 +99,8 @@ func parseArgs(args []string) (options, error) {
 		return o, fmt.Errorf("unknown command %q (want init, dataset, keys or all)", o.Command)
 	}
 	fs := flag.NewFlagSet("stackload", flag.ExitOnError)
-	fs.StringVar(&o.DSN, "dsn", "tests/strangle-test.db",
-		"SQLite file path or Postgres DSN (relative paths resolve against the current directory)")
+	fs.StringVar(&o.DSN, "dsn", "postgres://postgres@127.0.0.1:5432/strangle",
+		"Postgres DSN or SQLite file path (relative paths resolve against the current directory)")
 	fs.StringVar(&o.Server, "server", "tests/server.yml",
 		"path to the server configuration file")
 	fs.StringVar(&o.Project, "project", "tests/project.yml",

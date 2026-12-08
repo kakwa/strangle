@@ -4,21 +4,25 @@ import (
 	"context"
 	"time"
 
-	"github.com/kakwa/strangle/config"
 	"github.com/kakwa/strangle/model"
 	"github.com/kakwa/strangle/utils/logging"
 	"go.uber.org/zap"
 )
 
-// NewRotation returns a task that performs the automatic secret-rotation pass
-// and the silence check, or nil when rotation is disabled. The pass rotates
-// every versioned secret whose next scheduled rotation is due and raises the
-// secret.silent alert for versioned secrets that have gone quiet. Events are
-// structured log entries with an "event" field: there is no separate
+// rotationInterval is the fixed cadence of the automatic secret-rotation
+// pass. The pass itself is always on: whether anything rotates or alerts is
+// decided per secret by its own rotation setting.
+const rotationInterval = time.Hour
+
+// NewRotation returns the task that performs the automatic secret-rotation
+// pass and the silence check. The pass rotates every versioned secret whose
+// next scheduled rotation is due and raises the secret.silent alert for
+// versioned secrets whose own rotation.silence window has elapsed. Events
+// are structured log entries with an "event" field: there is no separate
 // notification system in the codebase.
-func NewRotation(st store.Store, conf cfg.RotationConfig, logger *zap.Logger) *Task {
+func NewRotation(st store.Store, logger *zap.Logger) *Task {
 	sugar := logging.Sugar(logger)
-	return newTask(conf.Interval, conf.Enabled(), func(ctx context.Context) {
+	return newTask(rotationInterval, true, func(ctx context.Context) {
 		now := time.Now().UTC()
 
 		// --- rotation pass -------------------------------------------------
@@ -54,10 +58,10 @@ func NewRotation(st store.Store, conf cfg.RotationConfig, logger *zap.Logger) *T
 		}
 
 		// --- silence pass --------------------------------------------------
-		if conf.Silence <= 0 {
-			return
-		}
-		quiet, err := st.CheckSilence(ctx, conf.Silence, now)
+		// Each secret carries its own silence window in its rotation
+		// setting; CheckSilence only returns the secrets whose window has
+		// elapsed, so there is nothing to gate here.
+		quiet, err := st.CheckSilence(ctx, now)
 		if err != nil {
 			sugar.Warnw("silence scan failed", "error", err)
 			return
@@ -65,7 +69,7 @@ func NewRotation(st store.Store, conf cfg.RotationConfig, logger *zap.Logger) *T
 		for _, q := range quiet {
 			proj, _ := st.ProjectName(ctx, q.ProjectID)
 			sugar.Warnw("event", "event", "secret.silent",
-				"project", proj, "secret", q.Name, "quiet_for", conf.Silence.String())
+				"project", proj, "secret", q.Name, "quiet_for", q.SilentFor.String())
 		}
 	})
 }

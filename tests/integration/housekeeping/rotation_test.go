@@ -153,8 +153,10 @@ var _ = Describe("Rotation", func() {
 			md.DeferredSince = &old
 		})
 
-		// D: read long ago, beyond the silence window.
-		addRotatableSecret(GinkgoT(), st, edge, "quiet", "v0", rotationSetting(2, 7*24*time.Hour))
+		// D: read long ago, beyond its own silence window.
+		dSet := rotationSetting(2, 7*24*time.Hour)
+		dSet.Rotation.Silence = store.Duration(24 * time.Hour)
+		addRotatableSecret(GinkgoT(), st, edge, "quiet", "v0", dSet)
 		_, _, err = st.ReadSecret(ctx, edge, "quiet")
 		Expect(err).ToNot(HaveOccurred())
 		rewriteRotationMetadata(GinkgoT(), st, conn, edge, "quiet", func(md *store.SecretMetadata) {
@@ -166,10 +168,7 @@ var _ = Describe("Rotation", func() {
 		addRotatableSecret(GinkgoT(), st, home, "fresh", "v0", rotationSetting(2, 7*24*time.Hour))
 
 		core, logs := observer.New(zap.DebugLevel)
-		task := housekeeping.NewRotation(st, cfg.RotationConfig{
-			Interval: time.Minute,
-			Silence:  24 * time.Hour,
-		}, zap.New(core))
+		task := housekeeping.NewRotation(st, zap.New(core))
 		Expect(task).NotTo(BeNil())
 		task.Once(ctx)
 
@@ -223,12 +222,14 @@ var _ = Describe("Rotation", func() {
 		Expect(silence[0].ContextMap()["quiet_for"]).To(Equal((24 * time.Hour).String()))
 	})
 
-	It("skips the silence pass when the silence window is zero", func() {
+	It("never flags a secret whose setting carries no silence window", func() {
 		ctx := context.Background()
 		st, conn := openRotationDB(GinkgoT(), "rotation-nosilence")
 		defer st.Close()
 		home := rotationProjectIDs(GinkgoT(), st, "home")[0]
 
+		// Read long ago, but the rotation setting has no silence window, so
+		// the secret is never reported as silent.
 		addRotatableSecret(GinkgoT(), st, home, "quiet", "v0", rotationSetting(2, 7*24*time.Hour))
 		_, _, err := st.ReadSecret(ctx, home, "quiet")
 		Expect(err).ToNot(HaveOccurred())
@@ -238,29 +239,12 @@ var _ = Describe("Rotation", func() {
 		})
 
 		core, logs := observer.New(zap.DebugLevel)
-		task := housekeeping.NewRotation(st, cfg.RotationConfig{Interval: time.Minute}, zap.New(core))
+		task := housekeeping.NewRotation(st, zap.New(core))
 		Expect(task).NotTo(BeNil())
 		task.Once(ctx)
 
 		for _, e := range logs.All() {
 			Expect(e.ContextMap()["event"]).NotTo(Equal("secret.silent"))
-		}
-	})
-
-	It("returns a nil task when rotation is disabled", func() {
-		st := testutil.OpenDB(GinkgoT(), "rotation-disabled")
-		defer st.Close()
-
-		task := housekeeping.NewRotation(st, cfg.RotationConfig{}, zap.NewNop())
-		Expect(task).To(BeNil())
-
-		// The nil task is a no-op at every entry point.
-		task.Once(context.Background())
-		task.Run(context.Background())
-		select {
-		case <-housekeeping.Start(context.Background(), task):
-		default:
-			Fail("expected an already-closed done channel for a nil task")
 		}
 	})
 })

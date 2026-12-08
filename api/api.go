@@ -29,7 +29,6 @@ type Server struct {
 	e          *echo.Echo
 	sessions   auth.SessionStore
 	authOn     bool
-	authToken  string
 	logger     *zap.SugaredLogger
 	authLogger *zap.SugaredLogger
 }
@@ -53,7 +52,6 @@ func New(serverCfg *cfg.ServerConfig, ctl *controller.Controller, authn *Authent
 		cfg:        serverCfg,
 		ctl:        ctl,
 		authn:      authn,
-		authToken:  serverCfg.Auth.Token,
 		logger:     logging.WithComponent(logger, logging.ComponentAPI),
 		authLogger: logging.WithComponent(logger, logging.ComponentAuth),
 	}

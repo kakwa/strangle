@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -40,8 +42,13 @@ type OAuth2Config struct {
 	// hold a list of strings or a single string. Empty disables
 	// group-based role resolution.
 	GroupsClaim string
-	// SkipVerify disables TLS certificate verification.
-	SkipVerify bool
+	// SkipTLSVerify disables TLS certificate verification.
+	SkipTLSVerify bool
+	// CAFile is the path to a PEM file holding the CA certificate(s) to
+	// trust for the provider's TLS connection. Optional; it is only
+	// consulted for TLS connections. When empty the system root CAs are
+	// used. It is loaded and validated at construction, not per request.
+	CAFile string
 }
 
 // OAuth2Client drives the OAuth2 authorization-code flow and maps provider
@@ -74,8 +81,25 @@ func NewOAuth2Client(cfg OAuth2Config) (*OAuth2Client, error) {
 		cfg.UsernameClaim = "preferred_username"
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if cfg.SkipVerify {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit opt-in in config
+	// Build a TLS config only when the operator asked for one — a trust
+	// pool and/or skipping verification.
+	if cfg.SkipTLSVerify || cfg.CAFile != "" {
+		tc := &tls.Config{}
+		if cfg.CAFile != "" {
+			pem, err := os.ReadFile(cfg.CAFile) //nolint:gosec // path comes from the operator's ca_file configuration
+			if err != nil {
+				return nil, fmt.Errorf("auth: read oauth2 ca_file %q: %w", cfg.CAFile, err)
+			}
+			pool := x509.NewCertPool()
+			if !pool.AppendCertsFromPEM(pem) {
+				return nil, fmt.Errorf("auth: oauth2 ca_file %q contains no valid certificates", cfg.CAFile)
+			}
+			tc.RootCAs = pool
+		}
+		if cfg.SkipTLSVerify {
+			tc.InsecureSkipVerify = true //nolint:gosec // explicit opt-in in config
+		}
+		transport.TLSClientConfig = tc
 	}
 	return &OAuth2Client{
 		cfg: cfg,

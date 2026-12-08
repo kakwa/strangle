@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/kakwa/strangle/controller/project_manager"
 	"github.com/labstack/echo/v5"
@@ -19,18 +18,6 @@ type syncResponse struct {
 	Changed bool   `json:"changed"`
 }
 
-// hookOK reports whether the resolved identity may call the project hook: a
-// session user, the static machine token, or — in open mode without a
-// configured static token — anyone. It is shared by the auth middleware
-// (which lets hook requests through without a user) and the Hook handler.
-func (s *Server) hookOK(r *http.Request) bool {
-	if !hookPath(r) {
-		return false
-	}
-	identity := FromRequest(r)
-	return identity.User != "" || identity.StaticToken || (!s.authOn && s.authToken == "")
-}
-
 // Hook godoc
 //
 // @ID      post_projects_project_hook
@@ -39,7 +26,6 @@ func (s *Server) hookOK(r *http.Request) bool {
 // @Produce json
 // @Security sessionCookie
 // @Security userBearer
-// @Security syncToken
 // @Param   project path string true "Project (project) name"
 // @Param   request body syncRequest true "hook payload"
 // @Success 200 {object} syncResponse "Synchronized"
@@ -53,9 +39,6 @@ func (s *Server) Hook(c *echo.Context) error {
 	r := c.Request()
 	if s.ctl.Syncer == nil {
 		return errNoGitSyncConfigured()
-	}
-	if !s.hookOK(r) {
-		return errNotAuthenticated()
 	}
 	if _, err := s.requireProject(c); err != nil {
 		return err
@@ -82,8 +65,4 @@ func (s *Server) Hook(c *echo.Context) error {
 	return c.JSON(http.StatusOK, syncResponse{Project: project, Rev: rev, Changed: changed})
 }
 
-// hookPath reports whether r is the project hook route. The static
-// machine token is only accepted there, never on a regular API route.
-func hookPath(r *http.Request) bool {
-	return r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/hook")
-}
+

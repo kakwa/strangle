@@ -1,4 +1,4 @@
-# 007. Facts
+# 006. Facts
 
 Strangle stores the latest `ansible_facts` blob for each host record. A run that returns no facts leaves the previous snapshot in place.
 

@@ -1,4 +1,4 @@
-# 005. Secrets
+# 004. Secrets
 
 A playbook declares secret names; the worker resolves them at run time and injects one `strangle_secrets` variable.
 
@@ -47,7 +47,7 @@ The API never returns secret values: requests carry the values, responses only t
 
 ```sh
 curl -X POST localhost:8080/api/v1/projects/site/secrets \
-  -H "X-Strangle-Token: $TOKEN" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"name": "db_creds", "value": "{\"user\":\"app\",\"password\":\"s3cret\"}"}'
 ```
 
@@ -55,7 +55,7 @@ Names beginning with `__setting__`, `__metadata__` or `__old_values__` are reser
 
 ## Storage and masking
 
-Internal values are stored in the database, encrypted at rest (AES-GCM, always on) — see [Encryption at rest](009-encryption-at-rest.md). Vault secrets keep only their path.
+Internal values are stored in the database, encrypted at rest (AES-GCM, always on) — see [Encryption at rest](007-encryption-at-rest.md). Vault secrets keep only their path.
 
 Secret values are replaced with `******` in task diffs, errors, facts and the 4 KiB failure tail before logging or storage. Structured values are masked leaf by leaf. Previous values in `__old_values__` are masked too. A manual secret keeps the last 10 previous values; a versioned secret keeps what its rotation setting allows.
 
@@ -73,12 +73,13 @@ Give an internal secret a `setting` to generate and rotate it:
     "period": "30d",
     "coexisting": 2,
     "defer_if_active": true,
-    "max_defer": "7d"
+    "max_defer": "7d",
+    "silence": "30d"
   }
 }
 ```
 
-Without a setting, the secret is manual and never rotates automatically. `rotation.interval` enables the automatic pass; otherwise only the rotate endpoint does. `rotation.silence` raises `secret.silent` for an unused versioned secret.
+Without a setting, the secret is manual and never rotates automatically. Versioned secrets are rotated by a housekeeping pass that runs every hour; the rotate endpoint works for both. `rotation.silence` is the quiet window after which a versioned secret with no read or tick raises `secret.silent`; without it, the secret is never reported silent.
 
 Versioned secrets return a UUID. Clients can report usage without reading the value:
 
@@ -89,6 +90,6 @@ Content-Type: application/json
 {"client": "svc-billing", "comment": "optional"}
 ```
 
-`204` = current; `200` = a newer version exists; `410` = retired. The ticker is optional. It has no role gate: any authenticated identity may tick, including the [machine role](002-authentication.md#roles) that exists for exactly these service accounts. The UUID must belong to the named project.
+`204` = current; `200` = a newer version exists; `410` = retired. The ticker is optional. It has no role gate: any authenticated identity may tick, including the machine role that exists for exactly these service accounts. The UUID must belong to the named project.
 
 See the [internal rotation design](internal/005-secret-rotation.md) for companion records and lifecycle details.

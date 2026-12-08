@@ -39,7 +39,7 @@ vim config/server.yml    # listen address, database DSN, auth, encryption key, .
 vim config/project.yml   # list the Ansible projects strangle manages
 ```
 
-See [docs/001-server-configuration.md](docs/001-server-configuration.md) and [docs/003-projects.md](docs/003-projects.md).
+See [docs/001-server-configuration.md](docs/001-server-configuration.md) and [docs/002-projects.md](docs/002-projects.md).
 
 2. **Add a `strangle.yml` to each Ansible project.** Each project directory referenced by `project.yml` must contain a `strangle.yml` declaring its playbooks (inventory, options, schedule). For example:
 
@@ -55,7 +55,7 @@ playbooks:
       become: true
 ```
 
-See [docs/003-projects.md](docs/003-projects.md).
+See [docs/002-projects.md](docs/002-projects.md).
 
 3. **Create a local user (if using local auth).** When `auth.local.enabled` is set (and `auth_disable` is not), create an account:
 
@@ -66,7 +66,7 @@ See [docs/003-projects.md](docs/003-projects.md).
 4. **Start the server:**
 
 ```sh
-./bin/strangle-server serve -s config/server.yml -c config/project.yml
+./bin/strangle-server serve -s config/server.yml -p config/project.yml
 ```
 
 Open <http://localhost:8080>.
@@ -102,11 +102,11 @@ make build
 go run ./tests/stackload
 
 # Run against the Podman test stack configuration (auth disabled)
-./bin/strangle-server serve -s tests/server.yml -c tests/project.yml
+./bin/strangle-server serve -s tests/server.yml -p tests/project.yml
 
 # Or with Keycloak (OAuth2/OIDC) login pre-enabled
 # (Keycloak admin console: <http://127.0.0.1:10443>, `admin` / `admin`.)
-./bin/strangle-server serve -s tests/server-oauth.yml -c tests/project.yml
+./bin/strangle-server serve -s tests/server-oauth.yml -p tests/project.yml
 ```
 
 Then sign in at <http://localhost:8080>. With the OAuth2 config, use one of the

@@ -122,8 +122,6 @@ database_logs:
 schedule: "@every 5m"
 database:
   dsn: postgres://u:p@localhost/db
-auth:
-  token: abc
 `, projectOne, strangleFull)
 		Expect(err).NotTo(HaveOccurred())
 
@@ -140,7 +138,6 @@ auth:
 		Expect(got.DatabaseLogs.Level).To(Equal("debug"))
 		Expect(got.Schedule).To(Equal("@every 5m"))
 		Expect(got.Database.DSN).To(Equal("postgres://u:p@localhost/db"))
-		Expect(got.Auth.Token).To(Equal("abc"))
 
 		Expect(cfg.Projects).To(HaveLen(1))
 		tr := cfg.Projects[0]
@@ -400,7 +397,7 @@ playbooks:
 		Expect(cfg.Server.RiverLogs.Level).To(Equal("warn"))
 		Expect(cfg.Server.DatabaseLogs.Level).To(Equal("warn"))
 		Expect(cfg.Server.Schedule).To(Equal("@every 15m"))
-		Expect(cfg.Server.ProblemDocsURL).To(Equal("https://github.com/kakwa/strangle/blob/main/docs/010-problems.md"))
+		Expect(cfg.Server.ProblemDocsURL).To(Equal("https://github.com/kakwa/strangle/blob/main/docs/999-problems.md"))
 		targetDir := filepath.Join(filepath.Dir(projectPath), "proj")
 		Expect(cfg.Projects[0].WorkingDir).To(Equal(targetDir))
 		pb := cfg.Projects[0].Playbooks[0]
@@ -852,18 +849,6 @@ var _ = Describe("TestConfigTarget", func() {
 		Expect(ok).To(BeTrue())
 		_, ok = cfg.Project("c")
 		Expect(ok).To(BeFalse())
-	})
-})
-
-var _ = Describe("TestLoadServerCLIToken", func() {
-	It("loads both auth tokens from server.yml", func() {
-		serverPath, _, err := writeTree(
-			"auth:\n  token: sync-secret\n  cli_token: st_cli\n", "projects:\n  - name: one\n    path: __TARGET__\n", strangleMinimal)
-		Expect(err).NotTo(HaveOccurred())
-		cfg, err := LoadServer(serverPath)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(cfg.Auth.Token).To(Equal("sync-secret"))
-		Expect(cfg.Auth.CLIToken).To(Equal("st_cli"))
 	})
 })
 

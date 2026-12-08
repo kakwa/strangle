@@ -158,33 +158,6 @@ var _ = Describe("Token Bearer", func() {
 	})
 })
 
-var _ = Describe("Static Token Token Management", func() {
-	var s *api.Server
-
-	BeforeEach(func() {
-		d := testutil.OpenDB(GinkgoT(), "server")
-		seedUser(GinkgoT(), d.Users(), "alice", "s3cret")
-		apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
-		s = api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Token: "sekrit", Local: cfg.LocalAuthConfig{Enabled: true}}},
-			&controller.Controller{Applier: apr, Store: d},
-			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens(), Sessions: d.Sessions()}, zap.NewNop())
-	})
-
-	const path = "/api/v1/tokens"
-	for _, tc := range []struct {
-		name string
-		h    map[string]string
-	}{
-		{"X-Strangle-Token header", map[string]string{"X-Strangle-Token": "sekrit"}},
-		{"Authorization header", map[string]string{"Authorization": "Bearer sekrit"}},
-	} {
-		It("rejects the static token via its "+tc.name, func() {
-			Expect(getWith(GinkgoT(), s, path, tc.h).Code).To(Equal(http.StatusUnauthorized))
-			Expect(postJSON(GinkgoT(), s, path, `{"name":"x"}`, tc.h).Code).To(Equal(http.StatusUnauthorized))
-		})
-	}
-})
-
 var _ = Describe("Token Management Without User Identity", func() {
 	It("manages ownerless tokens when no users are configured", func() {
 		// No users and auth disabled, but a token store exists: token

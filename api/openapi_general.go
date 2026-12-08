@@ -21,12 +21,6 @@ func swaggerGeneralInfo() {} //nolint:unused // anchors the swag annotation grou
 // @description                Session cookie returned by POST /api/v1/login.
 func swaggerSessionCookieScheme() {} //nolint:unused // anchors the swag annotation group above
 
-// @securityDefinitions.apikey syncToken
-// @in                         header
-// @name                       X-Strangle-Token
-// @description                Static auth.token, accepted by project hook endpoints.
-func swaggerSyncTokenScheme() {} //nolint:unused // anchors the swag annotation group above
-
 // @securityDefinitions.bearerauth userBearer
 // @bearerFormat                  st_
 // @description                   Project-scoped personal access token created through POST /api/v1/projects/{project}/tokens.

@@ -1,4 +1,4 @@
-# 009. Encryption at rest
+# 007. Encryption at rest
 
 Strangle encrypts the sensitive material it stores in the database: secret values (including the rotation `__old_values__` companions) and SSH private keys with their passphrases. This is always on — `encryption.key` is required and the server refuses to start without it.
 

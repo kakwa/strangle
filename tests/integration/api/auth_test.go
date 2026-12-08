@@ -149,10 +149,10 @@ var _ = Describe("Login Flow", func() {
 	})
 })
 
-func newHookAuthTestServer(t GinkgoTInterface, d *store.DB, syncer project_manager.Syncer, token string) *api.Server {
+func newHookAuthTestServer(t GinkgoTInterface, d *store.DB, syncer project_manager.Syncer) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
-	return api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Token: token, Local: cfg.LocalAuthConfig{Enabled: true}}},
+	return api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 		&controller.Controller{Applier: apr, Store: d, Syncer: syncer},
 		&api.Authenticator{Users: d.Users(), Sessions: d.Sessions()}, zap.NewNop())
 }
@@ -163,7 +163,7 @@ var _ = Describe("Hook With Session", func() {
 		seedUser(GinkgoT(), st.Users(), "alice", "s3cret")
 
 		fake := &fakeSyncer{rev: "abc123", changed: true, projects: testTargets}
-		s := newHookAuthTestServer(GinkgoT(), st, fake, "")
+		s := newHookAuthTestServer(GinkgoT(), st, fake)
 		path := "/api/v1/projects/home/hook"
 
 		// Auth on, no credentials: the hook is rejected.
@@ -173,37 +173,5 @@ var _ = Describe("Hook With Session", func() {
 		rec := postJSON(GinkgoT(), s, path, `{"branch":"develop"}`, map[string]string{"Cookie": c.String()})
 		Expect(rec.Code).To(Equal(http.StatusOK), "body %s", rec.Body.String())
 		Expect(fake.called).To(Equal(1))
-	})
-})
-
-var _ = Describe("Static Hook Token", func() {
-	It("authorizes the hook with both header styles and nothing else", func() {
-		st := testutil.OpenDB(GinkgoT(), "server")
-		seedUser(GinkgoT(), st.Users(), "alice", "s3cret")
-
-		fake := &fakeSyncer{rev: "abc123", projects: testTargets}
-		s := newHookAuthTestServer(GinkgoT(), st, fake, "sekrit")
-		path := "/api/v1/projects/home/hook"
-
-		// The static machine token works on the hook with both header styles.
-		for _, h := range []map[string]string{
-			{"Authorization": "Bearer sekrit"},
-			{"X-Strangle-Token": "sekrit"},
-		} {
-			rec := postJSON(GinkgoT(), s, path, `{}`, h)
-			Expect(rec.Code).To(Equal(http.StatusOK), "hook with %v (body %s)", h, rec.Body.String())
-		}
-		Expect(postJSON(GinkgoT(), s, path, `{}`, map[string]string{"X-Strangle-Token": "wrong"}).Code).
-			To(Equal(http.StatusUnauthorized))
-		Expect(fake.called).To(Equal(2))
-
-		// It is not a user identity: regular API routes stay closed.
-		for _, h := range []map[string]string{
-			{"X-Strangle-Token": "sekrit"},
-			{"Authorization": "Bearer sekrit"},
-		} {
-			Expect(getWith(GinkgoT(), s, "/api/v1/projects", h).Code).
-				To(Equal(http.StatusUnauthorized))
-		}
 	})
 })

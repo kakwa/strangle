@@ -24,7 +24,7 @@ project that the validating playbook must not be able to read:
 
 ```sh
 STRANGLE_VALIDATE_NEIGHBOR=/path/to/home/secrets.txt \
-  strangle-server serve -s config/server.yml -c config/project.yml
+  strangle-server serve -s config/server.yml -p config/project.yml
 ```
 
 Wait for the scheduler to run the `isolation` playbook of `sandbox-validate`

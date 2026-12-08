@@ -603,11 +603,13 @@ type DueRotation struct {
 }
 
 // SilentSecret is one versioned secret the rotation pass found quiet: no read
-// or tick for the configured window. It is only ever reported (secret.silent);
+// or tick for its own silence window. It is only ever reported (secret.silent);
 // it is never rotated.
 type SilentSecret struct {
 	ProjectID uint64
 	Name      string
+	// SilentFor is the secret's own rotation.silence window.
+	SilentFor time.Duration
 }
 
 // ListDueRotations returns every secret that is due for rotation: it has a
@@ -660,9 +662,11 @@ func (d *DB) ListDueRotations(ctx context.Context, now time.Time) ([]DueRotation
 }
 
 // CheckSilence returns the versioned secrets that have gone quiet: no tick or
-// read for longer than quietFor. It is used by the rotation pass to emit the
-// secret.silent alert; silence never triggers a rotation.
-func (d *DB) CheckSilence(ctx context.Context, quietFor time.Duration, now time.Time) ([]SilentSecret, error) {
+// read for longer than each secret's own rotation.silence window. Only
+// secrets whose setting carries a positive silence window are considered;
+// secrets without one are never reported. It is used by the rotation pass to
+// emit the secret.silent alert; silence never triggers a rotation.
+func (d *DB) CheckSilence(ctx context.Context, now time.Time) ([]SilentSecret, error) {
 	var ids []uint64
 	if err := d.gdb.WithContext(ctx).Model(&Project{}).Pluck("id", &ids).Error; err != nil {
 		return nil, err
@@ -674,6 +678,17 @@ func (d *DB) CheckSilence(ctx context.Context, quietFor time.Duration, now time.
 			return nil, err
 		}
 		for _, s := range secrets {
+			setting, sFound, err := d.readSetting(ctx, d.gdb, pid, s.Name)
+			if err != nil {
+				return nil, err
+			}
+			if !sFound {
+				continue
+			}
+			window := setting.Rotation.Silence.AsDuration()
+			if window <= 0 {
+				continue
+			}
 			md, found, err := d.readMetadata(ctx, d.gdb, pid, s.Name)
 			if err != nil {
 				return nil, err
@@ -690,8 +705,8 @@ func (d *DB) CheckSilence(ctx context.Context, quietFor time.Duration, now time.
 			if last.IsZero() {
 				continue
 			}
-			if now.Sub(last) >= quietFor {
-				out = append(out, SilentSecret{ProjectID: pid, Name: s.Name})
+			if now.Sub(last) >= window {
+				out = append(out, SilentSecret{ProjectID: pid, Name: s.Name, SilentFor: window})
 			}
 		}
 	}

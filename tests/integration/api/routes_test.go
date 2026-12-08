@@ -52,11 +52,11 @@ func (f *fakeSyncer) Sync(_ context.Context, project, branch string) (string, bo
 
 func (f *fakeSyncer) Projects() []cfg.ProjectConfig { return f.projects }
 
-func newSyncTestServer(t GinkgoTInterface, syncer project_manager.Syncer, token string) (*api.Server, *ansible_playbook_wrapper.Ansible) {
+func newSyncTestServer(t GinkgoTInterface, syncer project_manager.Syncer) (*api.Server, *ansible_playbook_wrapper.Ansible) {
 	t.Helper()
 	st := testutil.OpenDB(t, "server")
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, st, zap.NewNop())
-	s := api.New(&cfg.ServerConfig{AuthDisable: true, Auth: cfg.AuthConfig{Token: token}},
+	s := api.New(&cfg.ServerConfig{AuthDisable: true},
 		&controller.Controller{Applier: apr, Store: st, Syncer: syncer}, nil, zap.NewNop())
 	return s, apr
 }
@@ -79,7 +79,7 @@ var _ = Describe("Project Hook Success", func() {
 			},
 		}}
 		fake := &fakeSyncer{projects: refreshed, rev: "abc123", changed: true}
-		s, apr := newSyncTestServer(GinkgoT(), fake, "")
+		s, apr := newSyncTestServer(GinkgoT(), fake)
 
 		got := apr.Playbooks("home")
 		Expect(got).To(HaveLen(2))
@@ -110,7 +110,7 @@ var _ = Describe("Project Hook Errors", func() {
 	errs := &fakeSyncer{syncErr: fmt.Errorf("%w: %q", project_manager.ErrUnknownTarget, "ghost")}
 
 	BeforeEach(func() {
-		s, _ = newSyncTestServer(GinkgoT(), errs, "")
+		s, _ = newSyncTestServer(GinkgoT(), errs)
 	})
 
 	for _, tc := range []struct {
@@ -139,28 +139,8 @@ var _ = Describe("Project Hook Errors", func() {
 	})
 
 	It("answers 404 when no syncer is configured", func() {
-		none, _ := newSyncTestServer(GinkgoT(), nil, "")
+		none, _ := newSyncTestServer(GinkgoT(), nil)
 		Expect(postHook(GinkgoT(), none, homeHook, `{}`, nil).Code).To(Equal(http.StatusNotFound))
-	})
-})
-
-var _ = Describe("Project Hook Static Token Without Users", func() {
-	It("requires the configured machine token and counts the syncs", func() {
-		fake := &fakeSyncer{projects: testTargets, rev: "abc123"}
-		s, _ := newSyncTestServer(GinkgoT(), fake, "sekrit")
-
-		// The configured machine token is required even when there are no users.
-		Expect(postHook(GinkgoT(), s, homeHook, `{}`, nil).Code).To(Equal(http.StatusUnauthorized))
-		for _, h := range []map[string]string{
-			{"Authorization": "Bearer sekrit"},
-			{"X-Strangle-Token": "sekrit"},
-		} {
-			rec := postHook(GinkgoT(), s, homeHook, `{}`, h)
-			Expect(rec.Code).To(Equal(http.StatusOK), "headers %v, body %s", h, rec.Body.String())
-		}
-		Expect(postHook(GinkgoT(), s, homeHook, `{}`, map[string]string{"Authorization": "Bearer wrong"}).Code).
-			To(Equal(http.StatusUnauthorized))
-		Expect(fake.called).To(Equal(2))
 	})
 })
 

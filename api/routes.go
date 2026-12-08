@@ -13,8 +13,7 @@ const apiVersion = "v1"
 const apiPrefix = "/api/" + apiVersion
 
 // Role gates for the routes. Reading is granted at the viewer level, so
-// asUserRO admits every role; asUserRW admits user and above. The static
-// machine token always passes a gate.
+// asUserRO admits every role; asUserRW admits user and above.
 var (
 	asUserRO        = requireRole(auth.RoleViewer, auth.RoleMachine, auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin)
 	asUserRW        = requireRole(auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin)
@@ -64,10 +63,9 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	project.GET("/playbooks/:playbook/files/:kind", s.PlaybookFile, s.requireAuth, asUserRO)
 	project.GET("/runs", s.ProjectRuns, s.requireAuth, asUserRO)
 	project.GET("/runs/:run", s.ProjectRun, s.requireAuth, asUserRO)
-	// The sync hook admits the machine token, which carries no session
-	// user, so it is gated by requireIdentity instead of requireAuth; the
-	// Hook handler re-checks the credentials via hookOK.
-	project.POST("/hook", s.Hook, s.requireIdentity, asHook)
+	// The sync hook admits the machine role so machines can trigger a sync
+	// without a user session; the role gate restricts it to machine and above.
+	project.POST("/hook", s.Hook, s.requireAuth, asHook)
 	project.GET("/ssh-keys", s.ListSSHKeys, s.requireAuth, asUserRO)
 	project.POST("/ssh-keys", s.CreateSSHKey, s.requireAuth, asSecretManager)
 	project.DELETE("/ssh-keys/:name", s.DeleteSSHKey, s.requireAuth, asSecretManager)

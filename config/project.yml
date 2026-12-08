@@ -32,7 +32,7 @@ projects:
     # workers dialing this project's hosts. The key material is read from
     # the file into the DB at startup, so this YAML stays the source of
     # truth for these keys (relative paths resolve against this file).
-    # See docs/004-ssh.md.
+    # See docs/003-ssh.md.
     # ssh_keys:
     #   - name: deploy
     #     private_key_file: /run/secrets/ssh/id_ed25519

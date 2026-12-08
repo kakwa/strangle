@@ -2,7 +2,7 @@
 # pre-enabled. This is the auth-enabled variant of tests/server.yml. Start the
 # server from the repository root with:
 #
-#   ./bin/strangle-server serve -s tests/server-ldap.yml -c tests/project.yml
+#   ./bin/strangle-server serve -s tests/server-ldap.yml -p tests/project.yml
 #
 # Prerequisites: bring up the docker-compose stack (includes the OpenLDAP
 # directory) and load the test dataset:
@@ -41,14 +41,16 @@ database_logs:
 # (robfig/cron v3 format). Every minute, so the test runs are easy to watch.
 schedule: "@every 1m"
 
-# Database. The test stack uses SQLite by default: the file is created by
-# the loader tool (go run ./tests/stackload) and lives in this directory.
-# The path resolves against the directory the server was started from, so
-# start the server from the repository root. For PostgreSQL instead,
-# comment the line below and uncomment the DSN after it:
+# Database. The test stack uses the compose stack's PostgreSQL by default
+# (make start-deps); the stack creates the "strangle" database on first
+# start. For a local SQLite file instead, comment the line below and
+# uncomment the path after it: the file is created by the loader tool
+# (go run ./tests/stackload) and lives in this directory, and the path
+# resolves against the directory the server was started from, so start
+# the server from the repository root:
 database:
-  dsn: tests/strangle-test.db
-  # dsn: postgres://postgres@127.0.0.1:5432/strangle
+  dsn: postgres://postgres@127.0.0.1:5432/strangle
+  # dsn: tests/strangle-test.db
 
 # How many worker child processes to spawn per project for running
 # playbooks. Defaults to 1.
@@ -61,7 +63,7 @@ workdir: workdir/
 
 # Symmetric key for encrypting secret values and SSH private keys at rest.
 # Required: the server refuses to start without it. This is a fixed test key
-# for the local test stack, not a secret. See docs/009-encryption-at-rest.md.
+# for the local test stack, not a secret. See docs/007-encryption-at-rest.md.
 encryption:
   key: RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw=
 
@@ -80,7 +82,7 @@ auth:
     # group_base_dn: ou=groups,dc=example,dc=com
     # group_user_attr: member
   # Map LDAP group names to Strangle roles (claim/group mapping). Adjust to
-  # match your directory's group DNs/names. See docs/002-authentication.md.
+  # match your directory's group DNs/names.
   roles:
     default: viewer
     # groups:

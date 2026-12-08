@@ -16,6 +16,6 @@ database:
   dsn: sqlite:///tmp/strangle-demo.db
 # Symmetric key for encrypting secret values and SSH private keys at rest.
 # Required. The value below is a development placeholder — generate your own
-# with `openssl rand -base64 32`. See docs/009-encryption-at-rest.md.
+# with `openssl rand -base64 32`. See docs/007-encryption-at-rest.md.
 encryption:
   key: RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw=

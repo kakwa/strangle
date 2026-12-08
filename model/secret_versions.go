@@ -217,6 +217,10 @@ type RotationPolicy struct {
 	// the rotation proceeds anyway and is reported as forced. Zero means
 	// never force. Default 7d.
 	MaxDefer Duration `json:"max_defer,omitempty"`
+	// Silence is how long this versioned secret may go without a read or
+	// tick before the rotation pass raises a secret.silent alert. Zero
+	// (the default) disables the silence alert for this secret.
+	Silence Duration `json:"silence,omitempty"`
 }
 
 // Generate renders a new value for the setting: a bare value for a secret

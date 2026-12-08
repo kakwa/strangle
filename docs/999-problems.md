@@ -1,4 +1,4 @@
-# 010. API error model
+# 999. API error model
 
 Every error the strangle API answers with is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem document, serialized as JSON with the media type `application/problem+json`. The document carries:
 
@@ -66,7 +66,7 @@ The supplied SSH private key material is not parseable.
 
 ### not-authenticated
 
-A request to an authenticated route carries no usable session, user token or (on the project hook) machine token.
+A request to an authenticated route carries no usable session or user token.
 
 ### invalid-credentials
 

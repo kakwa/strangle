@@ -57,7 +57,7 @@ fails overall even with `-failure-rate 0`.
 ```sh
 go run ./cmd/strangle-server serve \
   -s /tmp/strangle-seed/server.yml \
-  -c /tmp/strangle-seed/project.yml
+  -p /tmp/strangle-seed/project.yml
 ```
 
 Open <http://localhost:8080> and log in as `admin` / `admin` (or one of the

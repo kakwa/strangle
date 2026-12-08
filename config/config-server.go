@@ -66,7 +66,7 @@ type ServerConfig struct {
 	// answers with carries a type URL of the form
 	// <problem_docs_url>#<anchor> that describes the condition, so a
 	// client can de-reference the type of any error it receives. Defaults
-	// to the strangle repository's docs/010-problems.md.
+	// to the strangle repository's docs/999-problems.md.
 	ProblemDocsURL string `yaml:"problem_docs_url,omitempty"`
 	// AuthDisable forces UI authentication off, running the API open. Unless
 	// it is set, at least one login backend (auth.local.enabled,
@@ -74,8 +74,7 @@ type ServerConfig struct {
 	// one the server refuses to start. It is for local/dev setups where the
 	// UI should stay open to anonymous visitors.
 	AuthDisable bool `yaml:"auth_disable,omitempty"`
-	// Auth configures API authentication. Token is the static sync token;
-	// CLIToken is a user bearer token used by the CLI subcommands.
+	// Auth configures API authentication: login backends and role mappings.
 	Auth AuthConfig `yaml:"auth,omitempty"`
 	// Encryption holds the symmetric key used to encrypt secret values and
 	// SSH private keys at rest in the database. Optional: an absent block
@@ -88,9 +87,6 @@ type ServerConfig struct {
 	// Retention is the default run-history policy for projects that do
 	// not declare their own. Disabled when both limits are zero.
 	Retention RetentionConfig `yaml:"retention,omitempty"`
-	// Rotation is the cadence and silence window of the automatic
-	// secret-rotation pass. Disabled when Interval is zero.
-	Rotation RotationConfig `yaml:"rotation,omitempty"`
 	// HostCleanup is the default policy for removing hosts that are no
 	// longer in a project's inventory and have not been seen for a while.
 	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
@@ -218,25 +214,6 @@ func (r RetentionConfig) Enabled() bool {
 	return r.MaxAge > 0 || r.MaxCount > 0
 }
 
-// RotationConfig controls the master's automatic secret-rotation pass.
-// Interval is the cadence at which the pass checks for due rotations and
-// silent secrets, and is only read from server.yml. Silence is the quiet
-// window after which a versioned secret that has had no read or tick raises
-// a secret.silent alert (zero disables the silence alert). Per-secret
-// rotation itself is driven by each secret's __setting__ companion; this
-// block only tunes the housekeeping cadence and the silence alert. The pass
-// is enabled when Interval is positive.
-type RotationConfig struct {
-	// Interval is the maintenance cadence of the rotation pass.
-	Interval time.Duration `yaml:"interval,omitempty"`
-	// Silence is how long a secret may go without a read or tick before the
-	// pass raises a secret.silent alert. Zero disables the alert.
-	Silence time.Duration `yaml:"silence,omitempty"`
-}
-
-// Enabled reports whether the rotation pass is configured.
-func (r RotationConfig) Enabled() bool { return r.Interval > 0 }
-
 // SandboxConfig controls Landlock isolation between projects. It is
 // opt-in because a sandboxed worker can only read its own project, a
 // limited set of system paths (/usr plus a default /etc set) and the paths
@@ -267,13 +244,6 @@ type SandboxConfig struct {
 // AuthConfig configures API authentication from the auth section of
 // server.yml.
 type AuthConfig struct {
-	// Token is the static machine token. It is accepted only by project
-	// hook endpoints and is never treated as a user identity.
-	Token string `yaml:"token,omitempty"`
-	// CLIToken is a user API token (st_...) for out-of-band API clients such
-	// as scripts and dashboards. The server ignores it: it is a client-side
-	// setting only.
-	CLIToken string `yaml:"cli_token,omitempty"`
 	// Local configures local (database-backed) user login.
 	Local LocalAuthConfig `yaml:"local,omitempty"`
 	// Roles maps identities (users and directory groups) to permission
@@ -343,8 +313,8 @@ type LDAPServerConfig struct {
 	// GroupUserAttr is the group attribute that holds member DNs.
 	// Defaults to "member".
 	GroupUserAttr string `yaml:"group_user_attr,omitempty"`
-	// SkipVerify disables TLS certificate verification.
-	SkipVerify bool `yaml:"skip_verify,omitempty"`
+	// SkipTLSVerify disables TLS certificate verification.
+	SkipTLSVerify bool `yaml:"skip_tls_verify,omitempty"`
 	// CAFile is the path to a PEM file with the CA certificate(s) trusted
 	// for an ldaps:// connection. Optional; only used for TLS. When empty
 	// the system root CAs are used.
@@ -380,8 +350,12 @@ type OAuth2ServerConfig struct {
 	// hold a list of strings or a single string. Empty disables group
 	// (and therefore group-based role) resolution.
 	GroupsClaim string `yaml:"groups_claim,omitempty"`
-	// SkipVerify disables TLS certificate verification.
-	SkipVerify bool `yaml:"skip_verify,omitempty"`
+	// SkipTLSVerify disables TLS certificate verification.
+	SkipTLSVerify bool `yaml:"skip_tls_verify,omitempty"`
+	// CAFile is the path to a PEM file with the CA certificate(s) trusted
+	// for the provider's TLS connection. Optional; only used for TLS. When
+	// empty the system root CAs are used.
+	CAFile string `yaml:"ca_file,omitempty"`
 }
 
 // EncryptionConfig is the top-level encryption block of server.yml. It
@@ -478,7 +452,7 @@ func (s *ServerConfig) validate() error {
 		return fmt.Errorf("server: schedule: %w", err)
 	}
 	if strings.TrimSpace(s.ProblemDocsURL) == "" {
-		s.ProblemDocsURL = "https://github.com/kakwa/strangle/blob/main/docs/010-problems.md"
+		s.ProblemDocsURL = "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md"
 	}
 	if u, err := url.Parse(s.ProblemDocsURL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return fmt.Errorf("server: problem_docs_url %q must be an http(s) URL", s.ProblemDocsURL)
@@ -490,9 +464,6 @@ func (s *ServerConfig) validate() error {
 		s.Workers = 1
 	}
 	if err := validateRetention("server", &s.Retention); err != nil {
-		return err
-	}
-	if err := validateRotation("server", &s.Rotation); err != nil {
 		return err
 	}
 	if err := validateHostCleanup("server", &s.HostCleanup); err != nil {
@@ -557,7 +528,7 @@ func (s *ServerConfig) validateAuth() error {
 			BindPassword:  a.LDAP.BindPassword,
 			GroupBaseDN:   a.LDAP.GroupBaseDN,
 			GroupUserAttr: a.LDAP.GroupUserAttr,
-			SkipVerify:    a.LDAP.SkipVerify,
+			SkipTLSVerify: a.LDAP.SkipTLSVerify,
 			CAFile:        a.LDAP.CAFile,
 		}); err != nil {
 			return fmt.Errorf("server: auth.ldap: %w", err)
@@ -574,7 +545,8 @@ func (s *ServerConfig) validateAuth() error {
 			RedirectURL:   a.OAuth2.RedirectURL,
 			UsernameClaim: a.OAuth2.UsernameClaim,
 			GroupsClaim:   a.OAuth2.GroupsClaim,
-			SkipVerify:    a.OAuth2.SkipVerify,
+			SkipTLSVerify: a.OAuth2.SkipTLSVerify,
+			CAFile:        a.OAuth2.CAFile,
 		}); err != nil {
 			return fmt.Errorf("server: auth.oauth2: %w", err)
 		}
@@ -633,17 +605,6 @@ func validateRetention(where string, r *RetentionConfig) error {
 	}
 	if r.Enabled() && r.Interval == 0 {
 		r.Interval = time.Hour
-	}
-	return nil
-}
-
-// validateRotation rejects negative intervals and windows.
-func validateRotation(where string, r *RotationConfig) error {
-	if r.Interval < 0 {
-		return fmt.Errorf("%s: rotation.interval must not be negative", where)
-	}
-	if r.Silence < 0 {
-		return fmt.Errorf("%s: rotation.silence must not be negative", where)
 	}
 	return nil
 }

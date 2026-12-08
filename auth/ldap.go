@@ -44,8 +44,8 @@ type LDAPConfig struct {
 	// GroupUserAttr is the group attribute that holds member DNs.
 	// Defaults to "member".
 	GroupUserAttr string
-	// SkipVerify disables TLS certificate verification.
-	SkipVerify bool
+	// SkipTLSVerify disables TLS certificate verification.
+	SkipTLSVerify bool
 	// CAFile is the path to a PEM file holding the CA certificate(s) to
 	// trust for an ldaps:// connection. Optional; it is only consulted for
 	// TLS (ldaps://) connections. When empty the system root CAs are used.
@@ -147,9 +147,9 @@ func (c *LDAPClient) dial(ctx context.Context) (*ldap.Conn, error) {
 	// Only a TLS (ldaps://) dial consumes the TLS config; go-ldap ignores it
 	// for the plain ldap scheme. Build it once the operator asked for it —
 	// a trust pool and/or skipping verification.
-	if c.rootCAs != nil || c.cfg.SkipVerify {
+	if c.rootCAs != nil || c.cfg.SkipTLSVerify {
 		tc := &tls.Config{RootCAs: c.rootCAs}
-		if c.cfg.SkipVerify {
+		if c.cfg.SkipTLSVerify {
 			tc.InsecureSkipVerify = true //nolint:gosec // explicit opt-in in config
 		}
 		opts = append(opts, ldap.DialWithTLSConfig(tc))
