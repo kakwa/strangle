@@ -12,14 +12,36 @@ Go-managed SSH transport against the four simulated nodes of
 containers and the shared SSH key are documented in
 [`../docker-compose/README.md`](../docker-compose/README.md).
 
-- [`server.yml`](server.yml) and [`project.yml`](project.yml) — the dedicated
+- [`server.yml`](server.yml), [`server-oauth.yml`](server-oauth.yml), [`server-ldap.yml`](server-ldap.yml) and [`project.yml`](project.yml) — the dedicated
   server and project configuration for the stack. They use **SQLite** by
   default (the PostgreSQL DSN is left commented) and point at the two
   projects below. Start the server from the repository root:
 
   ```sh
+  # auth disabled (open)
   ./bin/strangle-server serve -s tests/server.yml -c tests/project.yml
+
+  # or with Keycloak (OAuth2/OIDC) login pre-enabled
+  ./bin/strangle-server serve -s tests/server-oauth.yml -c tests/project.yml
+
+  # or with LDAP login pre-enabled (docker-compose OpenLDAP)
+  ./bin/strangle-server serve -s tests/server-ldap.yml -c tests/project.yml
   ```
+
+  [`server-oauth.yml`](server-oauth.yml) is the auth-enabled variant: it logs in
+  via the docker-compose Keycloak `oauth` realm. Pre-provisioned users are
+  named after their Strangle role (password = username): `admin`,
+  `secret-manager`, `user`, `machine`, `viewer`. Each user carries a matching
+  Keycloak realm role exposed as the `roles` userinfo claim; the role
+  mapping is claim-based via `auth.oauth2.groups_claim` + `auth.roles.groups`
+  (not per-user). See [../docs/002-authentication.md](../docs/002-authentication.md).
+
+  [`server-ldap.yml`](server-ldap.yml) is the LDAP auth-enabled variant: it logs in
+  against the docker-compose OpenLDAP directory (`dc=example,dc=com`). The
+  seeded example user is `uid=strangle` / `strangle` (see
+  `docker-compose/ldap/ldif/50-bootstrap.ldif`). Group/role mapping is configured
+  via `auth.roles.groups` (empty by default in the example). See
+  [../docs/002-authentication.md](../docs/002-authentication.md).
 
 - [`stack-multi/`](stack-multi) — project with **three hosts** (node-1..3).
   Its `apply` playbook always reports **changed** (it rewrites a marker file

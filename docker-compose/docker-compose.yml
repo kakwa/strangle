@@ -117,12 +117,12 @@ services:
     volumes:
       # Pre-provisioned "strangle" realm (client + test user) for the local
       # test stack. Imported on first start by --import-realm.
-      - ./keycloak/realm-strangle.json:/opt/keycloak/data/import/realm-strangle.json:ro
+      - ./keycloak/realm-oauth.json:/opt/keycloak/data/import/realm-oauth.json:ro
     healthcheck:
       # The image ships no curl/wget, so the check issues a raw HTTP GET over
       # bash's /dev/tcp socket. The imported realm is the one strangle uses; a
       # 200 means Keycloak is up and the realm is ready.
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/strangle/.well-known/openid-configuration HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q '200 OK'"]
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/oauth/.well-known/openid-configuration HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q '200 OK'"]
       interval: 10s
       timeout: 5s
       retries: 60

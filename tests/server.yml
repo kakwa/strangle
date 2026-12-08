@@ -58,7 +58,8 @@ encryption:
 
 # Disable UI authentication explicitly (local/dev test setup).
 # Comment `auth_disable` and uncomment the `auth.oauth2` block below to
-# log in through the docker-compose Keycloak (user: alice / password: alice).
+# log in through the docker-compose Keycloak. For a ready-to-use config with
+# role mappings (one user per Strangle role), see tests/server-oauth.yml.
 auth_disable: true
 
 # auth:

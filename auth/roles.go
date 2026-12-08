@@ -6,11 +6,14 @@ import (
 )
 
 // Role is a coarse permission level assigned to an authenticated identity.
-// Roles are ordered: viewer < machine < user < secret-manager < admin.
+// Roles are ordered: none < viewer < machine < user < secret-manager < admin.
 type Role string
 
 // The built-in roles.
 const (
+	// RoleNone grants no access. It is only valid as the configured default
+	// role, to deny authenticated identities that match no explicit mapping.
+	RoleNone Role = "none"
 	// RoleViewer can read projects, runs and hosts.
 	RoleViewer Role = "viewer"
 	// RoleMachine is a machine-to-machine identity. On top of viewer
@@ -33,6 +36,8 @@ const (
 // ParseRole parses a role name from configuration or an identity claim.
 func ParseRole(s string) (Role, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "none":
+		return RoleNone, nil
 	case "machine":
 		return RoleMachine, nil
 	case "viewer":
@@ -44,7 +49,7 @@ func ParseRole(s string) (Role, error) {
 	case "admin":
 		return RoleAdmin, nil
 	default:
-		return "", fmt.Errorf("auth: unknown role %q (want machine, viewer, user, secret-manager or admin)", s)
+		return "", fmt.Errorf("auth: unknown role %q (want none, machine, viewer, user, secret-manager or admin)", s)
 	}
 }
 
@@ -60,10 +65,12 @@ func (r Role) rank() int {
 		return 2
 	case RoleViewer:
 		return 1
+	case RoleNone:
+		return 0
 	case "":
 		return 1 // the zero role ranks at viewer level
 	default:
-		return 0
+		return -1
 	}
 }
 
@@ -83,10 +90,11 @@ type RoleSettings struct {
 }
 
 // NewRoleSettings builds RoleSettings from raw configuration values,
-// validating every role name. An empty default becomes RoleViewer.
+// validating every role name. An empty default becomes RoleViewer; set it to
+// "none" to deny identities that match no explicit user or group mapping.
 func NewRoleSettings(defaultRole string, users, groups map[string]string) (*RoleSettings, error) {
 	def := RoleViewer
-	if defaultRole != "" {
+	if strings.TrimSpace(defaultRole) != "" {
 		parsed, err := ParseRole(defaultRole)
 		if err != nil {
 			return nil, err

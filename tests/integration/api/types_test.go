@@ -29,6 +29,7 @@ type playbookInfo struct {
 type meResponse struct {
 	Authenticated bool   `json:"authenticated"`
 	Username      string `json:"username,omitempty"`
+	Role          string `json:"role,omitempty"`
 }
 
 // testLinks mirrors the shared `_links` object of every list response.

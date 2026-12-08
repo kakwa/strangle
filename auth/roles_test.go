@@ -12,6 +12,8 @@ var _ = Describe("ParseRole", func() {
 		in   string
 		want Role
 	}{
+		{"none", RoleNone},
+		{" None ", RoleNone},
 		{"machine", RoleMachine},
 		{"Machine", RoleMachine},
 		{"viewer", RoleViewer},
@@ -38,7 +40,7 @@ var _ = Describe("ParseRole", func() {
 })
 
 var _ = Describe("Role", func() {
-	// The full order: viewer < machine < user < secret-manager < admin.
+	// The full order: none < viewer < machine < user < secret-manager < admin.
 	cases := []struct {
 		role    Role
 		min     Role
@@ -57,6 +59,8 @@ var _ = Describe("Role", func() {
 		{RoleUser, RoleAdmin, false},
 		{RoleViewer, RoleViewer, true},
 		{RoleMachine, RoleMachine, true},
+		{RoleNone, RoleViewer, false},
+		{RoleNone, RoleNone, true},
 		{"", RoleViewer, true}, // the zero role ranks at viewer level
 		{"", RoleUser, false},
 		{"", RoleMachine, false},
@@ -82,6 +86,17 @@ var _ = Describe("RoleSettings", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(rs.Default).To(Equal(RoleViewer))
 		Expect(rs.Resolve("alice", nil)).To(Equal(RoleViewer))
+	})
+
+	It("denies identities with no explicit mapping when default is none", func() {
+		rs, err := NewRoleSettings("none", map[string]string{"alice": "admin"}, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(rs.Default).To(Equal(RoleNone))
+		// No mapping: denied (below viewer).
+		Expect(rs.Resolve("stranger", nil)).To(Equal(RoleNone))
+		Expect(rs.Resolve("stranger", nil).AtLeast(RoleViewer)).To(BeFalse())
+		// Explicit mapping still grants access.
+		Expect(rs.Resolve("alice", nil)).To(Equal(RoleAdmin))
 	})
 
 	It("applies a configured default and never downgrades a user below it", func() {

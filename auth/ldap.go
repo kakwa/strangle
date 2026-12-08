@@ -120,13 +120,19 @@ func (c *LDAPClient) Authenticate(ctx context.Context, username, password string
 		return nil, err
 	}
 
-	if err := conn.Bind(dn, password); err != nil {
-		return nil, ErrLDAPAuth
-	}
-
+	// Resolve group membership with the service account's credentials,
+	// before the user bind: the user's own ACLs may not reach the group
+	// subtree (OpenLDAP answers such a search with "No such object" rather
+	// than "insufficient access rights"), and group membership is not a
+	// secret. The user bind then verifies the password on top of the
+	// already-resolved identity.
 	groups, err := c.groupsFor(ctx, conn, dn)
 	if err != nil {
 		return nil, err
+	}
+
+	if err := conn.Bind(dn, password); err != nil {
+		return nil, ErrLDAPAuth
 	}
 	return &Identity{Name: username, Groups: groups}, nil
 }

@@ -10,7 +10,10 @@
 #   make start-deps
 #   go run ./tests/stackload
 #
-# Then sign in at http://127.0.0.1:8080 via Keycloak with: alice / alice
+# Then sign in at http://127.0.0.1:8080 via Keycloak. Pre-provisioned users
+# (password = username), one per Strangle role. Roles are mapped from the
+# Keycloak `roles` claim via auth.roles.groups (claim-based):
+#   admin, secret-manager, user, machine, viewer
 # (Keycloak admin console: http://127.0.0.1:10443, admin / admin).
 # See docker-compose/README.md and tests/README.md.
 
@@ -60,22 +63,31 @@ encryption:
   key: RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw=
 
 # Keycloak (OAuth2/OIDC) login, pre-configured for the docker-compose
-# Keycloak "strangle" realm (imported by make start-deps).
+# Keycloak "oauth" realm (imported by make start-deps).
 # Test user: alice / alice. Admin console: http://127.0.0.1:10443 (admin/admin).
 auth:
   oauth2:
     enabled: true
     client_id: strangle
     client_secret: strangle-secret
-    auth_url: http://127.0.0.1:10443/realms/strangle/protocol/openid-connect/auth
-    token_url: http://127.0.0.1:10443/realms/strangle/protocol/openid-connect/token
-    user_info_url: http://127.0.0.1:10443/realms/strangle/protocol/openid-connect/userinfo
+    auth_url: http://127.0.0.1:10443/realms/oauth/protocol/openid-connect/auth
+    token_url: http://127.0.0.1:10443/realms/oauth/protocol/openid-connect/token
+    user_info_url: http://127.0.0.1:10443/realms/oauth/protocol/openid-connect/userinfo
     redirect_url: http://127.0.0.1:8080/api/v1/login/oauth2/callback
     scopes: ["openid", "profile", "email"]
-  # Optional: map the Keycloak test user to an admin role.
+    # Read group/role names from this userinfo claim (emitted by the
+    # Keycloak "roles" client mapper in realm-oauth.json).
+    groups_claim: roles
+  # Map Keycloak realm roles (carried in the claim above) to Strangle roles.
+  # Claim-based (group) mapping, not per-user. See docs/002-authentication.md.
   roles:
-    users:
-      alice: admin
+    default: viewer
+    groups:
+      admin: admin
+      secret-manager: secret-manager
+      user: user
+      machine: machine
+      viewer: viewer
 
 # Landlock sandboxing between projects: each project's checkout is
 # read-only for its workers, Ansible writes go to a private scratch

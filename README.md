@@ -104,24 +104,35 @@ go run ./tests/stackload
 # Run against the Podman test stack configuration (auth disabled)
 ./bin/strangle-server serve -s tests/server.yml -c tests/project.yml
 
-# Or if you want the same, but with oauth
+# Or with Keycloak (OAuth2/OIDC) login pre-enabled
 # (Keycloak admin console: <http://127.0.0.1:10443>, `admin` / `admin`.)
 ./bin/strangle-server serve -s tests/server-oauth.yml -c tests/project.yml
 ```
 
-Then sign in at <http://localhost:8080> (with `alice` / `alice` if oauth).
+Then sign in at <http://localhost:8080>. With the OAuth2 config, use one of the
+pre-provisioned Keycloak users (password = username), named after their Strangle
+role. Roles are mapped from a Keycloak claim (`roles`) via
+`auth.roles.groups` in `tests/server-oauth.yml` (claim-based, not per-user):
+
+| Username         | Password         | Strangle role    |
+| ---------------- | ---------------- | ---------------- |
+| `admin`          | `admin`          | `admin`          |
+| `secret-manager` | `secret-manager` | `secret-manager` |
+| `user`           | `user`           | `user`           |
+| `machine`        | `machine`        | `machine`        |
+| `viewer`         | `viewer`         | `viewer`         |
 
 ### Test stack credentials (quick reference)
 
-| Service                               | Login                                        | Notes                                                                             |
-| ------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------- |
-| Strangle UI                           | *(none, auth disabled)*                      | with `tests/server.yml`; use `tests/server-oauth.yml` for Keycloak login          |
-| Vault (dev)                           | token `root`                                 | AppRole credentials printed by `make start-deps`                                  |
-| PostgreSQL                            | `postgres` / *(no password, trust auth)*     | `postgres://postgres@127.0.0.1:5432/strangle`                                     |
-| LDAP                                  | admin `cn=admin,dc=example,dc=com` / `admin` | service user `uid=strangle,ou=people,dc=example,dc=com` / `strangle`              |
-| Keycloak (admin)                      | `admin` / `admin`                            | <http://127.0.0.1:10443> (console)                                                |
-| Keycloak (test user)                  | `alice` / `alice`                            | OIDC login for Strangle (`strangle` realm, client `strangle` / `strangle-secret`) |
-| SSH nodes (node-1..node-4, 2201-2204) | `abc` / `node-1-password`..`node-4-password` | shared key in `docker-compose/ssh/` (loaded by `tests/stackload`)                 |
+| Service                               | Login                                        | Notes                                                                                      |
+| ------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Strangle UI                           | *(none, auth disabled)*                      | with `tests/server.yml`; use `tests/server-oauth.yml` for Keycloak login                   |
+| Vault (dev)                           | token `root`                                 | AppRole credentials printed by `make start-deps`                                           |
+| PostgreSQL                            | `postgres` / *(no password, trust auth)*     | `postgres://postgres@127.0.0.1:5432/strangle`                                              |
+| LDAP                                  | admin `cn=admin,dc=example,dc=com` / `admin` | service user `uid=strangle,ou=people,dc=example,dc=com` / `strangle`                       |
+| Keycloak (admin)                      | `admin` / `admin`                            | <http://127.0.0.1:10443> (console)                                                         |
+| Keycloak (test users)                 | see table above (password = username)        | OIDC users mapped to Strangle roles (`oauth` realm, client `strangle` / `strangle-secret`) |
+| SSH nodes (node-1..node-4, 2201-2204) | `abc` / `node-1-password`..`node-4-password` | shared key in `docker-compose/ssh/` (loaded by `tests/stackload`)                          |
 
 For details, see [tests/README.md](tests/README.md) and [docker-compose/README.md](docker-compose/README.md).
 
