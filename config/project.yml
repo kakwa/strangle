@@ -17,9 +17,9 @@
 # inventory per branch.
 
 projects:
-  # The home.tf Ansible project.
-  - name: homelab
-    path: /home/kakwa/Geek/GitHub/home.tf/ansible/
+  # The bundled demo Ansible project (a playbook against localhost).
+  - name: demo
+    path: ../tests/demo
     # Optional run-history retention for this project. Overrides the
     # server.yml limits when max_age or max_count is set.
     # retention:

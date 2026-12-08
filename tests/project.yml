@@ -20,7 +20,3 @@ projects:
   # a failure to show.
   - name: stack-single
     path: ./stack-single
-
-  # The home.tf Ansible project (default configuration):
-  # - name: homelab
-  #   path: /home/kakwa/Geek/GitHub/home.tf/ansible/
