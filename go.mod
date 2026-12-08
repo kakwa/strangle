@@ -320,7 +320,7 @@ require (
 
 // Fork of gokrazy/rsync with stats improvements.
 // https://github.com/kakwa/rsync/tree/stats_improvements
-replace github.com/gokrazy/rsync => github.com/kakwa/rsync v0.0.0-20261201231000-21dcf8cf32e4
+replace github.com/gokrazy/rsync => github.com/kakwa/rsync v0.0.0-20261208032553-c8299bda3c97
 
 tool (
 	github.com/golangci/golangci-lint/v2/cmd/golangci-lint

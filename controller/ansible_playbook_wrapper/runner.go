@@ -92,8 +92,16 @@ def _strangle_reset_ansible():
     # singletons. Clear them so each Run gets a fresh set of arguments.
     from ansible.parsing.vault import VaultSecretsContext
     from ansible.utils.context_objects import GlobalCLIArgs
+    from ansible.utils import vars as _strangle_vars
     VaultSecretsContext._current = None
     GlobalCLIArgs._Singleton__instance = None
+
+    # load_extra_vars and load_options_vars memoize their parsed result in a
+    # function attribute on first use. Without clearing them, the first Run's
+    # --extra-vars (or the absence of any) is served to every later Run in the
+    # process, so a secret file injected for a later Run would be ignored.
+    _strangle_vars.load_extra_vars.extra_vars = None
+    _strangle_vars.load_options_vars.options_vars = None
 
     # Ansible modules each create their own Display() instance at import
     # time, and every instance deduplicates messages for the life of the

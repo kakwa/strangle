@@ -24,7 +24,7 @@ func newTokenTestServer(t GinkgoTInterface, d *store.DB, serverCfg *cfg.ServerCo
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
 	return api.New(serverCfg,
 		&controller.Controller{Applier: apr, Store: d},
-		&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
+		&api.Authenticator{Users: d.Users(), Tokens: d.Tokens(), Sessions: d.Sessions()}, zap.NewNop())
 }
 
 var _ = Describe("Token CRUD With Session", func() {
@@ -167,7 +167,7 @@ var _ = Describe("Static Token Token Management", func() {
 		apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
 		s = api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Token: "sekrit", Local: cfg.LocalAuthConfig{Enabled: true}}},
 			&controller.Controller{Applier: apr, Store: d},
-			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
+			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens(), Sessions: d.Sessions()}, zap.NewNop())
 	})
 
 	const path = "/api/v1/tokens"
@@ -209,7 +209,7 @@ var _ = Describe("Token Management With Auth Disabled", func() {
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{AuthDisable: true},
 			&controller.Controller{Applier: apr, Store: d},
-			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
+			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens(), Sessions: d.Sessions()}, zap.NewNop())
 
 		Expect(doGet(GinkgoT(), s, "/api/v1/me").Code).To(Equal(http.StatusOK))
 		path := "/api/v1/tokens"

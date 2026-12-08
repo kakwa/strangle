@@ -434,6 +434,9 @@ func (m *Manager) Exec(ep Endpoint, command string, stdin []byte) (ExecResult, e
 // the source). args are the rsync flags (already validated against the gokrazy
 // option table). rsyncPath is the remote rsync invocation (for example
 // "sudo rsync"); it defaults to "rsync".
+//
+// On a push, the remote receiver only reports deletions when it runs
+// verbosely: pass "-v" in args to populate FilesDeleted.
 func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string, sender bool, rsyncPath string) (RsyncResult, error) {
 	var result RsyncResult
 	err := m.withClient(ep, func(client *ssh.Client) error {
@@ -444,8 +447,10 @@ func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string
 		}
 		defer session.Close() //nolint:errcheck // best-effort cleanup of the session
 
-		// The remote rsync's stderr carries its progress, the "deleting" lines
-		// and any errors. The Go client's own logging goes to a separate buffer.
+		// The remote rsync's stderr carries its errors. Its "deleting" lines
+		// are not written there: the remote-shell server multiplexes them back
+		// to the client, where the Go client logs them to its own stderr
+		// (localStderr). See countDeletions.
 		remoteStderr := &bytes.Buffer{}
 		localStderr := &bytes.Buffer{}
 		session.Stderr = remoteStderr
@@ -462,7 +467,13 @@ func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string
 		}
 		conn := &sessionConn{stdin: stdinPipe, stdout: stdoutPipe}
 
-		opts := []rsyncclient.Option{rsyncclient.WithStderr(writeOnlyCloser{localStderr})}
+		opts := []rsyncclient.Option{
+			rsyncclient.WithStderr(writeOnlyCloser{localStderr}),
+			// strangle is a long-lived process and the fork's landlock
+			// ratchet is one-way: applying it here would permanently
+			// restrict every later file access in the process, so opt out.
+			rsyncclient.DontRestrict(),
+		}
 		if sender {
 			opts = append(opts, rsyncclient.WithSender())
 		}
@@ -504,9 +515,10 @@ func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string
 		// The receiver-side counters are populated when this process runs
 		// the receiver (a pull). On a push the receiver is the remote system
 		// rsync, whose counters are not part of the protocol: only deletions
-		// can be recovered, from the "deleting" lines it writes to stderr.
-		// Push creations and modifications therefore leave the counters at
-		// zero; do not infer "changed" from the sender byte counts, which are
+		// can be recovered, from the "deleting" lines the remote receiver
+		// multiplexes back to the client (see countDeletions). Push
+		// creations and modifications therefore leave the counters at zero;
+		// do not infer "changed" from the sender byte counts, which are
 		// non-zero even for a no-op sync.
 		var created, deleted, modified, metadata int64
 		if res.Stats != nil {
@@ -516,7 +528,7 @@ func (m *Manager) Rsync(ep Endpoint, args []string, localPath, remotePath string
 			metadata = res.Stats.MetadataModified
 		}
 		if sender && deleted == 0 {
-			deleted = countDeletions(remoteStderr.String())
+			deleted = countDeletions(localStderr.String())
 		}
 
 		result.FilesCreated = created
@@ -560,10 +572,19 @@ type writeOnlyCloser struct{ io.Writer }
 func (w writeOnlyCloser) Close() error { return nil }
 
 // countDeletions counts rsync "deleting" lines in the remote stderr.
+// countDeletions counts the remote receiver's "deleting" log lines. On a push
+// the remote-shell server multiplexes those lines back to the client (they
+// never reach the remote process's stderr), and the rsync client logs them to
+// its stderr with an "info: " prefix, e.g.
+//
+//	2026-12-08 04:17:33 wire.go:85: info: deleting old.txt
+//
+// The bare prefix is matched too, in case the line arrives unadorned.
 func countDeletions(stderr string) int64 {
 	var n int64
 	for _, line := range strings.Split(stderr, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "deleting ") {
+		if strings.HasPrefix(strings.TrimSpace(line), "deleting ") ||
+			strings.Contains(line, "info: deleting ") {
 			n++
 		}
 	}

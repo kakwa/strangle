@@ -25,7 +25,7 @@ import (
 func newAuthTestServer(t GinkgoTInterface, d *store.DB, serverCfg *cfg.ServerConfig) *api.Server {
 	t.Helper()
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
-	return api.New(serverCfg, &controller.Controller{Applier: apr, Store: d}, &api.Authenticator{Users: d.Users()}, zap.NewNop())
+	return api.New(serverCfg, &controller.Controller{Applier: apr, Store: d}, &api.Authenticator{Users: d.Users(), Sessions: d.Sessions()}, zap.NewNop())
 }
 
 func seedUser(t GinkgoTInterface, users auth.UserStore, name, pw string) {
@@ -154,7 +154,7 @@ func newHookAuthTestServer(t GinkgoTInterface, d *store.DB, syncer project_manag
 	apr := ansible_playbook_wrapper.NewAnsible(testTargets, stubExecutor{}, d, zap.NewNop())
 	return api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Token: token, Local: cfg.LocalAuthConfig{Enabled: true}}},
 		&controller.Controller{Applier: apr, Store: d, Syncer: syncer},
-		&api.Authenticator{Users: d.Users()}, zap.NewNop())
+		&api.Authenticator{Users: d.Users(), Sessions: d.Sessions()}, zap.NewNop())
 }
 
 var _ = Describe("Hook With Session", func() {

@@ -36,7 +36,7 @@ func newRolesTestServer(t GinkgoTInterface, rs *auth.RoleSettings) *api.Server {
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
 	return api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 		&controller.Controller{Applier: apr, Store: st},
-		&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Roles: rs}, zap.NewNop())
+		&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Sessions: st.Sessions(), Roles: rs}, zap.NewNop())
 }
 
 // meRole fetches /api/v1/me with the cookie and returns the reported role.
@@ -209,7 +209,7 @@ var _ = Describe("Roles Not Configured", func() {
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 			&controller.Controller{Applier: apr, Store: st},
-			&api.Authenticator{Users: st.Users(), Tokens: st.Tokens()}, zap.NewNop())
+			&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Sessions: st.Sessions()}, zap.NewNop())
 
 		c := loginCookie(GinkgoT(), s, "carol", "s3cret")
 		Expect(meRole(GinkgoT(), s, c)).To(Equal("admin"))
@@ -256,7 +256,7 @@ var _ = Describe("Bearer Token Role Resolution", func() {
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 			&controller.Controller{Applier: apr, Store: st},
-			&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Roles: rs}, zap.NewNop())
+			&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Sessions: st.Sessions(), Roles: rs}, zap.NewNop())
 
 		authz := map[string]string{"Authorization": "Bearer " + raw}
 		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/playbooks/site/runs", `{}`, authz)

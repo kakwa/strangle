@@ -455,6 +455,11 @@ function identityOf(req) {
 }
 
 function json(res, status, body) {
+  // Provide RFC 9457-style fields when an error message is present so the UI
+  // (which prefers detail/title) shows the same text as the real API.
+  if (body && typeof body === 'object' && body.error && !body.detail) {
+    body = { ...body, detail: body.error, title: body.error }
+  }
   res.writeHead(status, { 'Content-Type': 'application/json' })
   res.end(JSON.stringify(body))
 }

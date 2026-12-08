@@ -144,7 +144,7 @@ var _ = Describe("Secret Session Requirement", func() {
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, d, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 			&controller.Controller{Applier: apr, Store: d},
-			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens()}, zap.NewNop())
+			&api.Authenticator{Users: d.Users(), Tokens: d.Tokens(), Sessions: d.Sessions()}, zap.NewNop())
 		GinkgoT().Cleanup(func() { _ = d.Close() })
 
 		base := "/api/v1/projects/home/secrets"
