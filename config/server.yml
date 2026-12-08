@@ -69,10 +69,17 @@ auth_disable: true
 #     enabled: true        # LDAP login; url and base_dn become required
 #     url: ldap://ldap.example.com
 #     base_dn: ou=people,dc=example,dc=com
+#     bind_dn: cn=admin,dc=example,dc=com   # service account when anonymous reads are off
+#     bind_password: ...
+#     ca_file: /etc/strangle/ldap-ca.pem    # optional; CA for an ldaps:// url
 #   oauth2:
 #     enabled: true        # OAuth2/OIDC login; the client credentials and
 #     client_id: ...       #   provider endpoints become required
 #     client_secret: ...
+#     auth_url: https://keycloak.example.com/realms/strangle/protocol/openid-connect/auth
+#     token_url: https://keycloak.example.com/realms/strangle/protocol/openid-connect/token
+#     user_info_url: https://keycloak.example.com/realms/strangle/protocol/openid-connect/userinfo
+#     redirect_url: http://127.0.0.1:8080/api/v1/login/oauth2/callback
 
 # Optional Vault (or OpenBao) KV v2 store that vault-type secrets read
 # from at run time; strangle only reads, never writes. The block is active

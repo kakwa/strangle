@@ -3,9 +3,11 @@ package auth
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -44,6 +46,11 @@ type LDAPConfig struct {
 	GroupUserAttr string
 	// SkipVerify disables TLS certificate verification.
 	SkipVerify bool
+	// CAFile is the path to a PEM file holding the CA certificate(s) to
+	// trust for an ldaps:// connection. Optional; it is only consulted for
+	// TLS (ldaps://) connections. When empty the system root CAs are used.
+	// It is loaded and validated at construction, not per dial.
+	CAFile string
 }
 
 // LDAPClient authenticates users against an LDAP directory and resolves
@@ -51,6 +58,9 @@ type LDAPConfig struct {
 // authentication opens its own connection.
 type LDAPClient struct {
 	cfg LDAPConfig
+	// rootCAs is the trust pool built from cfg.CAFile, or nil to use the
+	// system root CAs.
+	rootCAs *x509.CertPool
 }
 
 // NewLDAPClient returns a validated LDAPClient from cfg.
@@ -67,7 +77,19 @@ func NewLDAPClient(cfg LDAPConfig) (*LDAPClient, error) {
 	if cfg.GroupUserAttr == "" {
 		cfg.GroupUserAttr = "member"
 	}
-	return &LDAPClient{cfg: cfg}, nil
+	c := &LDAPClient{cfg: cfg}
+	if cfg.CAFile != "" {
+		pem, err := os.ReadFile(cfg.CAFile) //nolint:gosec // path comes from the operator's ca_file configuration
+		if err != nil {
+			return nil, fmt.Errorf("auth: read ldap ca_file %q: %w", cfg.CAFile, err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("auth: ldap ca_file %q contains no valid certificates", cfg.CAFile)
+		}
+		c.rootCAs = pool
+	}
+	return c, nil
 }
 
 // ErrLDAPAuth is returned when the LDAP server rejects the credentials.
@@ -116,8 +138,15 @@ func (c *LDAPClient) dial(ctx context.Context) (*ldap.Conn, error) {
 	opts := []ldap.DialOpt{
 		ldap.DialWithDialer(&net.Dialer{Timeout: ldapDialTimeout}),
 	}
-	if c.cfg.SkipVerify {
-		opts = append(opts, ldap.DialWithTLSConfig(&tls.Config{InsecureSkipVerify: true})) //nolint:gosec // explicit opt-in in config
+	// Only a TLS (ldaps://) dial consumes the TLS config; go-ldap ignores it
+	// for the plain ldap scheme. Build it once the operator asked for it —
+	// a trust pool and/or skipping verification.
+	if c.rootCAs != nil || c.cfg.SkipVerify {
+		tc := &tls.Config{RootCAs: c.rootCAs}
+		if c.cfg.SkipVerify {
+			tc.InsecureSkipVerify = true //nolint:gosec // explicit opt-in in config
+		}
+		opts = append(opts, ldap.DialWithTLSConfig(tc))
 	}
 	return ldap.DialURL(c.cfg.URL, opts...)
 }

@@ -287,6 +287,7 @@ func run(cmd *cobra.Command, args []string) error {
 			GroupBaseDN:   conf.Server.Auth.LDAP.GroupBaseDN,
 			GroupUserAttr: conf.Server.Auth.LDAP.GroupUserAttr,
 			SkipVerify:    conf.Server.Auth.LDAP.SkipVerify,
+			CAFile:        conf.Server.Auth.LDAP.CAFile,
 		})
 		if lerr != nil {
 			return fail("failed to initialize LDAP client: %w", lerr)

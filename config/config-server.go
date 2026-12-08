@@ -345,6 +345,10 @@ type LDAPServerConfig struct {
 	GroupUserAttr string `yaml:"group_user_attr,omitempty"`
 	// SkipVerify disables TLS certificate verification.
 	SkipVerify bool `yaml:"skip_verify,omitempty"`
+	// CAFile is the path to a PEM file with the CA certificate(s) trusted
+	// for an ldaps:// connection. Optional; only used for TLS. When empty
+	// the system root CAs are used.
+	CAFile string `yaml:"ca_file,omitempty"`
 }
 
 // OAuth2ServerConfig is the auth.oauth2 block of server.yml: an
@@ -554,6 +558,7 @@ func (s *ServerConfig) validateAuth() error {
 			GroupBaseDN:   a.LDAP.GroupBaseDN,
 			GroupUserAttr: a.LDAP.GroupUserAttr,
 			SkipVerify:    a.LDAP.SkipVerify,
+			CAFile:        a.LDAP.CAFile,
 		}); err != nil {
 			return fmt.Errorf("server: auth.ldap: %w", err)
 		}
