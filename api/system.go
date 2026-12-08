@@ -22,6 +22,13 @@ type meResponse struct {
 	Role          string `json:"role,omitempty"`
 }
 
+// loginMethodsResponse is the body of GET /api/v1/login/methods: the enabled
+// login backends (a subset of "local", "ldap", "oauth2"), which the sign-in
+// screen uses to decide what to offer.
+type loginMethodsResponse struct {
+	Methods []string `json:"methods"`
+}
+
 // SessionCookie is the cookie carrying a UI session token. It lives here so
 // handlers and the server's auth middleware share one definition.
 const SessionCookie = "strangle_session"
@@ -103,6 +110,21 @@ func (s *Server) Login(c *echo.Context) error {
 		s.authLogger.Infow("user logged in", "username", user.Name, "role", role)
 	}
 	return c.JSON(http.StatusOK, meResponse{Authenticated: true, Username: user.Name, Role: string(role)})
+}
+
+// LoginMethods godoc
+//
+// @ID      get_login_methods
+// @Summary List the enabled login backends
+// @Tags    auth
+// @Produce json
+// @Success 200 {object} loginMethodsResponse "Enabled login backends (subset of local, ldap, oauth2)"
+// @Router  /api/v1/login/methods [get]
+//
+// The route is public: the sign-in screen needs the answer before any
+// session exists.
+func (s *Server) LoginMethods(c *echo.Context) error {
+	return c.JSON(http.StatusOK, loginMethodsResponse{Methods: s.loginBackends()})
 }
 
 // LoginLDAP godoc

@@ -14,10 +14,22 @@ export async function fetchMe() {
   return res.json()
 }
 
-// login authenticates against POST /api/v1/login and returns the me response
-// on success. Throws an Error carrying the server's message on 401.
-export async function login(username, password) {
-  const res = await fetch(`${V1}/login`, {
+// fetchLoginMethods lists the enabled login backends via GET
+// /api/v1/login/methods: a subset of "local", "ldap", "oauth2". The route is
+// public, so the sign-in screen can call it before any session exists.
+export async function fetchLoginMethods() {
+  const res = await fetch(`${V1}/login/methods`)
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const body = await res.json()
+  return body.methods || []
+}
+
+// login authenticates against POST /api/v1/login (or /api/v1/login/ldap when
+// backend is "ldap") and returns the me response on success. Throws an Error
+// carrying the server's message on 401.
+export async function login(username, password, backend = 'local') {
+  const path = backend === 'ldap' ? 'login/ldap' : 'login'
+  const res = await fetch(`${V1}/${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
@@ -28,6 +40,13 @@ export async function login(username, password) {
     throw new Error(body.detail || body.title || body.error || `HTTP ${res.status}`)
   }
   return res.json()
+}
+
+// startOAuth2Login leaves the app for the provider: GET /api/v1/login/oauth2
+// redirects to it, and the callback returns to the app root with the session
+// cookie set (or ?login_error=1 on failure).
+export function startOAuth2Login() {
+  window.location.assign(`${V1}/login/oauth2`)
 }
 
 // logout ends the session; failures are ignored (the cookie is cleared

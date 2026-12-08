@@ -939,6 +939,12 @@ function handleApi(req, res, url) {
     if (!me) return json(res, 401, { error: 'not authenticated' })
     return json(res, 200, { authenticated: true, username: me.username })
   }
+  // Public: the sign-in screen asks which backends are enabled before any
+  // session exists. The mock models a local-only deployment (see USERS); the
+  // auth spec stubs other combinations with cy.intercept.
+  if (req.method === 'GET' && p === `${V1}/login/methods`) {
+    return json(res, 200, { methods: ['local'] })
+  }
 
   const me = identityOf(req)
   if (!me) return json(res, 401, { error: 'not authenticated' })

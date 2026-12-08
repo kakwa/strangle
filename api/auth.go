@@ -79,13 +79,31 @@ func (s *Server) initAuth() {
 	}
 	switch {
 	case n > 0:
-		s.authLogger.Infow("UI authentication enabled", "users", n)
+		s.authLogger.Infow("UI authentication enabled", "users", n, "backends", s.loginBackends())
 	case local:
 		s.authLogger.Warnw("local login enabled but no users are configured yet",
+			"backends", s.loginBackends(),
 			"hint", "create the first account with: strangle-server user add <name> --password <pw>")
 	default:
-		s.authLogger.Infow("UI authentication enabled via external login backends")
+		s.authLogger.Infow("UI authentication enabled via external login backends", "backends", s.loginBackends())
 	}
+}
+
+// loginBackends lists the enabled login backends ("local", "ldap", "oauth2",
+// only the configured ones) for the startup log lines and the
+// GET /api/v1/login/methods response.
+func (s *Server) loginBackends() []string {
+	b := []string{}
+	if s.cfg.Auth.Local.Enabled {
+		b = append(b, "local")
+	}
+	if s.cfg.Auth.LDAP.Enabled {
+		b = append(b, "ldap")
+	}
+	if s.cfg.Auth.OAuth2.Enabled {
+		b = append(b, "oauth2")
+	}
+	return b
 }
 
 // resolveAuth checks the credentials carried by r. A session wins over a

@@ -36,6 +36,9 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	e.GET(apiPrefix+"/health", s.Health)
 	e.POST(apiPrefix+"/login", s.Login)
 	e.POST(apiPrefix+"/login/ldap", s.LoginLDAP)
+	// Public: the sign-in screen needs the enabled backends before any
+	// session exists.
+	e.GET(apiPrefix+"/login/methods", s.LoginMethods)
 	e.GET(apiPrefix+"/login/oauth2", s.LoginOAuth2)
 	e.GET(apiPrefix+"/login/oauth2/callback", s.LoginOAuth2Callback)
 	e.POST(apiPrefix+"/logout", s.Logout)
