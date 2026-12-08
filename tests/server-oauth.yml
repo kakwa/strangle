@@ -81,7 +81,8 @@ auth:
   # Map Keycloak realm roles (carried in the claim above) to Strangle roles.
   # Claim-based (group) mapping, not per-user. See docs/002-authentication.md.
   roles:
-    default: viewer
+    # Deny authenticated users who match no explicit group mapping.
+    default: none
     groups:
       admin: admin
       secret-manager: secret-manager

@@ -106,6 +106,7 @@ export default function App() {
   }
   return (
     <AppInner
+      me={me}
       onLogout={async () => {
         await logout()
         setMe(null)
@@ -114,7 +115,8 @@ export default function App() {
   )
 }
 
-function AppInner({ onLogout }) {
+function AppInner({ me, onLogout }) {
+  const noAccess = me?.role === 'none'
   const [projects, setProjects] = useState(null)
   const [projectData, setProjectData] = useState({})
   const [error, setError] = useState(null)
@@ -163,6 +165,7 @@ function AppInner({ onLogout }) {
   // projects. No stats endpoint and no extra per-project listing is needed to
   // discover the scope.
   const refreshProjects = useCallback(async () => {
+    if (noAccess) return
     try {
       const res = await fetch(`${V1}/projects`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -172,7 +175,7 @@ function AppInner({ onLogout }) {
     } catch (err) {
       setError(err.message)
     }
-  }, [])
+  }, [noAccess])
 
   useEffect(() => {
     refreshProjects()
@@ -373,7 +376,12 @@ function AppInner({ onLogout }) {
           {error && (
             <Alert color="red" title="API unavailable">{error}</Alert>
           )}
-
+          {noAccess ? (
+            <Alert color="yellow" title="No access">
+              You are signed in as <strong>{me?.username || 'unknown'}</strong>, but your account has no role
+              granting access to Strangle. Ask an administrator to assign you a role (or set a default role).
+            </Alert>
+          ) : (
           <Routes>
             <Route path="/" element={<Dashboard data={Object.values(projectData)} onRefresh={refreshData} />} />
             <Route
@@ -480,6 +488,7 @@ function AppInner({ onLogout }) {
             />
             <Route path="*" element={<Navigate to={withScope('/')} replace />} />
           </Routes>
+          )}
         </Stack>
       </AppShell.Main>
     </AppShell>
