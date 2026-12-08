@@ -57,7 +57,24 @@ encryption:
   key: RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw=
 
 # Disable UI authentication explicitly (local/dev test setup).
+# Comment `auth_disable` and uncomment the `auth.oauth2` block below to
+# log in through the docker-compose Keycloak (user: alice / password: alice).
 auth_disable: true
+
+# auth:
+#   oauth2:
+#     enabled: true
+#     client_id: strangle
+#     client_secret: strangle-secret
+#     auth_url: http://127.0.0.1:10443/realms/strangle/protocol/openid-connect/auth
+#     token_url: http://127.0.0.1:10443/realms/strangle/protocol/openid-connect/token
+#     user_info_url: http://127.0.0.1:10443/realms/strangle/protocol/openid-connect/userinfo
+#     redirect_url: http://127.0.0.1:8080/api/v1/login/oauth2/callback
+#     scopes: ["openid", "profile", "email"]
+#   # Optional: map the Keycloak user to an admin role.
+#   # roles:
+#   #   users:
+#   #     alice: admin
 
 # Landlock sandboxing between projects: each project's checkout is
 # read-only for its workers, Ansible writes go to a private scratch

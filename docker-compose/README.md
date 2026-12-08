@@ -51,8 +51,12 @@ Everything is dev-mode with throwaway credentials:
   / `admin`, and a service user `uid=strangle,ou=people,dc=example,dc=com` /
   `strangle` (seeded from `ldap/ldif/50-bootstrap.ldif`). Anonymous reads
   are not allowed by the image's ACLs — bind as admin or the service user.
-- **Keycloak**: admin `admin` / `admin` (console on `http://127.0.0.1:10443`),
-  master realm.
+- **Keycloak**: admin `admin` / `admin` (console on `http://127.0.0.1:10443`).
+  A pre-provisioned `strangle` realm is imported on start
+  (`keycloak/realm-strangle.json`) with an OIDC client and a test user:
+  client `strangle` / secret `strangle-secret`, user `alice` / `alice`
+  (`alice@example.com`). The redirect URI allows
+  `http://127.0.0.1:8080/api/v1/login/oauth2/callback` (and localhost).
 - **Nodes**: user `abc`, passwords `node-1-password` / `node-2-password` /
   `node-3-password` / `node-4-password` (sshd listens on 2222 inside the
   container, mapped to 2201/2202/2203/2204 on the host). `USER_NAME: abc` keeps
@@ -60,6 +64,24 @@ Everything is dev-mode with throwaway credentials:
   `linuxserver.io`); `PUID`/`PGID: 1001` set its uid/gid. The shared public key
   is mounted read-only at `/keys/authorized_keys` and copied to
   `/config/.ssh/authorized_keys` by the entrypoint via `PUBLIC_KEY_FILE`.
+
+## Keycloak (OAuth2/OIDC) login for strangle
+
+The stack ships a ready-to-use Keycloak realm (`strangle`) so you can log in to
+strangle via OAuth2/OIDC without manual Keycloak setup.
+
+1. Start the stack (`make start-deps`) and the server using the test config
+   (`./bin/strangle-server serve -s tests/server.yml -c tests/project.yml`).
+2. In `tests/server.yml`, comment out `auth_disable: true` and uncomment the
+   `auth.oauth2` block (the endpoints/credentials match the imported realm).
+   Restart the server.
+3. Open <http://127.0.0.1:8080> and sign in via Keycloak with `alice` / `alice`.
+
+Notes: the OAuth2 client is confidential (`strangle` / `strangle-secret`) and
+its redirect URI is `http://127.0.0.1:8080/api/v1/login/oauth2/callback`. The
+realm is re-imported only on a fresh Keycloak start; to re-provision it, remove
+the stack volumes (`make stop-deps` then remove the `docker-compose` volumes)
+and start again.
 
 ## SSH key for strangle
 

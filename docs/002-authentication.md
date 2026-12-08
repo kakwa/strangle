@@ -103,9 +103,13 @@ auth:
     bind_dn: cn=admin,dc=example,dc=com   # service account, when anonymous reads are off
     bind_password: ...
     group_base_dn: ou=groups,dc=example,dc=com   # optional; enables group-role mapping
+    ca_file: /etc/strangle/ldap-ca.pem    # optional; CA for an ldaps:// url
+    skip_verify: false                    # optional; disable TLS verification
 ```
 
 `POST /api/v1/login/ldap` authenticates the username/password pair: the server searches for the user under `base_dn` (filter `auth.ldap.user_filter`, default `(uid=%s)`), then verifies the password with a bind as the user's DN. Group membership comes from groups under `group_base_dn` whose `member` attribute contains the user DN, and feeds the `auth.roles.groups` mapping. A missing `group_base_dn` simply means no groups.
+
+For an `ldaps://` url the connection is TLS. By default the system root CAs are trusted; set `ca_file` to a PEM bundle of the CA certificate(s) that signed the directory's certificate to trust a private or self-signed CA instead. `skip_verify: true` disables certificate verification entirely (for development only). `ca_file` is loaded and validated at startup, so a missing or unreadable file fails the server before it serves traffic.
 
 ## OAuth2 login
 

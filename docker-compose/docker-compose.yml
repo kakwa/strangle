@@ -52,8 +52,11 @@ services:
     image: osixia/openldap:1.5.0
     container_name: strangle-ldap
     ports:
-      - "389:389"
-      - "636:636"
+      # Host ports are unprivileged (>=1024) so the stack runs under rootless
+      # podman without raising net.ipv4.ip_unprivileged_port_start. Inside the
+      # container slapd still listens on the conventional 389/636.
+      - "1389:389"
+      - "1636:636"
     environment:
       LDAP_ORGANISATION: "Strangle"
       LDAP_DOMAIN: "example.com"
@@ -64,13 +67,33 @@ services:
       # and loads it (the file is copied, so sed -i and the post-bootstrap
       # cleanup work; a bind mount at the bootstrap path itself would not).
       LDAP_SEED_INTERNAL_LDIF_PATH: /container/service/seed/50-bootstrap.ldif
+      # Same copy-on-start pattern for the LDAPS certificate, key and CA:
+      # they are mounted read-only into the seed dir and copied into the
+      # writable cert dir, so the entrypoint's ssl-helper (which chmods and
+      # chowns the cert files, under `set -e`) never touches the read-only
+      # mounts and the repo files keep their owner.
+      LDAP_SEED_INTERNAL_LDAP_TLS_CRT_FILE: /container/service/seed/certs/ldap.crt
+      LDAP_SEED_INTERNAL_LDAP_TLS_KEY_FILE: /container/service/seed/certs/ldap.key
+      LDAP_SEED_INTERNAL_LDAP_TLS_CA_CRT_FILE: /container/service/seed/certs/ca.crt
       LDAP_LOG_LEVEL: "256"
+      # LDAPS (636) is on by default (LDAP_TLS=true) and serves the seeded
+      # certificate. never: do not require a client certificate (the strangle
+      # client verifies the server but presents no certificate of its own);
+      # the image default (demand) would reject it as mutual TLS.
+      LDAP_TLS_VERIFY_CLIENT: never
     volumes:
       - ldap-data:/var/lib/ldap
       # The slapd config must persist too: with data present and an empty
       # config dir the entrypoint exits with an error.
       - ldap-config:/etc/ldap/slapd.d
       - ./ldap/ldif/50-bootstrap.ldif:/container/service/seed/50-bootstrap.ldif
+      # LDAPS (636) uses the seeded certificate instead of the image's
+      # auto-generated self-signed one. Mounted read-only into the seed dir;
+      # the entrypoint copies them into the writable cert dir (see the
+      # LDAP_SEED_INTERNAL_LDAP_TLS_*_FILE vars above). The names match the
+      # entrypoint defaults (ldap.crt, ldap.key, ca.crt), so no
+      # LDAP_TLS_*_FILENAME overrides are needed. See ./ldap/certs/README.md.
+      - ./ldap/certs:/container/service/seed/certs:ro
     healthcheck:
       # Anonymous read is not allowed by the image's default ACLs, so the
       # healthcheck binds as the admin user.
@@ -83,7 +106,7 @@ services:
   keycloak:
     image: quay.io/keycloak/keycloak:25.0.6
     container_name: strangle-keycloak
-    command: ["start-dev"]
+    command: ["start-dev", "--import-realm"]
     ports:
       # Host port 10443: keep 8080 free for the strangle server (the default
       # listen address of the test configuration, tests/server.yml).
@@ -91,11 +114,15 @@ services:
     environment:
       KEYCLOAK_ADMIN: admin
       KEYCLOAK_ADMIN_PASSWORD: "admin"
+    volumes:
+      # Pre-provisioned "strangle" realm (client + test user) for the local
+      # test stack. Imported on first start by --import-realm.
+      - ./keycloak/realm-strangle.json:/opt/keycloak/data/import/realm-strangle.json:ro
     healthcheck:
       # The image ships no curl/wget, so the check issues a raw HTTP GET over
-      # bash's /dev/tcp socket. The master realm always exists in dev mode; a
-      # 200 means Keycloak is up (Quarkus only binds 8080 once it is ready).
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/master HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q '200 OK'"]
+      # bash's /dev/tcp socket. The imported realm is the one strangle uses; a
+      # 200 means Keycloak is up and the realm is ready.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/strangle/.well-known/openid-configuration HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q '200 OK'"]
       interval: 10s
       timeout: 5s
       retries: 60
