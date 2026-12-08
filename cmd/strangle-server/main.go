@@ -80,7 +80,7 @@ func serveCmd() *cobra.Command {
 		RunE:  run,
 	}
 	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "config/server.yml", "path to the server configuration file")
-	cmd.Flags().StringVarP(&projectConfigPath, "project-config", "c", "config/project.yml", "path to the project configuration file")
+	cmd.Flags().StringVarP(&projectConfigPath, "project-config", "p", "config/project.yml", "path to the project configuration file")
 	return cmd
 }
 
