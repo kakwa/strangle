@@ -13,8 +13,8 @@ import (
 	"github.com/kakwa/strangle/model"
 )
 
-// Each test acquires the GIL with PyGILState_Ensure, so it may run on a
-// different OS thread from the one that initialized the interpreter.
+// TestMain initializes the interpreter on the main goroutine, parks the GIL
+// (PyEval_SaveThread) while the tests run, and finalizes afterwards.
 func TestMain(m *testing.M) {
 	runtime.LockOSThread()
 	cpy.Py_InitializeEx(false)
@@ -31,10 +31,22 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func acquirePython(t GinkgoTInterface) {
-	t.Helper()
+// acquirePython pins the calling goroutine to one OS thread and acquires the
+// GIL on it, returning a release function. Ginkgo runs every node body in a
+// fresh goroutine, and CPython keeps the thread state created by
+// PyGILState_Ensure in thread-local storage keyed to the OS thread: the GIL
+// must be released from the very goroutine (hence OS thread) that acquired
+// it, and every other cgo call in the spec must stay on that thread too.
+// The returned release function must therefore be deferred in the spec body
+// itself — t.Cleanup cannot be used, because Ginkgo runs cleanup nodes in a
+// separate goroutine from the spec body that registered them.
+func acquirePython() (release func()) {
+	runtime.LockOSThread()
 	state := cpy.PyGILState_Ensure()
-	t.Cleanup(func() { cpy.PyGILState_Release(state) })
+	return func() {
+		cpy.PyGILState_Release(state)
+		runtime.UnlockOSThread()
+	}
 }
 
 func runPython(t GinkgoTInterface, script string) {
@@ -46,7 +58,8 @@ func runPython(t GinkgoTInterface, script string) {
 
 var _ = Describe("readResults", func() {
 	It("maps python results, summary and errors to go types", func() {
-		acquirePython(GinkgoT())
+		release := acquirePython()
+		defer release()
 		runPython(GinkgoT(), `
 import sys
 m = sys.modules['strangle_results_store']
@@ -87,7 +100,8 @@ m.errors = [
 	})
 
 	It("returns nothing for an empty python store", func() {
-		acquirePython(GinkgoT())
+		release := acquirePython()
+		defer release()
 		runPython(GinkgoT(), `
 import sys
 m = sys.modules['strangle_results_store']
@@ -104,7 +118,8 @@ m.errors = []
 
 var _ = Describe("readFacts", func() {
 	It("maps python facts to json, converting custom objects via __str__", func() {
-		acquirePython(GinkgoT())
+		release := acquirePython()
+		defer release()
 		runPython(GinkgoT(), `
 import sys
 class Custom:
@@ -143,7 +158,8 @@ m.facts = {
 	})
 
 	It("returns nothing when the python store has no facts attribute", func() {
-		acquirePython(GinkgoT())
+		release := acquirePython()
+		defer release()
 		runPython(GinkgoT(), `
 import sys
 sys.modules['strangle_facts_store'].facts = None
