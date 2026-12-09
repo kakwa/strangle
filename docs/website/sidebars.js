@@ -15,14 +15,13 @@ const sidebars = {
         'secrets',
         'secrets-vault',
         'facts',
-        'encryption-at-rest',
         'problems',
       ],
     },
     {
       type: 'category',
       label: 'Development',
-      collapsed: false,
+      collapsed: true,
       items: [
         'development/dev-architecture',
         'development/dev-code-layout',
