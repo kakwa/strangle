@@ -11,10 +11,11 @@
 # `path` and pins it to the tracked ref (branch, tag or commit) on startup
 # and on every sync. POST /api/v1/projects/{project}/hook
 # re-syncs one project (and, with a `branch` field, switches the tracked
-# branch). In a git project's
-# strangle.yml the `working_dir`, `playbook` and `inventory` fields may use
-# `{{ .Branch }}` and `{{ .Name }}` templates, e.g. to load a different
-# inventory per branch.
+# branch). In a project's strangle.yml the `working_dir`, `playbook`,
+# `inventory` and `schedule` fields may use Go templates with the variables
+# `{{ .Name }}`, `{{ .Branch }}` (git projects: the tracked ref) and the
+# values of the project's `vars` entries, e.g. to load a different inventory
+# per branch.
 
 projects:
   # The bundled demo Ansible project (a playbook against localhost).

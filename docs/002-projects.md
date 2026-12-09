@@ -11,6 +11,8 @@ Two files describe projects:
 projects:
   - name: site                    # globally unique
     path: /opt/strangle/site      # contains strangle.yml
+    vars:                         # template variables for strangle.yml
+      environment: production
     git:                          # optional upstream
       url: https://git.example.com/infra/site.git
       branch: main                # branch, tag or commit
@@ -96,20 +98,24 @@ auth:
 
 A bad new `strangle.yml` keeps the old playbook list and reports the error; the checkout is not rolled back. The scheduler applies changes within about 10 seconds.
 
-### Branch templating
+### Templating
 
-In a git-backed project, `working_dir`, `playbook`, `inventory` and `schedule` are Go templates:
+`working_dir`, `playbook`, `inventory` and `schedule` are Go templates:
 
-| Variable        | Value        |
-| --------------- | ------------ |
-| `{{ .Branch }}` | tracked ref  |
-| `{{ .Name }}`   | project name |
+| Variable        | Value                                   |
+| --------------- | --------------------------------------- |
+| `{{ .Branch }}` | tracked ref (git-backed projects)       |
+| `{{ .Name }}`   | project name                            |
+| `{{ .<var> }}`  | value of a `vars` entry in `project.yml` |
+
+Vars are declared per project in `project.yml` (see above) and available in every `strangle.yml` template of the project:
 
 ```yaml
-inventory: inventories/{{ .Branch }}.ini
+# strangle.yml
+inventory: inventories/{{ .Branch }}-{{ .environment }}.ini
 ```
 
-Paths and run options apply immediately. SSH settings are frozen at worker start; changing them requires a master restart.
+Unknown variables are a load error. Paths and run options apply immediately. SSH settings are frozen at worker start; changing them requires a master restart.
 
 ## Secrets in playbooks
 

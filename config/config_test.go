@@ -556,6 +556,57 @@ playbooks:
 		Expect(pb.Inventory).To(Equal("inventory"))
 	})
 
+	It("substitutes vars declared in project.yml", func() {
+		dir := GinkgoT().TempDir()
+		spec := ProjectSpec{Name: "one", Path: dir, Vars: map[string]string{"Environment": "prod"}}
+
+		Expect(writeFile(filepath.Join(dir, "strangle.yml"), `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventories/{{ .Environment }}.ini
+`)).To(Succeed())
+		tr, err := LoadProject(spec, dir, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tr.Vars).To(HaveKeyWithValue("Environment", "prod"))
+		pb := tr.Playbooks[0]
+		Expect(pb.Inventory).To(Equal("inventories/prod.ini"))
+	})
+
+	It("loads vars from project.yml end to end", func() {
+		serverPath, projectPath, err := writeTree("listen_addr: \":9000\"\n",
+			"projects:\n  - name: one\n    path: __TARGET__\n    vars:\n      Environment: prod\n",
+			`
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: inventories/{{ .Environment }}.ini
+`)
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Projects[0].Vars).To(HaveKeyWithValue("Environment", "prod"))
+		Expect(cfg.Projects[0].Playbooks[0].Inventory).To(Equal("inventories/prod.ini"))
+	})
+
+	It("renders the built-in Branch as empty for projects without a ref", func() {
+		dir := GinkgoT().TempDir()
+		spec := ProjectSpec{Name: "one", Path: dir}
+
+		Expect(writeFile(filepath.Join(dir, "strangle.yml"), `
+playbooks:
+  - name: site
+    playbook: site.yml
+    inventory: "{{ .Branch }}"
+`)).To(Succeed())
+		_, err := LoadProject(spec, dir, nil)
+		// The template resolves (Branch renders empty); the empty inventory
+		// is rejected by the usual validation, not by the template engine.
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("needs an inventory"))
+	})
+
 	It("rejects an unknown template variable", func() {
 		dir := GinkgoT().TempDir()
 		spec := ProjectSpec{Name: "one", Path: dir}
@@ -810,6 +861,20 @@ var _ = Describe("TestLoadErrors", func() {
 			project:  projectOK,
 			strangle: "playbooks:\n  - name: site\n    playbook: site.yml\n    inventory: inventory\n    options:\n      ssh:\n        enabled: true\n        host_key_policy: ca\n",
 			want:     "ca requires",
+		},
+		{
+			name:     "vars key shadows a built-in",
+			server:   serverOK,
+			project:  "projects:\n  - name: one\n    path: __TARGET__\n    vars:\n      Branch: main\n",
+			strangle: strOK,
+			want:     "reserved",
+		},
+		{
+			name:     "invalid vars key",
+			server:   serverOK,
+			project:  "projects:\n  - name: one\n    path: __TARGET__\n    vars:\n      \"has space\": x\n",
+			strangle: strOK,
+			want:     "invalid vars key",
 		},
 	}
 

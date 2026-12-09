@@ -84,6 +84,10 @@ type ProjectSpec struct {
 	// HostCleanup overrides the server's host-cleanup delay for this
 	// project. Only Delay is used here.
 	HostCleanup HostCleanupConfig `yaml:"host_cleanup,omitempty"`
+	// Vars are template variables available in the project's strangle.yml
+	// (working_dir, playbook, inventory and schedule) in addition to the
+	// built-in Name and Branch variables.
+	Vars map[string]string `yaml:"vars,omitempty"`
 	// SSHKeys are private keys loaded into the database at startup and
 	// offered to workers dialing hosts of this project.
 	SSHKeys []SSHKeySpec `yaml:"ssh_keys,omitempty"`
@@ -150,6 +154,25 @@ func normalizeProjectSpecs(project *ProjectInventory) error {
 			return fmt.Errorf("project: duplicate project name %q", spec.Name)
 		}
 		seen[spec.Name] = struct{}{}
+		if err := validateProjectVars(spec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateProjectVars checks the vars of one project.yml entry. Keys are
+// referenced as template variables ({{ .key }}) in the project's
+// strangle.yml, so they must be referenceable identifiers and must not
+// shadow the built-in Name and Branch variables.
+func validateProjectVars(spec *ProjectSpec) error {
+	for k := range spec.Vars {
+		if k == "Name" || k == "Branch" {
+			return fmt.Errorf("project: project %q: vars key %q is reserved (Name and Branch are built-in)", spec.Name, k)
+		}
+		if !validPlaybookName(k) {
+			return fmt.Errorf("project: project %q: invalid vars key %q (use letters, digits, '.', '_' or '-')", spec.Name, k)
+		}
 	}
 	return nil
 }
@@ -262,6 +285,7 @@ func Load(serverPath, projectPath string) (Config, error) {
 				Retention:   spec.Retention,
 				HostCleanup: spec.HostCleanup,
 				WorkingDir:  path,
+				Vars:        spec.Vars,
 				SSHKeys:     keys,
 			})
 			continue

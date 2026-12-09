@@ -40,7 +40,7 @@ playbooks:
 playbooks:
   - name: feature
     playbook: feature.yml
-    inventory: inventories/{{ .Branch }}.ini
+    inventory: inventories/{{ .Branch }}-{{ .Environment }}.ini
 `
 )
 
@@ -58,7 +58,7 @@ func writeFixtureFile(t GinkgoTInterface, dir, name, content string) {
 // newOrigin builds a local origin repository with go-git:
 //
 //	main:    strangle.yml (playbook "site")
-//	feature: strangle.yml (playbook "feature", branch-templated inventory)
+//	feature: strangle.yml (playbook "feature", templated inventory)
 //	broken:  a strangle.yml without playbooks
 //
 // and returns the repository path and the branch heads. HEAD is left on
@@ -128,6 +128,7 @@ func newFixture(t GinkgoTInterface) (*Manager, string, map[string]string) {
 		Path:       checkoutDir,
 		Git:        cfg.GitConfig{URL: origin, Branch: "main"},
 		WorkingDir: checkoutDir,
+		Vars:       map[string]string{"Environment": "prod"},
 	}}
 	m := New(projects, zap.NewNop())
 	return m, origin, revs
@@ -202,7 +203,7 @@ var _ = Describe("Sync", func() {
 		Expect(errors.Is(err, ErrNotGit)).To(BeTrue())
 	})
 
-	It("switches to a new branch, reloads with branch templating and keeps the ref on re-sync", func() {
+	It("switches to a new branch, reloads with templating and keeps the ref on re-sync", func() {
 		m, _, revs := newFixture(GinkgoT())
 		err := m.InitialSync(context.Background())
 		Expect(err).ToNot(HaveOccurred())
@@ -216,8 +217,9 @@ var _ = Describe("Sync", func() {
 		tgt, _ := m.Project("one")
 		Expect(tgt.Playbooks).To(HaveLen(1))
 		Expect(tgt.Playbooks[0].Name).To(Equal("feature"))
-		// The branch ref is substituted into the templated inventory.
-		Expect(tgt.Playbooks[0].Inventory).To(Equal("inventories/feature.ini"))
+		// The branch ref and the project's vars are substituted into the
+		// templated inventory.
+		Expect(tgt.Playbooks[0].Inventory).To(Equal("inventories/feature-prod.ini"))
 
 		// A second sync without new commits reports no change, but the ref is
 		// kept.

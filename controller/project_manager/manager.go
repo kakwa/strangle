@@ -142,8 +142,9 @@ func (m *Manager) gitNames() []string {
 
 // Sync moves the project's checkout to its tracked ref (or to branch when
 // given, which becomes the new tracked ref) and reloads the project's
-// strangle.yml with the current ref as the {{ .Branch }} template variable.
-// It returns the new HEAD revision and whether the revision changed.
+// strangle.yml, substituting the template variables (the current ref as
+// {{ .Branch }} plus the project's vars). It returns the new HEAD revision
+// and whether the revision changed.
 func (m *Manager) Sync(ctx context.Context, name, branch string) (string, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -202,7 +203,8 @@ func (m *Manager) Reload() error {
 }
 
 // loadTargetLocked reads the project's strangle.yml from its checkout
-// directory, applying branch templating. The caller must hold m.mu.
+// directory, applying templating ({{ .Branch }} plus the project's vars).
+// The caller must hold m.mu.
 func (m *Manager) loadTargetLocked(name, ref string) (cfg.ProjectConfig, error) {
 	previous := m.projects[name]
 	spec := cfg.ProjectSpec{
@@ -211,6 +213,7 @@ func (m *Manager) loadTargetLocked(name, ref string) (cfg.ProjectConfig, error) 
 		Git:         previous.Git,
 		Retention:   previous.Retention,
 		HostCleanup: previous.HostCleanup,
+		Vars:        previous.Vars,
 		SSHKeys:     previous.SSHKeys,
 	}
 	return cfg.LoadProject(spec, previous.Path, map[string]string{

@@ -57,8 +57,10 @@ func (d *DB) syncProject(tx *gorm.DB, t cfg.ProjectConfig) error {
 		Git         cfg.GitConfig         `json:"git,omitempty"`
 		Retention   cfg.RetentionConfig   `json:"retention,omitempty"`
 		HostCleanup cfg.HostCleanupConfig `json:"host_cleanup,omitempty"`
+		Vars        map[string]string     `json:"vars,omitempty"`
 	}{
 		Path: t.Path, Git: t.Git, Retention: t.Retention, HostCleanup: t.HostCleanup,
+		Vars: t.Vars,
 	}
 	playbooks := t.Playbooks
 	if playbooks == nil {

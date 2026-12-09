@@ -42,6 +42,9 @@ type ProjectConfig struct {
 	Schedule string
 	// Playbooks are the resolved, ordered jobs of this project.
 	Playbooks []PlaybookConfig
+	// Vars are the template variables declared for the project in
+	// project.yml, available in its strangle.yml templates.
+	Vars map[string]string
 	// SSHKeys are the resolved private keys to load into the database at
 	// startup. PrivateKeyFile has been replaced by the file's contents.
 	SSHKeys []SSHKeySpec
@@ -366,11 +369,11 @@ type SSHConfig struct {
 }
 
 // LoadProject reads and validates the strangle.yml in path and returns the
-// resolved project. When vars is non-nil (git-backed projects, reloaded after a
-// sync), its values are substituted as Go templates in the working_dir,
-// playbook and inventory fields, so a branch can select different files, e.g.
-// `inventory: inventories/{{ .Branch }}.ini`. Available variables: Name
-// (the project name) and Branch (the tracked branch or ref).
+// resolved project. The working_dir, playbook, inventory and schedule fields
+// are Go templates. The available variables are the project's vars from
+// project.yml (spec.Vars), the built-in Name (the project name) and Branch
+// (the tracked ref, passed in vars when the project is reloaded after a sync
+// of its git checkout), e.g. `inventory: inventories/{{ .Branch }}.ini`.
 func LoadProject(spec ProjectSpec, path string, vars map[string]string) (ProjectConfig, error) {
 	cfgPath := filepath.Join(path, "strangle.yml")
 	//nolint:gosec // G304: path is the configured project directory
@@ -388,7 +391,7 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 		return ProjectConfig{}, fmt.Errorf("project %q: playbooks is required (non-empty list of named jobs)", spec.Name)
 	}
 
-	td := templateData{Name: spec.Name, Branch: vars["Branch"]}
+	td := newTemplateData(spec, vars)
 	if wd, err := td.render(file.WorkingDir); err != nil {
 		return ProjectConfig{}, fmt.Errorf("project %q: working_dir: %w", spec.Name, err)
 	} else {
@@ -406,6 +409,7 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 		Retention:   spec.Retention,
 		HostCleanup: spec.HostCleanup,
 		Schedule:    targetSchedule,
+		Vars:        spec.Vars,
 		SSHKeys:     spec.SSHKeys,
 	}
 	switch {
@@ -475,20 +479,37 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 	return t, nil
 }
 
-// templateData holds the template variables available in strangle.yml fields
-// of git-backed projects.
-type templateData struct {
-	Name   string
-	Branch string
+// templateData holds the template variables available in the strangle.yml
+// fields of a project: the vars declared for the project in project.yml,
+// plus the built-in Name and Branch.
+type templateData map[string]string
+
+// newTemplateData builds the template data for one project load: the
+// project's vars from project.yml first, then the runtime vars (such as the
+// tracked ref) and finally the built-in Name, so the dynamic values win.
+// Branch is always present so projects without a tracked ref still render
+// it (as empty), keeping the pre-vars behavior of the built-ins.
+func newTemplateData(spec ProjectSpec, vars map[string]string) templateData {
+	td := templateData{"Branch": ""}
+	for k, v := range spec.Vars {
+		td[k] = v
+	}
+	for k, v := range vars {
+		td[k] = v
+	}
+	td["Name"] = spec.Name
+	return td
 }
 
-// render substitutes {{ .Name }} and {{ .Branch }} in s. Strings without
-// template actions pass through unchanged.
+// render substitutes the template variables of d in s. Strings without
+// template actions pass through unchanged. Unknown variables are an error.
 func (d templateData) render(s string) (string, error) {
 	if !strings.Contains(s, "{{") {
 		return s, nil
 	}
-	tmpl, err := template.New("strangle").Parse(s)
+	// missingkey=error keeps the fail-fast behavior of the former struct
+	// data: an unknown variable is a load error, not an empty string.
+	tmpl, err := template.New("strangle").Option("missingkey=error").Parse(s)
 	if err != nil {
 		return "", err
 	}
