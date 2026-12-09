@@ -439,6 +439,54 @@ playbooks:
 	})
 })
 
+var _ = Describe("TestLoadSandbox", func() {
+	It("enables sandboxing when the block is absent", func() {
+		serverPath, projectPath, err := writeTree("# empty\n", projectOne, strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.Sandbox.IsEnabled()).To(BeTrue())
+	})
+
+	It("keeps sandboxing on with an explicit enabled: true", func() {
+		serverPath, projectPath, err := writeTree("sandbox:\n  enabled: true\n", projectOne, strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.Sandbox.IsEnabled()).To(BeTrue())
+	})
+
+	It("honours an explicit enabled: false", func() {
+		serverPath, projectPath, err := writeTree("sandbox:\n  enabled: false\n", projectOne, strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.Sandbox.IsEnabled()).To(BeFalse())
+	})
+
+	It("loads the allow lists", func() {
+		serverPath, projectPath, err := writeTree(`
+sandbox:
+  read_allow:
+    - /etc/machine-id
+  write_allow:
+    - /var/cache/strangle
+  exec_allow:
+    - /usr/local/bin/foo
+`, projectOne, strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.Sandbox.ReadAllow).To(Equal([]string{"/etc/machine-id"}))
+		Expect(cfg.Server.Sandbox.WriteAllow).To(Equal([]string{"/var/cache/strangle"}))
+		Expect(cfg.Server.Sandbox.ExecAllow).To(Equal([]string{"/usr/local/bin/foo"}))
+	})
+})
+
 var _ = Describe("TestLoadSchedules", func() {
 	It("resolves project-level and per-playbook schedules", func() {
 		serverPath, projectPath, err := writeTree("schedule: \"@every 10m\"\n", projectOne, `

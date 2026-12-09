@@ -89,31 +89,31 @@ auth_disable: true
 #   secret_id_file: /run/secrets/vault_secret_id # or secret_id: <inline>
 #   ca_cert_file: /etc/ssl/vault-ca.pem          # optional
 
-# Landlock sandboxing between projects. When enabled, each project gets
-# its own workers: its checkout is read-only, Ansible writes go to a
+# Landlock sandboxing between projects. Enabled by default: each project
+# gets its own workers: its checkout is read-only, Ansible writes go to a
 # private scratch directory, reads are limited to the project, /usr and a
-# small /etc set, and only allow-listed binaries may be executed.
+# small /etc set, and only allow-listed binaries may be executed. Set
+# enabled: false to run without isolation.
 # See docs/001-server-configuration.md.
 sandbox:
   enabled: true
-  # Extra paths every sandboxed worker may read (and write, below):
-  #read_only:
+  # Extra paths every sandboxed worker may read, including /etc entries
+  # beyond the defaults (passwd, group, hosts, resolv.conf, nsswitch.conf,
+  # services, protocols, localtime, ld.so.cache and ssl):
+  # read_allow:
   #   - /opt/enterprise/stuff
-  # writable:
+  #   - /etc/machine-id
+  # Extra paths sandboxed workers may write to:
+  # write_allow:
   #   - /var/cache/strangle
   # Binaries workers may execute on localhost, beyond the defaults (the sh
-  # wrapper, mkdir, rm, chmod, sudo and the local python3 interpreters).
-  # Commands playbooks delegate to localhost need an entry here, and so do
-  # the interpreters of the scripts they run (pvesh is perl):
+  # wrapper, env, the linker tools, network setup tools and the local
+  # python3 interpreters). Commands playbooks delegate to localhost need an
+  # entry here, and so do the interpreters of the scripts they run (pvesh
+  # is perl):
   # exec_allow:
   #   - /usr/bin/pvesh
   #   - /usr/bin/perl
-  # Extra files or directories under /etc workers may read, beyond the
-  # defaults (passwd, group, hosts, resolv.conf, nsswitch.conf, services,
-  # protocols, localtime, sudoers, sudoers.d and ssl). Relative entries
-  # resolve under /etc:
-  # etc_allow:
-  #   - machine-id
 
 # Run-history retention. Disabled until max_age or max_count is set. Both
 # limits may be combined: a finished run is purged when either selects it.

@@ -164,7 +164,7 @@ func Apply(m Manifest) error {
 // the file and its directory are made writable in every manifest, because a
 // worker opens the store itself before it can run a playbook.
 func Build(conf cfg.SandboxConfig, projects []cfg.ProjectConfig, serverPath, projectPath, dsn string) (map[string]Manifest, error) {
-	if !conf.Enabled {
+	if !conf.IsEnabled() {
 		return nil, nil
 	}
 	serverAbs, err := filepath.Abs(serverPath)
@@ -287,11 +287,8 @@ func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.P
 		b.addRO(proj.WorkingDir)
 		projectRoots = append(projectRoots, proj.Path, proj.WorkingDir)
 	}
-	for _, p := range conf.ReadOnly {
+	for _, p := range conf.ReadAllow {
 		b.addRO(p)
-	}
-	for _, p := range conf.EtcAllow {
-		b.addRO(resolveEtc(p))
 	}
 	for _, p := range exec {
 		b.addExec(p)
@@ -311,7 +308,7 @@ func buildManifest(conf cfg.SandboxConfig, t cfg.ProjectConfig, projects []cfg.P
 	if _, err := os.Stat("/dev/shm"); err == nil {
 		b.addRW("/dev/shm")
 	}
-	for _, p := range conf.Writable {
+	for _, p := range conf.WriteAllow {
 		b.addRW(p, projectRoots...)
 	}
 	if dbFile != "" {
@@ -399,18 +396,9 @@ func pythonSiteCustomizes() []string {
 	return out
 }
 
-// resolveEtc maps an etc_allow entry to a path: absolute paths pass through,
-// relative entries resolve under /etc.
-func resolveEtc(p string) string {
-	if filepath.IsAbs(p) {
-		return p
-	}
-	return filepath.Join("/etc", p)
-}
-
 // defaultExecPaths are the binaries the local Ansible machinery itself
-// executes: the /bin/sh wrapper for local tasks, temp-directory management,
-// become, and the python3 interpreters. Commands that playbooks run on
+// executes: the /bin/sh wrapper for local tasks, env, the linker, network
+// setup tools and the python3 interpreters. Commands that playbooks run on
 // localhost need their own entries in the configuration's exec allow list,
 // and so do the interpreters of scripts they invoke through a shebang.
 func defaultExecPaths() []string {

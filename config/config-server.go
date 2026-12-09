@@ -80,9 +80,9 @@ type ServerConfig struct {
 	// SSH private keys at rest in the database. Optional: an absent block
 	// stores them in clear, the legacy behaviour.
 	Encryption EncryptionConfig `yaml:"encryption,omitempty"`
-	// Sandbox configures Landlock isolation of playbook runs. Disabled by
-	// default: enabling it pins each worker to one project and denies
-	// Ansible writes outside a per-worker scratch directory.
+	// Sandbox configures Landlock isolation of playbook runs. Enabled by
+	// default: it pins each worker to one project and denies Ansible writes
+	// outside a per-worker scratch directory.
 	Sandbox SandboxConfig `yaml:"sandbox,omitempty"`
 	// Retention is the default run-history policy for projects that do
 	// not declare their own. Disabled when both limits are zero.
@@ -214,32 +214,34 @@ func (r RetentionConfig) Enabled() bool {
 	return r.MaxAge > 0 || r.MaxCount > 0
 }
 
-// SandboxConfig controls Landlock isolation between projects. It is
-// opt-in because a sandboxed worker can only read its own project, a
-// limited set of system paths (/usr plus a default /etc set) and the paths
-// listed below; execution is denied except for an allow list.
+// SandboxConfig controls Landlock isolation between projects. A sandboxed
+// worker can only read its own project, a limited set of system paths
+// (/usr plus a default /etc set) and the paths listed below; execution is
+// denied except for an allow list. It is enabled by default: only an
+// explicit enabled: false runs without isolation.
 type SandboxConfig struct {
 	// Enabled turns on per-project workers and Landlock enforcement.
-	Enabled bool `yaml:"enabled,omitempty"`
-	// ReadOnly lists additional absolute paths made readable to every
-	// sandboxed worker (for example a shared, read-only role repository).
-	ReadOnly []string `yaml:"read_only,omitempty"`
-	// Writable lists additional absolute paths a sandboxed worker may write
-	// to. Project directories stay read-only regardless of this list.
-	Writable []string `yaml:"writable,omitempty"`
+	// Defaults to true.
+	Enabled *bool `yaml:"enabled,omitempty"`
+	// ReadAllow lists additional absolute paths made readable to every
+	// sandboxed worker (for example a shared, read-only role repository or
+	// an extra /etc entry such as /etc/machine-id).
+	ReadAllow []string `yaml:"read_allow,omitempty"`
+	// WriteAllow lists additional absolute paths a sandboxed worker may
+	// write to. Project directories stay read-only regardless of this list.
+	WriteAllow []string `yaml:"write_allow,omitempty"`
 	// ExecAllow lists absolute paths a sandboxed worker may execute. By
 	// default only the binaries the local Ansible machinery needs itself
-	// are allowed (the sh wrapper, mkdir/rm/chmod, sudo and the local
-	// python3 interpreters). Add the commands playbooks run on localhost
-	// here; the interpreters of scripts they invoke need entries too
-	// (e.g. /usr/bin/perl for pvesh).
+	// are allowed (the sh wrapper, env, the linker, network setup tools
+	// and the local python3 interpreters). Add the commands playbooks run
+	// on localhost here; the interpreters of scripts they invoke need
+	// entries too (e.g. /usr/bin/perl for pvesh).
 	ExecAllow []string `yaml:"exec_allow,omitempty"`
-	// EtcAllow lists files and directories under /etc a sandboxed worker
-	// may read, beyond the default set (passwd, group, hosts, resolv.conf,
-	// nsswitch.conf, services, protocols, localtime, sudoers, sudoers.d
-	// and ssl). Entries may be relative to /etc or absolute paths.
-	EtcAllow []string `yaml:"etc_allow,omitempty"`
 }
+
+// IsEnabled reports whether sandboxing is on. It defaults to true: only an
+// explicit enabled: false in server.yml turns it off.
+func (s SandboxConfig) IsEnabled() bool { return s.Enabled == nil || *s.Enabled }
 
 // AuthConfig configures API authentication from the auth section of
 // server.yml.

@@ -126,7 +126,9 @@ var _ = Describe("Landlock isolation", func() {
 		for _, p := range []string{server, projectCfg} {
 			Expect(os.WriteFile(p, []byte(""), 0o600)).ToNot(HaveOccurred())
 		}
-		manifests, err := Build(cfg.SandboxConfig{Enabled: true}, []cfg.ProjectConfig{{
+		// The zero-value config is enabled: sandboxing is on unless
+		// explicitly turned off.
+		manifests, err := Build(cfg.SandboxConfig{}, []cfg.ProjectConfig{{
 			Name: "test", Path: project, WorkingDir: project,
 		}}, server, projectCfg, "")
 		Expect(err).ToNot(HaveOccurred())
@@ -226,7 +228,7 @@ var _ = Describe("Build", func() {
 				}},
 			}},
 		}
-		manifests, err := Build(cfg.SandboxConfig{Enabled: true}, []cfg.ProjectConfig{project},
+		manifests, err := Build(cfg.SandboxConfig{}, []cfg.ProjectConfig{project},
 			filepath.Join(root, "server.yml"), filepath.Join(root, "project.yml"), "")
 		Expect(err).ToNot(HaveOccurred())
 		modes := map[string]string{}
@@ -253,8 +255,7 @@ var _ = Describe("Build", func() {
 			}},
 		}
 		manifests, err := Build(cfg.SandboxConfig{
-			Enabled:  true,
-			Writable: []string{projectDir},
+			WriteAllow: []string{projectDir},
 		}, []cfg.ProjectConfig{project}, filepath.Join(root, "server.yml"), filepath.Join(root, "project.yml"), "")
 		Expect(err).ToNot(HaveOccurred())
 		m := manifests["home"]
@@ -281,7 +282,7 @@ var _ = Describe("Build", func() {
 			Name: "home", Path: filepath.Join(root, "project"), WorkingDir: filepath.Join(root, "project"),
 		}
 		build := func(t GinkgoTInterface, dsn string) map[string]Rule {
-			manifests, err := Build(cfg.SandboxConfig{Enabled: true}, []cfg.ProjectConfig{project},
+			manifests, err := Build(cfg.SandboxConfig{}, []cfg.ProjectConfig{project},
 				filepath.Join(root, "server.yml"), filepath.Join(root, "project.yml"), dsn)
 			if err != nil {
 				t.Fatalf("dsn %q: %v", dsn, err)
@@ -336,25 +337,41 @@ var _ = Describe("Build", func() {
 		}
 	})
 
-	It("resolves etc_allow entries read-only", func() {
+	It("makes read_allow entries read-only", func() {
 		projectDir := GinkgoT().TempDir()
 		project := cfg.ProjectConfig{
 			Name: "home", Path: projectDir, WorkingDir: projectDir,
 		}
 		manifests, err := Build(cfg.SandboxConfig{
-			Enabled:  true,
-			EtcAllow: []string{"machine-id", "/etc/ssl/certs"},
+			ReadAllow: []string{"/etc/machine-id", "/etc/ssl/certs"},
 		}, []cfg.ProjectConfig{project}, filepath.Join(GinkgoT().TempDir(), "server.yml"), filepath.Join(GinkgoT().TempDir(), "project.yml"), "")
 		Expect(err).ToNot(HaveOccurred())
 		modes := map[string]string{}
 		for _, r := range manifests["home"].Rules {
 			modes[r.Path] = r.Mode
 		}
-		// Relative entries resolve under /etc; absolute entries pass through.
-		// Neither path exists in a container, so the rules must still be
-		// present (marked ignore-missing) and read-only.
+		// Configured readable paths are granted read-only, even when they
+		// do not exist (the rules are marked ignore-missing).
 		for _, p := range []string{"/etc/machine-id", "/etc/ssl/certs"} {
 			Expect(modes[p]).To(Equal(ModeRO), "rule for %q", p)
+		}
+	})
+})
+
+var _ = Describe("defaults", func() {
+	It("never allows sudo, rm or chmod to execute", func() {
+		for _, p := range defaultExecPaths() {
+			Expect([]string{
+				"/usr/bin/sudo", "/bin/sudo",
+				"/usr/bin/rm", "/bin/rm",
+				"/usr/bin/chmod", "/bin/chmod",
+			}).NotTo(ContainElement(p), "default exec set contains %q", p)
+		}
+	})
+
+	It("never allows reading /etc/sudoers", func() {
+		for _, p := range defaultReadPaths() {
+			Expect(p).NotTo(HavePrefix("/etc/sudoers"), "default read set contains %q", p)
 		}
 	})
 })

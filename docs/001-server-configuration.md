@@ -103,19 +103,20 @@ Resolution takes the **highest** of the default role, the role mapped for the us
 
 ### Sandboxing
 
+Landlock worker isolation is **enabled by default**: each worker is pinned to its own project and can only read its checkout, a limited set of system paths and the paths listed below. Execution is denied except for an allow list, and writes go to a private scratch directory. Set `sandbox.enabled: false` to run without isolation.
+
 | Key | Default | Description |
 | -------------------- | ------- | ---------------------------------------------------- |
-| `sandbox.enabled` | `false` | Enable Landlock worker isolation. |
-| `sandbox.read_only` | — | Extra readable paths. |
-| `sandbox.writable` | — | Extra writable paths. |
+| `sandbox.enabled` | `true` | Enable Landlock worker isolation. |
+| `sandbox.read_allow` | — | Extra readable paths, including any `/etc` entries beyond the default set. |
+| `sandbox.write_allow` | — | Extra writable paths. |
 | `sandbox.exec_allow` | — | Extra executable binaries. |
-| `sandbox.etc_allow` | — | Extra readable `/etc` entries, beyond the default set. |
 
-`sandbox.enabled: true` applies a Landlock policy per worker:
+By default a Landlock policy is applied per worker:
 
-- Reads: project checkout, `/usr`, a default `/etc` set (`passwd`, `group`, `hosts`, `resolv.conf`, `nsswitch.conf`, `services`, `protocols`, `localtime`, `sudoers`, `sudoers.d`, `ssl`), configured SSH/CA paths and `sandbox.read_only`.
-- Writes: private scratch and runtime directories plus `sandbox.writable`; the checkout stays read-only.
-- Exec: shell, `mkdir`, `rm`, `chmod`, `sudo`, local `python3`, plus `sandbox.exec_allow`.
+- Reads: project checkout, `/usr`, `/proc`, a default `/etc` set (`passwd`, `group`, `hosts`, `resolv.conf`, `nsswitch.conf`, `services`, `protocols`, `localtime`, `ld.so.cache`, `ssl`), configured SSH/CA paths and `sandbox.read_allow`.
+- Writes: private scratch and runtime directories plus `sandbox.write_allow`; the checkout stays read-only.
+- Exec: `/bin/sh`, `env`, the linker tools (`ldconfig`, `ld`), network setup tools (`ip`, `ifconfig`, `route`), local `python3` interpreters, plus `sandbox.exec_allow`.
 
 Kernels without Landlock log a warning and run without isolation. Denied execution or writes fail the task.
 
@@ -222,17 +223,15 @@ auth:
     # ca_file: /etc/ssl/certs/idp-ca.pem  # CA for the provider's TLS connection; system roots otherwise
     skip_tls_verify: false
 
-# Landlock worker isolation.
+# Landlock worker isolation; enabled by default.
 sandbox:
   enabled: true
-  read_only:
-    - /opt/roles             # extra readable paths
-  writable:
+  read_allow:
+    - /opt/roles             # extra readable paths (also for /etc entries, e.g. /etc/machine-id)
+  write_allow:
     - /var/cache/strangle    # extra writable paths; the checkout stays read-only
   exec_allow:
     - /usr/bin/pvesh         # extra executable binaries
-  etc_allow:
-    - machine-id             # extra readable /etc entries
 
 # Retention: prune finished runs. Disabled until max_age or max_count is set;
 # both limits may be combined.

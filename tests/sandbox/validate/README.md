@@ -12,7 +12,7 @@ projects:
     path: /path/to/strangle/tests/sandbox/validate
 ```
 
-Enable sandboxing in `server.yml`:
+Sandboxing is enabled by default; if your `server.yml` turns it off, set it back on:
 
 ```yaml
 sandbox:

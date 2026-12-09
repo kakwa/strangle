@@ -367,7 +367,7 @@ func workerOptions(conf cfg.Config, projects []cfg.ProjectConfig, lg *zap.Logger
 		names = append(names, t.Name)
 	}
 	opts := []jobmanager.ManagerOption{jobmanager.WithProjects(names)}
-	if !conf.Server.Sandbox.Enabled {
+	if !conf.Server.Sandbox.IsEnabled() {
 		return opts, nil
 	}
 	if !sandboxing.KernelSupported() {
