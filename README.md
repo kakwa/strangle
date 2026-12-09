@@ -10,39 +10,42 @@ It provides a sandboxed environment to execute playbooks on a regular schedule, 
 
 It also comes with other features like `Ansible Facts` recording, `Secret Management`, `Git/Webhook` integration, `Vault/OpenBao` integration or on-demand triggers.
 
-Full documentation: [docs/](docs/README.md).
+Full documentation is available on [kakwa.github.io/strangle/]([docs/README.md](https://kakwa.github.io/strangle/)).
 
-## Build from source
+## Build
 
-### Build dependencies
-
+Install build dependencies
 ```sh
-sudo apt install \
-  ansible build-essential golang-go nodejs npm pkg-config python3 python3-dev
+# Debian/Ubuntu
+# note: (ansible and python3 are needed at runtime).
+sudo apt install ansible build-essential golang-go nodejs npm pkg-config python3 python3-dev
 ```
 
-(`ansible` and `python3` are also runtime dependencies).
-
-### Build
-
-Compiling `./bin/strangle-server`:
+Compile `./bin/strangle-server`:
 
 ```sh
 make build
 ```
 
-## Run strangle
+## Run Strangle
 
-1. **Configure the server and projects.** Copy/edit the configuration files:
-
+1. **Configure the server and projects.**
 ```sh
-vim config/server.yml    # listen address, database DSN, auth, encryption key, ...
-vim config/project.yml   # list the Ansible projects strangle manages
+# Tweak to your liking the listen address, database DSN, auth, encryption key, ...
+vim config/server.yml
+
+# Create a local user (if you keep auth enabled)
+./bin/strangle-server user add admin --password-stdin -s config/server.yml 
+
+# Add your Ansible projects dir/git Strangle should manage
+vim config/project.yml
 ```
 
-See [docs/001-server-configuration.md](docs/001-server-configuration.md) and [docs/002-projects.md](docs/002-projects.md).
+2. **Add a `strangle.yml` conf to your Ansible project.**
+   Each project referenced by `project.yml` needs a `strangle.yml`.
+   This file declares how Strangle should run the project's playbooks (inventory, options, schedule, etc).
 
-2. **Add a `strangle.yml` to each Ansible project.** Each project directory referenced by `project.yml` must contain a `strangle.yml` declaring its playbooks (inventory, options, schedule). For example:
+For example:
 
 ```yaml
 # strangle.yml (at the root of your Ansible project)
@@ -56,44 +59,28 @@ playbooks:
       become: true
 ```
 
-See [docs/002-projects.md](docs/002-projects.md).
-
-3. **Create a local user (if using local auth).** When `auth.local.enabled` is set (and `auth_disable` is not), create an account:
-
-```sh
-./bin/strangle-server user add admin --password-stdin -s config/server.yml
-```
-
-4. **Start the server:**
+3. **Start the server.**
 
 ```sh
 ./bin/strangle-server serve -s config/server.yml -p config/project.yml
 ```
 
-Open <http://localhost:8080>.
+4. **Open Strangle in your browser.** <http://localhost:8080>.
 
-## Running Strangle with Demo/Dev Podman Sandbox Stack
+## Running Strangle with Podman Test Stack
 
-You can also test Strangle in the dev, self-contained local stack (Vault, PostgreSQL, LDAP, Keycloak and four simulated SSH nodes) for a more prod-like setup.
+For a more prod-like setup, you can use the podman stack used for testing
 
-### 1. Install dependencies
-
-Build dependencies (plus Podman):
+### 1. Start the dependencies
 
 ```sh
-sudo apt install \
-  ansible build-essential golang-go nodejs npm pkg-config podman python3 python3-dev
-```
-
-### 2. Start the dependencies
-
-```sh
+apt install podman
 make start-deps
+
+# Use `make stop-deps` to tear the stack down.
 ```
 
-`make start-deps` also prints the Vault AppRole `role_id`/`secret_id`. Use `make stop-deps` to tear the stack down.
-
-### 3. Build, load test data, and run
+### 2. Build, load test data, and run
 
 ```sh
 # Build
@@ -105,15 +92,13 @@ go run ./tests/stackload
 # Run against the Podman test stack configuration (auth disabled)
 ./bin/strangle-server serve -s tests/server.yml -p tests/project.yml
 
-# Or with Keycloak (OAuth2/OIDC) login pre-enabled
-# (Keycloak admin console: <http://127.0.0.1:10443>, `admin` / `admin`.)
+# Or with Keycloak (OAuth2/OIDC) login pre-enabled (keycloak URL: http://127.0.0.1:10443 admin/admin)
 ./bin/strangle-server serve -s tests/server-oauth.yml -p tests/project.yml
 ```
 
-Then sign in at <http://localhost:8080>. With the OAuth2 config, use one of the
-pre-provisioned Keycloak users (password = username), named after their Strangle
-role. Roles are mapped from a Keycloak claim (`roles`) via
-`auth.roles.groups` in `tests/server-oauth.yml` (claim-based, not per-user):
+Then sign in at <http://localhost:8080>.
+
+OIDC/Keycloak users:
 
 | Username         | Password         | Strangle role    |
 | ---------------- | ---------------- | ---------------- |
@@ -122,22 +107,3 @@ role. Roles are mapped from a Keycloak claim (`roles`) via
 | `user`           | `user`           | `user`           |
 | `machine`        | `machine`        | `machine`        |
 | `viewer`         | `viewer`         | `viewer`         |
-
-### Test stack credentials (quick reference)
-
-| Service                               | Login                                        | Notes                                                                                      |
-| ------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Strangle UI                           | _(none, auth disabled)_                      | with `tests/server.yml`; use `tests/server-oauth.yml` for Keycloak login                   |
-| Vault (dev)                           | token `root`                                 | AppRole credentials printed by `make start-deps`                                           |
-| PostgreSQL                            | `postgres` / _(no password, trust auth)_     | `postgres://postgres@127.0.0.1:5432/strangle`                                              |
-| LDAP                                  | admin `cn=admin,dc=example,dc=com` / `admin` | service user `uid=strangle,ou=people,dc=example,dc=com` / `strangle`                       |
-| Keycloak (admin)                      | `admin` / `admin`                            | <http://127.0.0.1:10443> (console)                                                         |
-| Keycloak (test users)                 | see table above (password = username)        | OIDC users mapped to Strangle roles (`oauth` realm, client `strangle` / `strangle-secret`) |
-| SSH nodes (node-1..node-4, 2201-2204) | `abc` / `node-1-password`..`node-4-password` | shared key in `docker-compose/ssh/` (loaded by `tests/stackload`)                          |
-
-For details, see [tests/README.md](tests/README.md) and [docker-compose/README.md](docker-compose/README.md).
-
-## Documentation
-
-- User & operator docs: [docs/](docs/README.md)
-- Architecture docs: [docs/development/001-architecture.md](docs/development/001-architecture.md) (see also [code layout](docs/development/002-code-layout.md) and [DB schema](docs/development/003-database-schema.md))
