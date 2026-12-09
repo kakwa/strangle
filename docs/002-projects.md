@@ -29,7 +29,7 @@ projects:
         private_key_file: /run/secrets/ssh/id_ed25519
 ```
 
-Relative `path` and `private_key_file` values resolve against `project.yml`. Retention and cleanup blocks override only the limits/delay; the interval is process-wide.
+Relative `path` and `private_key_file` values resolve against `project.yml`. Retention and cleanup blocks override only the limits/delay; the interval is process-wide. A project block replaces the server policy verbatim: unset limits mean no limit (the server defaults are not inherited), and a negative value (`-1h`, or `-1` for `max_count`) means never clean.
 
 `project.yml` is authoritative: at startup, projects no longer listed are removed with their hosts, runs, secrets and keys. `ssh_keys` is described in [SSH](./003-ssh.md#declaring-keys-in-projectyml).
 

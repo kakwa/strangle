@@ -115,21 +115,23 @@ sandbox:
   #   - /usr/bin/pvesh
   #   - /usr/bin/perl
 
-# Run-history retention. Disabled until max_age or max_count is set. Both
-# limits may be combined: a finished run is purged when either selects it.
-# Queued and running runs are never purged. Projects can override the
-# limits in project.yml (see the example there).
+# Run-history retention. Off until the block is set; unset limits default to
+# 180d / 10000 and a negative value (-1h) means never clean. Both limits may
+# be combined: a finished run is purged when either selects it. Queued and
+# running runs are never purged. Projects can override the limits in
+# project.yml (see the example there).
 # retention:
 #   interval: 1h
-#   max_age: 720h       # 30 days
-#   max_count: 1000     # keep the newest 1000 runs per project
+#   max_age: 720h       # 30 days (default 180d, -1h never)
+#   max_count: 1000     # keep the newest 1000 runs per project (default 10000, -1 never)
 
-# Host auto clean-up. Disabled until delay is set. A host is removed once it
-# is no longer in its project's inventory and its last sight is older than
-# the delay. Projects can override the delay in project.yml.
+# Host auto clean-up. Off until the block is set; the delay defaults to 30d
+# and a negative value (-1h) means never clean. A host is removed once it is
+# no longer in its project's inventory and its last sight is older than the
+# delay. Projects can override the delay in project.yml.
 # host_cleanup:
 #   interval: 1h
-#   delay: 720h         # 30 days
+#   delay: 720h         # 30 days (default 30d, -1h never)
 
 # Serve the API and web UI over HTTPS. Set enabled to true and point at the
 # certificate and key files (both required); without it the server keeps

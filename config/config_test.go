@@ -354,29 +354,62 @@ projects:
 	})
 })
 
-var _ = Describe("TestLoadRejectsNegativeHostCleanup", func() {
-	It("rejects a negative host cleanup delay", func() {
+var _ = Describe("TestLoadHostCleanupSentinel", func() {
+	It("treats a negative delay as the never-clean sentinel", func() {
 		serverPath, projectPath, err := writeTree(`
 host_cleanup:
   delay: -1h
 `, projectOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
-		_, err = Load(serverPath, projectPath)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("host_cleanup.delay"))
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.HostCleanup.Delay).To(BeNumerically("<", 0))
+		Expect(cfg.Server.HostCleanup.Interval).To(Equal(time.Hour))
+		Expect(cfg.Server.HostCleanup.Enabled()).To(BeFalse())
+	})
+
+	It("defaults the delay and interval when the block is set", func() {
+		serverPath, projectPath, err := writeTree(`
+host_cleanup:
+  interval: 3h
+`, projectOne, strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.HostCleanup.Delay).To(Equal(30 * 24 * time.Hour))
+		Expect(cfg.Server.HostCleanup.Interval).To(Equal(3 * time.Hour))
+		Expect(cfg.Server.HostCleanup.Enabled()).To(BeTrue())
 	})
 })
 
-var _ = Describe("TestLoadRejectsNegativeRetention", func() {
-	It("rejects a negative retention max age", func() {
+var _ = Describe("TestLoadRetentionSentinel", func() {
+	It("treats negative limits as the never-clean sentinel", func() {
 		serverPath, projectPath, err := writeTree(`
 retention:
   max_age: -1h
+  max_count: -1
 `, projectOne, strangleMinimal)
 		Expect(err).NotTo(HaveOccurred())
-		_, err = Load(serverPath, projectPath)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("retention.max_age"))
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.Retention.MaxAge).To(BeNumerically("<", 0))
+		Expect(cfg.Server.Retention.MaxCount).To(Equal(-1))
+		Expect(cfg.Server.Retention.Interval).To(Equal(time.Hour))
+		Expect(cfg.Server.Retention.Enabled()).To(BeFalse())
+	})
+
+	It("defaults unset limits when the block is set", func() {
+		serverPath, projectPath, err := writeTree(`
+retention:
+  max_count: 5
+`, projectOne, strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Server.Retention.MaxAge).To(Equal(180 * 24 * time.Hour))
+		Expect(cfg.Server.Retention.MaxCount).To(Equal(5))
+		Expect(cfg.Server.Retention.Interval).To(Equal(time.Hour))
+		Expect(cfg.Server.Retention.Enabled()).To(BeTrue())
 	})
 })
 
@@ -398,6 +431,9 @@ playbooks:
 		Expect(cfg.Server.DatabaseLogs.Level).To(Equal("warn"))
 		Expect(cfg.Server.Schedule).To(Equal("@every 15m"))
 		Expect(cfg.Server.ProblemDocsURL).To(Equal("https://github.com/kakwa/strangle/blob/main/docs/999-problems.md"))
+		// Retention and host cleanup stay off when their blocks are absent.
+		Expect(cfg.Server.Retention).To(Equal(RetentionConfig{}))
+		Expect(cfg.Server.HostCleanup).To(Equal(HostCleanupConfig{}))
 		targetDir := filepath.Join(filepath.Dir(projectPath), "proj")
 		Expect(cfg.Projects[0].WorkingDir).To(Equal(targetDir))
 		pb := cfg.Projects[0].Playbooks[0]

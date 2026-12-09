@@ -132,15 +132,17 @@ sandbox:
   exec_allow:
     - /usr/bin/pvesh # extra executable binaries
 
-# Retention: prune finished runs. Disabled until max_age or max_count is set;
-# both limits may be combined.
+# Retention: prune finished runs. Off until the block is set; unset limits
+# default to 180d / 10000, and a negative value (-1h) means never clean.
+# Both limits may be combined.
 retention:
   interval: 1h
-  max_age: 720h # delete finished runs older than this
-  max_count: 1000 # keep the newest N finished runs per project
+  max_age: 720h # delete finished runs older than this (default 180d, -1h never)
+  max_count: 1000 # keep the newest N finished runs per project (default 10000, -1 never)
 
 # Stale-host cleanup: remove hosts unseen for the delay once they disappear
-# from the inventory snapshot. Disabled until delay is set.
+# from the inventory snapshot. Off until the block is set; the delay defaults
+# to 30d and a negative value (-1h) means never clean.
 host_cleanup:
   interval: 1h
   delay: 720h
@@ -278,15 +280,15 @@ If you need to add files or directories in the allowlist, or disable the sandbox
 
 ### Retention and host cleanup
 
-| Key                     | Default           | Description                                                     |
-| ----------------------- | ----------------- | --------------------------------------------------------------- |
-| `retention.interval`    | `1h` when enabled | Prune old runs job cadence.                                     |
-| `retention.max_age`     | `180d`            | Delete finished runs older than this. -1 to never clean.        |
-| `retention.max_count`   | `10000`           | Keep the newest N finished runs per project. -1 to never clean. |
-| `host_cleanup.interval` | `1h` when enabled | Prun stale hosts cadence.                                       |
-| `host_cleanup.delay`    | `30d`             | Remove hosts unseen for this long. -1 to never clean.           |
+| Key                     | Default           | Description                                                                |
+| ----------------------- | ----------------- | -------------------------------------------------------------------------- |
+| `retention.interval`    | `1h` when enabled | Prune old runs job cadence.                                                |
+| `retention.max_age`     | `180d`            | Delete finished runs older than this. `-1h` (any negative) to never clean. |
+| `retention.max_count`   | `10000`           | Keep the newest N finished runs per project. `-1` to never clean.          |
+| `host_cleanup.interval` | `1h` when enabled | Prun stale hosts cadence.                                                  |
+| `host_cleanup.delay`    | `30d`             | Remove hosts unseen for this long. `-1h` (any negative) to never clean.    |
 
-Retention and host cleanup are off until a limit is set. Only finished runs are pruned. A host is removed only after it disappears from the inventory snapshot and has not been seen for `host_cleanup.delay`. Projects can override retention limits and cleanup delay, not the interval.
+Retention and host cleanup are off until their block is set; unset limits then take the defaults above. Only finished runs are pruned. A host is removed only after it disappears from the inventory snapshot and has not been seen for `host_cleanup.delay`. Projects can override retention limits and cleanup delay, not the interval.
 
 ### Vault
 

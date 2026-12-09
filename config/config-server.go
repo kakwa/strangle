@@ -151,15 +151,18 @@ type TLSConfig struct {
 }
 
 // HostCleanupConfig controls automatic host removal. Delay is the minimum
-// age of the host's last sight before it may be removed; Interval is the
-// maintenance cadence and is only read from server.yml. Disabled when Delay
-// is zero.
+// age of the host's last sight before it may be removed; an unset server
+// delay defaults to 30d and a negative Delay is the never-clean sentinel.
+// Interval is the maintenance cadence and is only read from server.yml. The
+// block is off when absent or entirely empty. Per-project blocks override
+// the server policy verbatim, without the defaults.
 type HostCleanupConfig struct {
 	Interval time.Duration `yaml:"interval,omitempty"`
 	Delay    time.Duration `yaml:"delay,omitempty"`
 }
 
-// Enabled reports whether automatic host cleanup is configured.
+// Enabled reports whether automatic host cleanup is configured: a negative
+// (never-clean) delay does not count.
 func (h HostCleanupConfig) Enabled() bool { return h.Delay > 0 }
 
 // VaultConfig is the optional `vault` block of server.yml: the Vault (or
@@ -200,16 +203,20 @@ type VaultConfig struct {
 func (v VaultConfig) Enabled() bool { return v.Addr != "" }
 
 // RetentionConfig purges finished run history. MaxAge removes runs older
-// than the duration; MaxCount keeps only the newest N runs. Both limits are
-// optional and can be combined: a run is purged when either rule selects it.
-// Interval is the maintenance cadence and is only read from server.yml.
+// than the duration; MaxCount keeps only the newest N runs. Unset server
+// limits default to 180d / 10000 and a negative limit is the never-clean
+// sentinel. Both limits can be combined: a run is purged when either rule
+// selects it. Interval is the maintenance cadence and is only read from
+// server.yml. The block is off when absent or entirely empty. Per-project
+// blocks override the server policy verbatim, without the defaults.
 type RetentionConfig struct {
 	Interval time.Duration `yaml:"interval,omitempty"`
 	MaxAge   time.Duration `yaml:"max_age,omitempty"`
 	MaxCount int           `yaml:"max_count,omitempty"`
 }
 
-// Enabled reports whether either retention rule is configured.
+// Enabled reports whether either retention rule is configured: a negative
+// (never-clean) limit does not count.
 func (r RetentionConfig) Enabled() bool {
 	return r.MaxAge > 0 || r.MaxCount > 0
 }
@@ -468,9 +475,11 @@ func (s *ServerConfig) validate() error {
 	if err := validateRetention("server", &s.Retention); err != nil {
 		return err
 	}
+	applyRetentionDefaults(&s.Retention)
 	if err := validateHostCleanup("server", &s.HostCleanup); err != nil {
 		return err
 	}
+	applyHostCleanupDefaults(&s.HostCleanup)
 	if s.TLS.Enabled && (s.TLS.CertFile == "" || s.TLS.KeyFile == "") {
 		return errors.New("server: tls.cert_file and tls.key_file are required when tls.enabled is set")
 	}
@@ -593,35 +602,57 @@ func validateLogLevel(where, field string, level *string, def string) error {
 	return nil
 }
 
-// validateRetention rejects negative limits and gives an enabled policy a
-// default maintenance interval.
+// validateRetention checks a retention block: a negative interval is
+// invalid, while negative limits are the never-clean sentinel and accepted.
 func validateRetention(where string, r *RetentionConfig) error {
 	if r.Interval < 0 {
 		return fmt.Errorf("%s: retention.interval must not be negative", where)
 	}
-	if r.MaxAge < 0 {
-		return fmt.Errorf("%s: retention.max_age must not be negative", where)
-	}
-	if r.MaxCount < 0 {
-		return fmt.Errorf("%s: retention.max_count must not be negative", where)
-	}
-	if r.Enabled() && r.Interval == 0 {
-		r.Interval = time.Hour
-	}
 	return nil
 }
 
-// validateHostCleanup rejects negative delays and gives an enabled policy a
-// default maintenance interval.
+// applyRetentionDefaults fills in the defaults of a configured server
+// retention block: unset limits become 180d / 10000 and the interval 1h.
+// Never-clean (negative) limits are kept. A block without any field stays
+// off: retention is only active once the block is set. Per-project blocks
+// do not get the defaults; they override the server policy verbatim.
+func applyRetentionDefaults(r *RetentionConfig) {
+	if r.Interval == 0 && r.MaxAge == 0 && r.MaxCount == 0 {
+		return
+	}
+	if r.MaxAge == 0 {
+		r.MaxAge = 180 * 24 * time.Hour
+	}
+	if r.MaxCount == 0 {
+		r.MaxCount = 10000
+	}
+	if r.Interval == 0 {
+		r.Interval = time.Hour
+	}
+}
+
+// validateHostCleanup checks a host cleanup block: a negative interval is
+// invalid, while a negative delay is the never-clean sentinel and accepted.
 func validateHostCleanup(where string, h *HostCleanupConfig) error {
 	if h.Interval < 0 {
 		return fmt.Errorf("%s: host_cleanup.interval must not be negative", where)
 	}
-	if h.Delay < 0 {
-		return fmt.Errorf("%s: host_cleanup.delay must not be negative", where)
+	return nil
+}
+
+// applyHostCleanupDefaults fills in the defaults of a configured server host
+// cleanup block: an unset delay becomes 30d and the interval 1h. A
+// never-clean (negative) delay is kept. A block without any field stays off:
+// cleanup is only active once the block is set. Per-project blocks do not
+// get the defaults; they override the server policy verbatim.
+func applyHostCleanupDefaults(h *HostCleanupConfig) {
+	if h.Interval == 0 && h.Delay == 0 {
+		return
 	}
-	if h.Enabled() && h.Interval == 0 {
+	if h.Delay == 0 {
+		h.Delay = 30 * 24 * time.Hour
+	}
+	if h.Interval == 0 {
 		h.Interval = time.Hour
 	}
-	return nil
 }

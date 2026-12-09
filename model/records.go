@@ -112,8 +112,9 @@ type RunInput struct {
 
 // RetentionPolicy describes which finished runs of one project may be
 // purged. MaxAge deletes runs older than the duration; MaxCount keeps only
-// the newest N runs. A zero field disables that rule; both zero disables
-// retention for the project.
+// the newest N runs. A zero or negative field is the never-clean sentinel
+// and disables that rule; with both rules disabled, retention for the
+// project is off.
 type RetentionPolicy struct {
 	MaxAge   time.Duration
 	MaxCount int
