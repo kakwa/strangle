@@ -10,7 +10,7 @@ It provides a sandboxed environment to execute playbooks on a regular schedule, 
 
 It also comes with other features like `Ansible Facts` recording, `Secret Management`, `Git/Webhook` integration, `Vault/OpenBao` integration or on-demand triggers.
 
-Full documentation is available on [kakwa.github.io/strangle/]([docs/README.md](https://kakwa.github.io/strangle/)).
+Full documentation is available on [kakwa.github.io/strangle/]([https://kakwa.github.io/strangle/).
 
 ## Build
 
