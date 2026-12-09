@@ -23,7 +23,9 @@ describe('SSH view', () => {
   it('stores a new private key', () => {
     cy.intercept('POST', '/api/v1/projects/alpha/ssh-keys').as('storeKey')
     cy.get('input[aria-label="Key name"]').type('web')
-    cy.get('textarea[aria-label="Private key material"]').type('mock-web-material')
+    cy.get('textarea[aria-label="Private key material"]').type(
+      'mock-web-material',
+    )
     cy.contains('button', 'Store key').click()
     cy.wait('@storeKey').then(({ request, response }) => {
       expect(request.body.name).to.eq('web')
@@ -40,7 +42,9 @@ describe('SSH view', () => {
     cy.intercept('POST', '/api/v1/projects/alpha/ssh-keys').as('storeKey')
     cy.get('input[aria-label="Key name"]').type('bastion')
     cy.get('input[aria-label="Key passphrase"]').type('s3cret')
-    cy.get('textarea[aria-label="Private key material"]').type('mock-bastion-material')
+    cy.get('textarea[aria-label="Private key material"]').type(
+      'mock-bastion-material',
+    )
     cy.contains('button', 'Store key').click()
     cy.wait('@storeKey').then(({ request }) => {
       expect(request.body.passphrase).to.eq('s3cret')
@@ -49,7 +53,9 @@ describe('SSH view', () => {
   })
 
   it('deletes a stored private key', () => {
-    cy.intercept('DELETE', '/api/v1/projects/alpha/ssh-keys/deploy').as('deleteKey')
+    cy.intercept('DELETE', '/api/v1/projects/alpha/ssh-keys/deploy').as(
+      'deleteKey',
+    )
     cy.contains('tr', 'deploy').contains('button', 'Delete').click()
     cy.wait('@deleteKey').then(({ response }) => {
       expect(response.statusCode).to.eq(204)
@@ -59,10 +65,9 @@ describe('SSH view', () => {
   })
 
   it('approves a host key with a PATCH JSON-Patch document', () => {
-    cy.intercept(
-      'PATCH',
-      '/api/v1/projects/alpha/hosts/10.0.1.10',
-    ).as('approveKey')
+    cy.intercept('PATCH', '/api/v1/projects/alpha/hosts/10.0.1.10').as(
+      'approveKey',
+    )
     cy.contains('[role="tab"]', 'Host keys').click()
     cy.contains('td', '10.0.1.10')
     cy.contains('td', 'SHA256:mock-alpha-key')
@@ -75,7 +80,10 @@ describe('SSH view', () => {
         { op: 'replace', path: '/fingerprint', value: 'SHA256:mock-alpha-key' },
       ])
       expect(response.statusCode).to.eq(200)
-      expect(response.body).to.deep.equal({ status: 'approved', host: '10.0.1.10' })
+      expect(response.body).to.deep.equal({
+        status: 'approved',
+        host: '10.0.1.10',
+      })
     })
 
     // The decision leaves the list: the tab reloads and the row is gone.
@@ -87,10 +95,9 @@ describe('SSH view', () => {
   })
 
   it('rejects a key of another project through its own scope', () => {
-    cy.intercept(
-      'PATCH',
-      '/api/v1/projects/beta/hosts/10.0.2.20',
-    ).as('rejectKey')
+    cy.intercept('PATCH', '/api/v1/projects/beta/hosts/10.0.2.20').as(
+      'rejectKey',
+    )
     selectCollection('beta')
     cy.contains('[role="tab"]', 'Host keys').click()
     cy.contains('td', '10.0.2.20')
@@ -101,7 +108,10 @@ describe('SSH view', () => {
         { op: 'replace', path: '/status', value: 'rejected' },
       ])
       expect(response.statusCode).to.eq(200)
-      expect(response.body).to.deep.equal({ status: 'rejected', host: '10.0.2.20' })
+      expect(response.body).to.deep.equal({
+        status: 'rejected',
+        host: '10.0.2.20',
+      })
     })
     cy.contains('tr', '10.0.2.20').should('not.exist')
     cy.contains('No host keys awaiting a decision')

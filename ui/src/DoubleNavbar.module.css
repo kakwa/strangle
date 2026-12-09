@@ -28,7 +28,9 @@
   color: var(--mantine-color-dimmed);
   margin-bottom: var(--mantine-spacing-xs);
   cursor: pointer;
-  transition: background-color 100ms ease, color 100ms ease;
+  transition:
+    background-color 100ms ease,
+    color 100ms ease;
 }
 
 .mainLink:hover {
@@ -45,7 +47,8 @@
   flex: 1;
   min-width: 0;
   height: 100%;
-  padding: var(--mantine-spacing-md) var(--mantine-spacing-sm) var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-sm)
+    var(--mantine-spacing-sm);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -71,7 +74,9 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: background-color 100ms ease, color 100ms ease;
+  transition:
+    background-color 100ms ease,
+    color 100ms ease;
 }
 
 .link:hover {

@@ -8,7 +8,7 @@ Set a symmetric key under the top-level `encryption` block of `server.yml`:
 
 ```yaml
 encryption:
-  key: YWVzMjU2LWtleS1oZXJlPT0=   # base64 of a 16, 24 or 32 byte key
+  key: YWVzMjU2LWtleS1oZXJlPT0= # base64 of a 16, 24 or 32 byte key
 ```
 
 The key is base64-encoded and must be 16 (AES-128), 24 (AES-192) or 32 (AES-256) bytes. Generate one with:

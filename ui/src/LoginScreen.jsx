@@ -45,7 +45,8 @@ export default function LoginScreen({ onSuccess }) {
       .then((m) => {
         setMethods(m)
         setBackend(m.includes('local') ? 'local' : 'ldap')
-        if (m.length === 0) setError('No login backend is enabled on the server')
+        if (m.length === 0)
+          setError('No login backend is enabled on the server')
       })
       .catch((err) => setError(err.message))
   }, [])
@@ -88,7 +89,9 @@ export default function LoginScreen({ onSuccess }) {
               style={{ height: 112, width: 'auto' }}
             />
           </Center>
-          <Title order={3} ta="center">strangle</Title>
+          <Title order={3} ta="center">
+            strangle
+          </Title>
           {error && (
             <Alert color="red" title="Sign in failed">
               {error}

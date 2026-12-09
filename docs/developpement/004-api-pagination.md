@@ -4,7 +4,7 @@ All list endpoints use one envelope:
 
 ```json
 {
-  "data": [{"id": 99}, {"id": 98}],
+  "data": [{ "id": 99 }, { "id": 98 }],
   "_links": {
     "limit": 2,
     "has_more": true,
@@ -12,8 +12,8 @@ All list endpoints use one envelope:
     "first": "...?limit=2&match=web-",
     "next": "...?limit=2&match=web-&cursor=...",
     "prev": "...?limit=2&match=web-&cursor=...",
-    "next_qs": {"limit": "2", "match": "web-", "cursor": "..."},
-    "prev_qs": {"limit": "2", "match": "web-", "cursor": "..."}
+    "next_qs": { "limit": "2", "match": "web-", "cursor": "..." },
+    "prev_qs": { "limit": "2", "match": "web-", "cursor": "..." }
   }
 }
 ```

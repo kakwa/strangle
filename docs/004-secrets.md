@@ -25,7 +25,7 @@ Names must match `[A-Za-z0-9._-]`. A value that parses as a JSON object or array
 
 ## Managing secrets
 
-Per project, through the API or the *Secrets* UI:
+Per project, through the API or the _Secrets_ UI:
 
 ```text
 GET    /api/v1/projects/{project}/secrets
@@ -68,7 +68,7 @@ Give an internal secret a `setting` to generate and rotate it:
 ```json
 {
   "type": "secret",
-  "generator": {"kind": "random", "length": 32, "charset": "alnum"},
+  "generator": { "kind": "random", "length": 32, "charset": "alnum" },
   "rotation": {
     "period": "30d",
     "coexisting": 2,
@@ -92,4 +92,4 @@ Content-Type: application/json
 
 `204` = current; `200` = a newer version exists; `410` = retired. The ticker is optional. It has no role gate: any authenticated identity may tick, including the machine role that exists for exactly these service accounts. The UUID must belong to the named project.
 
-See the [internal rotation design](internal/005-secret-rotation.md) for companion records and lifecycle details.
+See the [rotation design](developpement/005-secret-rotation.md) for companion records and lifecycle details.

@@ -7,7 +7,13 @@ import {
   IconServer,
   IconServer2,
 } from '@tabler/icons-react'
-import { ScrollArea, ThemeIcon, Title, Tooltip, UnstyledButton } from '@mantine/core'
+import {
+  ScrollArea,
+  ThemeIcon,
+  Title,
+  Tooltip,
+  UnstyledButton,
+} from '@mantine/core'
 import { Link as RouterLink } from 'react-router-dom'
 import classes from './DoubleNavbar.module.css'
 
@@ -71,7 +77,7 @@ export function DoubleNavbar({
       {activeSection !== 'api' && (
         <div className={classes.main}>
           <Title order={4} className={classes.title}>
-            {activeSection === 'hosts' ? (selectedHost || 'Hosts') : active}
+            {activeSection === 'hosts' ? selectedHost || 'Hosts' : active}
           </Title>
           <div className={classes.links}>
             {activeSection === 'hosts' && (
@@ -92,7 +98,11 @@ export function DoubleNavbar({
                   </span>
                 )}
                 {playbooks.map((pb) => (
-                  <span key={pb.name} className={classes.link} style={{ cursor: 'default' }}>
+                  <span
+                    key={pb.name}
+                    className={classes.link}
+                    style={{ cursor: 'default' }}
+                  >
                     {pb.name}
                   </span>
                 ))}

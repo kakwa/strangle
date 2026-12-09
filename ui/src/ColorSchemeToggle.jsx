@@ -7,7 +7,9 @@ export function ColorSchemeToggle() {
   return (
     <UnstyledButton
       onClick={toggleColorScheme}
-      title={colorScheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+      title={
+        colorScheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
+      }
       aria-label="Toggle dark mode"
     >
       {colorScheme === 'dark' ? (

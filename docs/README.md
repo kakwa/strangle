@@ -13,13 +13,13 @@ Start with the task you want to accomplish.
 - [007. Encryption at rest](007-encryption-at-rest.md) — symmetric encryption of stored secrets and SSH keys.
 - [999. API error model](999-problems.md) — RFC 9457 problem documents and their type URLs.
 
-## Internal documentation
+## Developer documentation
 
-- [001. Architecture](internal/001-architecture.md) — processes, jobs, secrets, shutdown.
-- [002. Code layout](internal/002-code-layout.md) — package map.
-- [003. Database schema](internal/003-database-schema.md) — tables and relationships.
-- [004. List responses and pagination](internal/004-api-pagination.md) — list envelope and cursors.
-- [005. Secret rotation](internal/005-secret-rotation.md) — companions and lifecycle.
+- [001. Architecture](developpement/001-architecture.md) — processes, jobs, secrets, shutdown.
+- [002. Code layout](developpement/002-code-layout.md) — package map.
+- [003. Database schema](developpement/003-database-schema.md) — tables and relationships.
+- [004. List responses and pagination](developpement/004-api-pagination.md) — list envelope and cursors.
+- [005. Secret rotation](developpement/005-secret-rotation.md) — companions and lifecycle.
 
 ## HTTP API
 

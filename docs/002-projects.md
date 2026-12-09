@@ -9,16 +9,16 @@ Two files describe projects:
 
 ```yaml
 projects:
-  - name: site                    # globally unique
-    path: /opt/strangle/site      # contains strangle.yml
-    vars:                         # template variables for strangle.yml
+  - name: site # globally unique
+    path: /opt/strangle/site # contains strangle.yml
+    vars: # template variables for strangle.yml
       environment: production
-    git:                          # optional upstream
+    git: # optional upstream
       url: https://git.example.com/infra/site.git
-      branch: main                # branch, tag or commit
-      token: "..."                # optional HTTPS credential
-    retention: {max_age: 720h, max_count: 1000}
-    host_cleanup: {delay: 720h}
+      branch: main # branch, tag or commit
+      token: '...' # optional HTTPS credential
+    retention: { max_age: 720h, max_count: 1000 }
+    host_cleanup: { delay: 720h }
     ssh_keys:
       - name: deploy
         private_key_file: /run/secrets/ssh/id_ed25519
@@ -31,16 +31,16 @@ Relative `path` and `private_key_file` values resolve against `project.yml`. Ret
 ## `strangle.yml`
 
 ```yaml
-schedule: "*/5 * * * *"          # optional project default
-options:                         # defaults for all jobs
+schedule: '*/5 * * * *' # optional project default
+options: # defaults for all jobs
   become: true
 playbooks:
   - name: hypervisors
     playbook: hypervisor.yml
     inventory: inventory
-    schedule: "0 3 * * 1"        # job > project > server
+    schedule: '0 3 * * 1' # job > project > server
     secrets: [db_creds]
-    external_facts: true         # inject the project's host facts as external_fact
+    external_facts: true # inject the project's host facts as external_fact
     options:
       user: kakwa
       become: false
@@ -55,9 +55,9 @@ playbooks:
 Precedence is **job → project → server**, using [robfig/cron v3](https://github.com/robfig/cron):
 
 ```yaml
-schedule: "0 3 * * 1"
-schedule: "@daily"
-schedule: "@every 30m"
+schedule: '0 3 * * 1'
+schedule: '@daily'
+schedule: '@every 30m'
 ```
 
 The server default is `@every 15m`; cron uses the server's local time.
@@ -102,10 +102,10 @@ A bad new `strangle.yml` keeps the old playbook list and reports the error; the 
 
 `working_dir`, `playbook`, `inventory` and `schedule` are Go templates:
 
-| Variable        | Value                                   |
-| --------------- | --------------------------------------- |
-| `{{ .Branch }}` | tracked ref (git-backed projects)       |
-| `{{ .Name }}`   | project name                            |
+| Variable        | Value                                    |
+| --------------- | ---------------------------------------- |
+| `{{ .Branch }}` | tracked ref (git-backed projects)        |
+| `{{ .Name }}`   | project name                             |
 | `{{ .<var> }}`  | value of a `vars` entry in `project.yml` |
 
 Vars are declared per project in `project.yml` (see above) and available in every `strangle.yml` template of the project:

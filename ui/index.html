@@ -10,13 +10,24 @@
       // the app does not flash the wrong theme on load. Mirrors the logic of
       // Mantine's ColorSchemeScript (v7), which is a component and therefore
       // cannot run before the bundle mounts.
-      (function () {
-        var key = "mantine-color-scheme-value"
+      ;(function () {
+        var key = 'mantine-color-scheme-value'
         try {
           var stored = window.localStorage.getItem(key)
-          var colorScheme = stored === "light" || stored === "dark" || stored === "auto" ? stored : "auto"
-          var computed = colorScheme !== "auto" ? colorScheme : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
-          document.documentElement.setAttribute("data-mantine-color-scheme", computed)
+          var colorScheme =
+            stored === 'light' || stored === 'dark' || stored === 'auto'
+              ? stored
+              : 'auto'
+          var computed =
+            colorScheme !== 'auto'
+              ? colorScheme
+              : window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+          document.documentElement.setAttribute(
+            'data-mantine-color-scheme',
+            computed,
+          )
         } catch (e) {}
       })()
     </script>

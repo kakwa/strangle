@@ -5,7 +5,13 @@ import { useEffect, useRef } from 'react'
 // AppShell.Main, which is the element that actually scrolls on these pages.
 // `watch` changes with the item count so a still-visible sentinel keeps loading
 // until it leaves the viewport or the list is exhausted.
-export function InfiniteScrollSentinel({ enabled, hasMore, loading, watch, onLoadMore }) {
+export function InfiniteScrollSentinel({
+  enabled,
+  hasMore,
+  loading,
+  watch,
+  onLoadMore,
+}) {
   const ref = useRef(null)
 
   useEffect(() => {

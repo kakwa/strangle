@@ -17,7 +17,8 @@ const CODE_PANEL_STYLE = {
   display: 'flex',
   flexDirection: 'column',
   overflow: 'hidden',
-  border: '1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))',
+  border:
+    '1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))',
   borderRadius: 'var(--mantine-radius-md)',
 }
 
@@ -31,7 +32,8 @@ export const TASK_LOG_STYLE = {
   overflow: 'auto',
   padding: 'var(--mantine-spacing-xs)',
   background: 'var(--mantine-color-default)',
-  border: '1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))',
+  border:
+    '1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))',
   borderRadius: 'var(--mantine-radius-xs)',
   whiteSpace: 'pre-wrap',
   wordBreak: 'break-word',
@@ -42,16 +44,25 @@ export const TASK_LOG_STYLE = {
 // Prefer the file extension when one is available; otherwise guess from the
 // content so raw fact strings and pasted snippets still get highlighted.
 function detectCodeLanguage(code, path) {
-  const ext = String(path ?? '').split('.').pop()?.toLowerCase()
+  const ext = String(path ?? '')
+    .split('.')
+    .pop()
+    ?.toLowerCase()
   if (ext === 'yaml' || ext === 'yml') return 'yaml'
   if (ext === 'json') return 'json'
   if (ext === 'ini' || ext === 'cfg' || ext === 'conf') return 'ini'
 
   const text = String(code).trim()
   if (!text) return 'text'
-  try { JSON.parse(text); return 'json' } catch { /* not JSON */ }
+  try {
+    JSON.parse(text)
+    return 'json'
+  } catch {
+    /* not JSON */
+  }
   if (/^\[[^\]]+\]\s*$/m.test(text)) return 'ini'
-  if (/^---\s*$/m.test(text) || /^\s*(?:-\s+)?[\w."'-]+\s*:/m.test(text)) return 'yaml'
+  if (/^---\s*$/m.test(text) || /^\s*(?:-\s+)?[\w."'-]+\s*:/m.test(text))
+    return 'yaml'
   return 'text'
 }
 
@@ -67,7 +78,10 @@ export function CodeView({ code, language, path }) {
   const lang = language || detectCodeLanguage(text, path)
 
   return (
-    <div className="code-view" style={{ ...CODE_PANEL_STYLE, background: theme.backgroundColor }}>
+    <div
+      className="code-view"
+      style={{ ...CODE_PANEL_STYLE, background: theme.backgroundColor }}
+    >
       <CodeBlock
         text={text}
         language={lang}

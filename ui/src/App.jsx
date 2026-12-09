@@ -1,4 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react'
 import { IconLayoutSidebar } from '@tabler/icons-react'
 import {
   ActionIcon,
@@ -23,7 +30,14 @@ import {
 import { NavbarSegmented } from './NavbarSegmented'
 import LoginScreen from './LoginScreen'
 import { fetchMe, logout } from './auth'
-import { asArray, asObject, normalizeHosts, normalizePlaybooks, projectPath, readJSON } from './api'
+import {
+  asArray,
+  asObject,
+  normalizeHosts,
+  normalizePlaybooks,
+  projectPath,
+  readJSON,
+} from './api'
 import { usePagedList } from './usePagedList'
 import { ColorSchemeToggle } from './ColorSchemeToggle'
 import { Dashboard } from './Dashboard'
@@ -59,7 +73,8 @@ function sectionFromPath(pathname) {
   if (runMatch) {
     return { section: `Run #${safeDecode(runMatch[1])}`, selectedHost: null }
   }
-  if (pathname === '/playbooks') return { section: 'Playbooks', selectedHost: null }
+  if (pathname === '/playbooks')
+    return { section: 'Playbooks', selectedHost: null }
   if (pathname === '/tokens') return { section: 'Tokens', selectedHost: null }
   if (pathname === '/ssh') return { section: 'SSH', selectedHost: null }
   if (pathname === '/secrets') return { section: 'Secrets', selectedHost: null }
@@ -148,13 +163,15 @@ function AppInner({ me, onLogout }) {
   // The search input is the URL's `match` parameter. Keep it scoped to the
   // list page so selectors on other screens still see the whole project.
   const hostsPage = usePagedList(
-    'hosts', selectedProject,
+    'hosts',
+    selectedProject,
     location.pathname === '/hosts' ? debouncedMatch : '',
     dataReloadKey,
     group,
   )
   const playbooksPage = usePagedList(
-    'playbooks', selectedProject,
+    'playbooks',
+    selectedProject,
     location.pathname === '/playbooks' ? debouncedMatch : '',
     dataReloadKey,
   )
@@ -201,22 +218,29 @@ function AppInner({ me, onLogout }) {
     let active = true
     ;(async () => {
       try {
-        const entries = await Promise.all(projects.map(async (project) => {
-          const [detailRes, hostsRes, playbooksRes] = await Promise.all([
-            fetch(projectPath(project.name)),
-            fetch(projectPath(project.name, 'hosts')),
-            fetch(projectPath(project.name, 'playbooks')),
-          ])
-          if (!detailRes.ok || !hostsRes.ok || !playbooksRes.ok) {
-            throw new Error(`HTTP ${detailRes.status}/${hostsRes.status}/${playbooksRes.status}`)
-          }
-          return [project.name, {
-            project: project.name,
-            detail: asObject(await detailRes.json()),
-            hosts: normalizeHosts(await hostsRes.json()),
-            playbooks: normalizePlaybooks(await playbooksRes.json()),
-          }]
-        }))
+        const entries = await Promise.all(
+          projects.map(async (project) => {
+            const [detailRes, hostsRes, playbooksRes] = await Promise.all([
+              fetch(projectPath(project.name)),
+              fetch(projectPath(project.name, 'hosts')),
+              fetch(projectPath(project.name, 'playbooks')),
+            ])
+            if (!detailRes.ok || !hostsRes.ok || !playbooksRes.ok) {
+              throw new Error(
+                `HTTP ${detailRes.status}/${hostsRes.status}/${playbooksRes.status}`,
+              )
+            }
+            return [
+              project.name,
+              {
+                project: project.name,
+                detail: asObject(await detailRes.json()),
+                hosts: normalizeHosts(await hostsRes.json()),
+                playbooks: normalizePlaybooks(await playbooksRes.json()),
+              },
+            ]
+          }),
+        )
         if (active) {
           setProjectData(Object.fromEntries(entries))
           setError(null)
@@ -225,7 +249,9 @@ function AppInner({ me, onLogout }) {
         if (active) setError(err.message)
       }
     })()
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [projects, dataReloadKey])
 
   const setScope = (project) => {
@@ -246,23 +272,35 @@ function AppInner({ me, onLogout }) {
     setParams(next, { replace })
   }
 
-  const setMatch = useCallback((value) => {
-    setParams((prev) => {
-      const next = new URLSearchParams(prev)
-      if (value) next.set('match', value)
-      else next.delete('match')
-      return next
-    }, { replace: true })
-  }, [setParams])
+  const setMatch = useCallback(
+    (value) => {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          if (value) next.set('match', value)
+          else next.delete('match')
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setParams],
+  )
 
-  const setGroup = useCallback((value) => {
-    setParams((prev) => {
-      const next = new URLSearchParams(prev)
-      if (value) next.set('group', value)
-      else next.delete('group')
-      return next
-    }, { replace: true })
-  }, [setParams])
+  const setGroup = useCallback(
+    (value) => {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          if (value) next.set('group', value)
+          else next.delete('group')
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setParams],
+  )
 
   // Navigation keeps the current scope so switching sections does not lose
   // the selected project.
@@ -318,9 +356,8 @@ function AppInner({ me, onLogout }) {
     )
   }
 
-  const headerTitle = section === 'Hosts' && selectedHost
-    ? selectedHost
-    : section
+  const headerTitle =
+    section === 'Hosts' && selectedHost ? selectedHost : section
 
   return (
     <AppShell
@@ -374,120 +411,138 @@ function AppInner({ me, onLogout }) {
       <AppShell.Main style={{ height: '100vh', overflow: 'auto' }}>
         <Stack gap="lg" p="lg" h="100%" style={{ minHeight: 0 }}>
           {error && (
-            <Alert color="red" title="API unavailable">{error}</Alert>
+            <Alert color="red" title="API unavailable">
+              {error}
+            </Alert>
           )}
           {noAccess ? (
             <Alert color="yellow" title="No access">
-              You are signed in as <strong>{me?.username || 'unknown'}</strong>, but your account has no role
-              granting access to Strangle. Ask an administrator to assign you a role (or set a default role).
+              You are signed in as <strong>{me?.username || 'unknown'}</strong>,
+              but your account has no role granting access to Strangle. Ask an
+              administrator to assign you a role (or set a default role).
             </Alert>
           ) : (
-          <Routes>
-            <Route path="/" element={<Dashboard data={Object.values(projectData)} onRefresh={refreshData} />} />
-            <Route
-              path="/hosts"
-              element={
-                <HostsTable
-                  hosts={hosts}
-                  playbooks={playbooks}
-                  playbook={params.get('playbook') || ''}
-                  onPlaybookChange={setPlaybook}
-                  onHost={openHost}
-                  group={group}
-                  onGroupChange={setGroup}
-                  groupOptions={groupOptions}
-                  match={match}
-                  onMatchChange={setMatch}
-                  loadMore={hostsPage.loadMore}
-                  hasMore={hostsPage.hasMore}
-                  listError={hostsPage.error}
-                  loading={hostsPage.loading || !scopeLoaded}
-                  loadingMore={hostsPage.loadingMore}
-                  onRefresh={refreshData}
-                />
-              }
-            />
-            <Route
-              path="/hosts/:host"
-              element={
-                <HostDetailRoute
-                  hosts={hosts}
-                  project={selectedProject}
-                  playbooks={playbooks}
-                  runHref={runHref}
-                  loading={hostsPage.loading || !scopeLoaded}
-                  onBack={() => navigate(withScope('/hosts'))}
-                />
-              }
-            />
-            <Route
-              path="/playbooks"
-              element={
-                <PlaybooksView
-                  project={selectedProject}
-                  playbooks={playbooks}
-                  hostHrefForPlaybook={hostHrefForPlaybook}
-                  runHref={runHref}
-                  onNavigate={closeMobile}
-                  match={match}
-                  onMatchChange={setMatch}
-                  loadMore={playbooksPage.loadMore}
-                  hasMore={playbooksPage.hasMore}
-                  listError={playbooksPage.error}
-                  loading={playbooksPage.loading || !scopeLoaded}
-                  loadingMore={playbooksPage.loadingMore}
-                  onRefresh={refreshData}
-                />
-              }
-            />
-            <Route
-              path="/runs/:run"
-              element={
-                <RunDetailRoute
-                  project={selectedProject}
-                  playbooks={playbooks}
-                  loading={playbooksPage.loading || !scopeLoaded}
-                  onBack={() => navigate(params.get('host')
-                    ? withScope(`/hosts/${encodeURIComponent(params.get('host'))}`)
-                    : withScope('/playbooks'))}
-                />
-              }
-            />
-            <Route
-              path="/ssh"
-              element={
-                <SSHView
-                  key={selectedProject}
-                  project={selectedProject}
-                />
-              }
-            />
-            <Route
-              path="/secrets"
-              element={
-                <SecretsView
-                  key={selectedProject}
-                  project={selectedProject}
-                />
-              }
-            />
-            <Route
-              path="/tokens"
-              element={
-                <TokensView />
-              }
-            />
+            <Routes>
+              <Route
+                path="/"
+                element={
+                  <Dashboard
+                    data={Object.values(projectData)}
+                    onRefresh={refreshData}
+                  />
+                }
+              />
+              <Route
+                path="/hosts"
+                element={
+                  <HostsTable
+                    hosts={hosts}
+                    playbooks={playbooks}
+                    playbook={params.get('playbook') || ''}
+                    onPlaybookChange={setPlaybook}
+                    onHost={openHost}
+                    group={group}
+                    onGroupChange={setGroup}
+                    groupOptions={groupOptions}
+                    match={match}
+                    onMatchChange={setMatch}
+                    loadMore={hostsPage.loadMore}
+                    hasMore={hostsPage.hasMore}
+                    listError={hostsPage.error}
+                    loading={hostsPage.loading || !scopeLoaded}
+                    loadingMore={hostsPage.loadingMore}
+                    onRefresh={refreshData}
+                  />
+                }
+              />
+              <Route
+                path="/hosts/:host"
+                element={
+                  <HostDetailRoute
+                    hosts={hosts}
+                    project={selectedProject}
+                    playbooks={playbooks}
+                    runHref={runHref}
+                    loading={hostsPage.loading || !scopeLoaded}
+                    onBack={() => navigate(withScope('/hosts'))}
+                  />
+                }
+              />
+              <Route
+                path="/playbooks"
+                element={
+                  <PlaybooksView
+                    project={selectedProject}
+                    playbooks={playbooks}
+                    hostHrefForPlaybook={hostHrefForPlaybook}
+                    runHref={runHref}
+                    onNavigate={closeMobile}
+                    match={match}
+                    onMatchChange={setMatch}
+                    loadMore={playbooksPage.loadMore}
+                    hasMore={playbooksPage.hasMore}
+                    listError={playbooksPage.error}
+                    loading={playbooksPage.loading || !scopeLoaded}
+                    loadingMore={playbooksPage.loadingMore}
+                    onRefresh={refreshData}
+                  />
+                }
+              />
+              <Route
+                path="/runs/:run"
+                element={
+                  <RunDetailRoute
+                    project={selectedProject}
+                    playbooks={playbooks}
+                    loading={playbooksPage.loading || !scopeLoaded}
+                    onBack={() =>
+                      navigate(
+                        params.get('host')
+                          ? withScope(
+                              `/hosts/${encodeURIComponent(params.get('host'))}`,
+                            )
+                          : withScope('/playbooks'),
+                      )
+                    }
+                  />
+                }
+              />
+              <Route
+                path="/ssh"
+                element={
+                  <SSHView key={selectedProject} project={selectedProject} />
+                }
+              />
+              <Route
+                path="/secrets"
+                element={
+                  <SecretsView
+                    key={selectedProject}
+                    project={selectedProject}
+                  />
+                }
+              />
+              <Route path="/tokens" element={<TokensView />} />
 
-            <Route
-              path="/api-spec"
-              element={
-                <Suspense fallback={<Center py="xl"><Loader /></Center>}>
-                  <ApiScreen />
-                </Suspense>
-              }
-            />
-            <Route path="*" element={<Navigate to={withScope('/')} replace />} />
-          </Routes>
+              <Route
+                path="/api-spec"
+                element={
+                  <Suspense
+                    fallback={
+                      <Center py="xl">
+                        <Loader />
+                      </Center>
+                    }
+                  >
+                    <ApiScreen />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="*"
+                element={<Navigate to={withScope('/')} replace />}
+              />
+            </Routes>
           )}
         </Stack>
       </AppShell.Main>

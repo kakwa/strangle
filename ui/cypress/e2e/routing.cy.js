@@ -18,10 +18,9 @@ describe('Routing', () => {
   })
 
   it('renders a scoped run detail route', () => {
-    cy.intercept(
-      'GET',
-      '/api/v1/projects/alpha/playbooks/web/runs/42',
-    ).as('runDetail')
+    cy.intercept('GET', '/api/v1/projects/alpha/playbooks/web/runs/42').as(
+      'runDetail',
+    )
     cy.visit('/runs/42?project=alpha&playbook=web')
     cy.wait('@runDetail')
     cy.location('pathname').should('eq', '/runs/42')
@@ -35,7 +34,9 @@ describe('Routing', () => {
       '/api/v1/workers',
       '/api/v1/hosts/web-01/changes',
     ]) {
-      cy.request({ url: path, failOnStatusCode: false }).its('status').should('eq', 404)
+      cy.request({ url: path, failOnStatusCode: false })
+        .its('status')
+        .should('eq', 404)
     }
   })
 })

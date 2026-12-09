@@ -64,7 +64,8 @@ export function TokensView() {
     setError(null)
     try {
       await removeToken(t.name)
-      if (created && created.token && created.token.name === t.name) setCreated(null)
+      if (created && created.token && created.token.name === t.name)
+        setCreated(null)
       await refresh()
     } catch (err) {
       setError(err.message)
@@ -82,11 +83,13 @@ export function TokensView() {
   return (
     <Stack gap="md">
       <Card withBorder>
-        <Title order={4} mb="xs">Your API tokens</Title>
+        <Title order={4} mb="xs">
+          Your API tokens
+        </Title>
         <Text size="sm" c="dimmed" mb="md">
           A token authenticates <Code>/api/v1</Code> requests as your account
-          for every project. Send it as <Code>Authorization: Bearer st_…</Code>
-          {' '}or as an <Code>X-Strangle-Token</Code> header.
+          for every project. Send it as <Code>Authorization: Bearer st_…</Code>{' '}
+          or as an <Code>X-Strangle-Token</Code> header.
         </Text>
         <form onSubmit={create}>
           <Group align="flex-end" gap="sm">
@@ -106,7 +109,11 @@ export function TokensView() {
               onChange={(e) => setTtlHours(e.target.value)}
               style={{ maxWidth: 200 }}
             />
-            <Button type="submit" leftSection={<IconKey size={14} />} disabled={busy || !name.trim()}>
+            <Button
+              type="submit"
+              leftSection={<IconKey size={14} />}
+              disabled={busy || !name.trim()}
+            >
               {busy ? 'Creating…' : 'Create token'}
             </Button>
           </Group>
@@ -114,7 +121,11 @@ export function TokensView() {
       </Card>
 
       {created && (
-        <Alert color="teal" title={`Token ${created.token?.name || ''} created`} icon={<IconKey size={16} />}>
+        <Alert
+          color="teal"
+          title={`Token ${created.token?.name || ''} created`}
+          icon={<IconKey size={16} />}
+        >
           <Group align="flex-start" gap="sm">
             <Text size="sm">
               Copy the token now — it is shown exactly once and can never be
@@ -125,7 +136,11 @@ export function TokensView() {
         </Alert>
       )}
 
-      {error && <Alert color="red" title="Token request failed">{error}</Alert>}
+      {error && (
+        <Alert color="red" title="Token request failed">
+          {error}
+        </Alert>
+      )}
 
       <Card withBorder>
         <Table>
@@ -144,21 +159,34 @@ export function TokensView() {
               <Table.Tr key={t.name}>
                 <Table.Td>{t.name}</Table.Td>
                 <Table.Td>
-                  <Text size="sm" ff="monospace">{t.prefix}…</Text>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="sm" c="dimmed">{fmtTime(t.created_at)}</Text>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="sm" c="dimmed">{t.expires_at ? fmtTime(t.expires_at) : 'never'}</Text>
-                </Table.Td>
-                <Table.Td>
-                  <Text size="sm" c="dimmed">
-                    {t.last_used_at ? `last used ${fmtAgo(t.last_used_at)}` : 'never used'}
+                  <Text size="sm" ff="monospace">
+                    {t.prefix}…
                   </Text>
                 </Table.Td>
                 <Table.Td>
-                  <Button size="xs" variant="light" color="red" onClick={() => remove(t)}>
+                  <Text size="sm" c="dimmed">
+                    {fmtTime(t.created_at)}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="sm" c="dimmed">
+                    {t.expires_at ? fmtTime(t.expires_at) : 'never'}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="sm" c="dimmed">
+                    {t.last_used_at
+                      ? `last used ${fmtAgo(t.last_used_at)}`
+                      : 'never used'}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Button
+                    size="xs"
+                    variant="light"
+                    color="red"
+                    onClick={() => remove(t)}
+                  >
                     Revoke
                   </Button>
                 </Table.Td>
@@ -167,7 +195,9 @@ export function TokensView() {
             {(tokens || []).length === 0 && (
               <Table.Tr>
                 <Table.Td colSpan={6}>
-                  <Text size="sm" c="dimmed">No tokens yet — create one above.</Text>
+                  <Text size="sm" c="dimmed">
+                    No tokens yet — create one above.
+                  </Text>
                 </Table.Td>
               </Table.Tr>
             )}

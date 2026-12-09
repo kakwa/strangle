@@ -19,12 +19,16 @@ describe('Tokens', () => {
     cy.intercept('POST', '/api/v1/tokens').as('createToken')
     cy.get('input[placeholder="e.g. ci, laptop"]').type('ci')
     cy.contains('button', 'Create token').click()
-    cy.wait('@createToken').its('request.body').should('deep.equal', { name: 'ci', ttl_hours: 0 })
+    cy.wait('@createToken')
+      .its('request.body')
+      .should('deep.equal', { name: 'ci', ttl_hours: 0 })
 
     cy.contains('Token ci created')
-    cy.get('code').last().should(($code) => {
-      expect($code.text()).to.match(/^st_[0-9a-f]{64}$/)
-    })
+    cy.get('code')
+      .last()
+      .should(($code) => {
+        expect($code.text()).to.match(/^st_[0-9a-f]{64}$/)
+      })
 
     cy.contains('td', 'ci')
       .closest('tr')

@@ -19,18 +19,27 @@ describe('Host detail', () => {
 
     cy.contains('[role="tab"]', 'Playbook Runs').should('be.visible')
     cy.contains('[role="tab"]', 'Ansible Facts').should('be.visible')
-    cy.get('table').contains('a', '#3')
-      .should('have.attr', 'href',
-        '/runs/3?project=alpha&playbook=web&host=web-01')
+    cy.get('table')
+      .contains('a', '#3')
+      .should(
+        'have.attr',
+        'href',
+        '/runs/3?project=alpha&playbook=web&host=web-01',
+      )
     cy.get('table').contains('td', 'changed')
 
     cy.contains('[role="tab"]', 'Ansible Facts').click()
-    cy.get('.code-view').should('contain.text', '"ansible_hostname": "web-01"')
+    cy.get('.code-view')
+      .should('contain.text', '"ansible_hostname": "web-01"')
       .and('contain.text', '"address": "10.0.1.10"')
     // Facts are rendered as pretty JSON with real source line numbers.
-    cy.get('.react-syntax-highlighter-line-number').should('have.length', 7)
-      .first().should('contain.text', '1')
-    cy.get('.react-syntax-highlighter-line-number').last().should('contain.text', '7')
+    cy.get('.react-syntax-highlighter-line-number')
+      .should('have.length', 7)
+      .first()
+      .should('contain.text', '1')
+    cy.get('.react-syntax-highlighter-line-number')
+      .last()
+      .should('contain.text', '7')
 
     cy.contains('[role="tab"]', 'Playbook Runs').click()
     cy.contains('h4', 'Task changes').should('not.exist')
@@ -45,17 +54,22 @@ describe('Host detail', () => {
       {
         statusCode: 200,
         headers: { 'content-type': 'application/json' },
-        body: '{"data":[{"run_id":1795986394852385654,"host":"web-01",'
-          + '"playbook":"web","started_at":"2026-11-29T23:27:56Z",'
-          + '"status":"ok","ok":1}],"_links":{}}',
+        body:
+          '{"data":[{"run_id":1795986394852385654,"host":"web-01",' +
+          '"playbook":"web","started_at":"2026-11-29T23:27:56Z",' +
+          '"status":"ok","ok":1}],"_links":{}}',
       },
     ).as('bigIDRuns')
     cy.visit('/hosts/web-01?project=alpha&playbook=web')
     cy.wait('@bigIDRuns')
 
-    cy.get('table').contains('a', '#1795986394852385654')
-      .should('have.attr', 'href',
-        '/runs/1795986394852385654?project=alpha&playbook=web&host=web-01')
+    cy.get('table')
+      .contains('a', '#1795986394852385654')
+      .should(
+        'have.attr',
+        'href',
+        '/runs/1795986394852385654?project=alpha&playbook=web&host=web-01',
+      )
     cy.get('table').contains('a', '#1795986394852385500').should('not.exist')
   })
 
@@ -71,15 +85,22 @@ describe('Host detail', () => {
       expect(request.body.comment || '').to.eq('')
       expect(response.statusCode).to.eq(202)
       expect(response.body.limit).to.eq('web-01')
-      cy.contains('Run queued').closest('.mantine-Alert-root')
+      cy.contains('Run queued')
+        .closest('.mantine-Alert-root')
         .should('contain.text', `Run #${response.body.run_id} queued on web-01`)
-      cy.contains('a', `#${response.body.run_id}`).should('have.attr', 'href',
-        `/runs/${response.body.run_id}?project=alpha&playbook=web&host=web-01`)
+      cy.contains('a', `#${response.body.run_id}`).should(
+        'have.attr',
+        'href',
+        `/runs/${response.body.run_id}?project=alpha&playbook=web&host=web-01`,
+      )
     })
   })
 
   it('shows runs for the playbook selected in the URL', () => {
-    cy.intercept('GET', '/api/v1/projects/alpha/playbooks/common/hosts/web-01/runs*').as('commonRuns')
+    cy.intercept(
+      'GET',
+      '/api/v1/projects/alpha/playbooks/common/hosts/web-01/runs*',
+    ).as('commonRuns')
     cy.visit('/hosts/web-01?project=alpha&playbook=common')
     cy.wait('@commonRuns')
     cy.contains('td', '#1')

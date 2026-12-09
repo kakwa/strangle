@@ -11,11 +11,10 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.MOCK_PORT || 18090)
 const BASE = `http://127.0.0.1:${PORT}`
 
-const mock = spawn(
-  process.execPath,
-  [path.join(here, 'mock-server.mjs')],
-  { env: { ...process.env, MOCK_PORT: String(PORT) }, stdio: 'inherit' },
-)
+const mock = spawn(process.execPath, [path.join(here, 'mock-server.mjs')], {
+  env: { ...process.env, MOCK_PORT: String(PORT) },
+  stdio: 'inherit',
+})
 
 function waitForHealth(timeoutMs) {
   const deadline = Date.now() + timeoutMs

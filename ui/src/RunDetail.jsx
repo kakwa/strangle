@@ -57,7 +57,9 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
         // The detail endpoint carries every task result for the run (already
         // scoped to the host in host URLs), so there is no paged task list or
         // "load more" step here.
-        const detail = await readRunResponse(await fetch(runApiPath(project, scope, host, runID)))
+        const detail = await readRunResponse(
+          await fetch(runApiPath(project, scope, host, runID)),
+        )
         if (!active) return
         if (detail?.missing) {
           setError('Run not found')
@@ -70,24 +72,47 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
         const loadedTasks = asArray(detail?.tasks)
         setRun(detail)
         setTasks(loadedTasks)
-        setStatusFilter(defaultTaskStatuses(loadedTasks.map((task) => task.status || 'unknown')))
+        setStatusFilter(
+          defaultTaskStatuses(
+            loadedTasks.map((task) => task.status || 'unknown'),
+          ),
+        )
         setError(null)
       } catch (err) {
         if (active) setError(err.message)
       }
     }
     refresh()
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [project, scope, host, runID, loading])
 
-  if (loading) return <Center py="xl"><Loader /></Center>
+  if (loading)
+    return (
+      <Center py="xl">
+        <Loader />
+      </Center>
+    )
   if (error && !run) {
-    return <Alert color="red" title="Could not load run">{error}</Alert>
+    return (
+      <Alert color="red" title="Could not load run">
+        {error}
+      </Alert>
+    )
   }
-  if (!run) return <Center py="xl"><Loader /></Center>
+  if (!run)
+    return (
+      <Center py="xl">
+        <Loader />
+      </Center>
+    )
 
   const state = runState(run)
-  const okHosts = Number(run.hosts || 0) - Number(run.failed_hosts || 0) - Number(run.unreachable_hosts || 0)
+  const okHosts =
+    Number(run.hosts || 0) -
+    Number(run.failed_hosts || 0) -
+    Number(run.unreachable_hosts || 0)
 
   // Count every loaded task, including statuses outside TASK_STATUSES, so the
   // "All" button and the row counter describe the full task list.
@@ -96,25 +121,33 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
     acc[status] = (acc[status] || 0) + 1
     return acc
   }, {})
-  const visibleTasks = tasks.filter((task) => statusFilter.has(task.status || 'unknown'))
+  const visibleTasks = tasks.filter((task) =>
+    statusFilter.has(task.status || 'unknown'),
+  )
   const loadedStatuses = Object.keys(statusCounts)
   const defaults = defaultTaskStatuses(loadedStatuses)
-  const sameSet = (left, right) => left.size === right.size && [...left].every((s) => right.has(s))
+  const sameSet = (left, right) =>
+    left.size === right.size && [...left].every((s) => right.has(s))
   const allSelected = sameSet(statusFilter, new Set(loadedStatuses))
 
-  const toggleStatus = (status) => setStatusFilter((current) => {
-    // From either broad starting point, the first click isolates one status;
-    // later clicks add/remove it inclusion-style. This keeps "click ok" and
-    // "click ok + skipped" meaningful with skipped hidden by default.
-    if (sameSet(current, defaults) || sameSet(current, new Set(loadedStatuses))) {
-      return new Set([status])
-    }
-    const next = new Set(current)
-    if (next.has(status)) next.delete(status)
-    else next.add(status)
-    return next
-  })
-  const toggleExpanded = (id) => setExpandedID((current) => (current === id ? null : id))
+  const toggleStatus = (status) =>
+    setStatusFilter((current) => {
+      // From either broad starting point, the first click isolates one status;
+      // later clicks add/remove it inclusion-style. This keeps "click ok" and
+      // "click ok + skipped" meaningful with skipped hidden by default.
+      if (
+        sameSet(current, defaults) ||
+        sameSet(current, new Set(loadedStatuses))
+      ) {
+        return new Set([status])
+      }
+      const next = new Set(current)
+      if (next.has(status)) next.delete(status)
+      else next.add(status)
+      return next
+    })
+  const toggleExpanded = (id) =>
+    setExpandedID((current) => (current === id ? null : id))
 
   return (
     <Stack gap="md" h="100%" style={{ minHeight: 0 }}>
@@ -125,9 +158,18 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
             <StatusBadge status={state} />
             <Badge variant="light">{run.playbook || scope}</Badge>
             {host && <Badge variant="subtle">{host}</Badge>}
-            {run.check && <Badge variant="light" color="blue">check</Badge>}
+            {run.check && (
+              <Badge variant="light" color="blue">
+                check
+              </Badge>
+            )}
           </Group>
-          <Text size="sm" c="dimmed" onClick={onBack} style={{ cursor: 'pointer' }}>
+          <Text
+            size="sm"
+            c="dimmed"
+            onClick={onBack}
+            style={{ cursor: 'pointer' }}
+          >
             {host ? '← back to host' : '← back to playbooks'}
           </Text>
         </Group>
@@ -135,17 +177,28 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
           <Text size="sm">Started: {fmtTime(run.started_at)}</Text>
           <Text size="sm">Duration: {fmtDuration(run.duration_ms)}</Text>
           <Text size="sm">Exit code: {run.exit_code ?? '—'}</Text>
-          <Text size="sm">Hosts OK: {okHosts} / {run.hosts || 0}</Text>
+          <Text size="sm">
+            Hosts OK: {okHosts} / {run.hosts || 0}
+          </Text>
           {run.comment && <Text size="sm">Comment: {run.comment}</Text>}
           {run.limit && <Text size="sm">Limit: {run.limit}</Text>}
         </Group>
       </Card>
 
-      {error && <Alert color="red" title="Could not refresh run">{error}</Alert>}
+      {error && (
+        <Alert color="red" title="Could not refresh run">
+          {error}
+        </Alert>
+      )}
 
       <Card
         withBorder
-        style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+        }}
       >
         <Group justify="space-between" mb="xs">
           <Title order={5}>Tasks</Title>
@@ -168,7 +221,11 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
             <Button
               key={status}
               size="compact-xs"
-              variant={statusCounts[status] && statusFilter.has(status) ? 'filled' : 'light'}
+              variant={
+                statusCounts[status] && statusFilter.has(status)
+                  ? 'filled'
+                  : 'light'
+              }
               color={STATUS_COLORS[status] || 'gray'}
               disabled={!statusCounts[status]}
               onClick={() => toggleStatus(status)}
@@ -183,12 +240,20 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
             minHeight: 0,
             maxHeight: '65vh',
             overflow: 'auto',
-            border: '1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))',
+            border:
+              '1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))',
             borderRadius: 'var(--mantine-radius-sm)',
           }}
         >
           <Table>
-            <Table.Thead style={{ position: 'sticky', top: 0, zIndex: 1, backgroundColor: 'var(--mantine-color-body)' }}>
+            <Table.Thead
+              style={{
+                position: 'sticky',
+                top: 0,
+                zIndex: 1,
+                backgroundColor: 'var(--mantine-color-body)',
+              }}
+            >
               <Table.Tr>
                 <Table.Th>Host</Table.Th>
                 <Table.Th>Task</Table.Th>
@@ -208,7 +273,9 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
                     >
                       <Table.Td>{task.host || '—'}</Table.Td>
                       <Table.Td>{task.task || '—'}</Table.Td>
-                      <Table.Td><StatusBadge status={task.status} /></Table.Td>
+                      <Table.Td>
+                        <StatusBadge status={task.status} />
+                      </Table.Td>
                       <Table.Td>{fmtTime(task.finished_at)}</Table.Td>
                       <Table.Td>
                         <Button
@@ -226,21 +293,33 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
                     {expanded && (
                       <Table.Tr>
                         <Table.Td colSpan={5} p={0}>
-                          <Stack gap="xs" p="sm" style={{ background: 'var(--mantine-color-default)' }}>
+                          <Stack
+                            gap="xs"
+                            p="sm"
+                            style={{
+                              background: 'var(--mantine-color-default)',
+                            }}
+                          >
                             {task.diff && (
                               <div>
-                                <Text size="xs" fw={600} mb={4}>Diff</Text>
+                                <Text size="xs" fw={600} mb={4}>
+                                  Diff
+                                </Text>
                                 <pre style={TASK_LOG_STYLE}>{task.diff}</pre>
                               </div>
                             )}
                             {task.error && (
                               <div>
-                                <Text size="xs" fw={600} mb={4} c="red">Error</Text>
+                                <Text size="xs" fw={600} mb={4} c="red">
+                                  Error
+                                </Text>
                                 <pre style={TASK_LOG_STYLE}>{task.error}</pre>
                               </div>
                             )}
                             {!task.diff && !task.error && (
-                              <Text size="sm" c="dimmed">No diff or error was captured for this task.</Text>
+                              <Text size="sm" c="dimmed">
+                                No diff or error was captured for this task.
+                              </Text>
                             )}
                           </Stack>
                         </Table.Td>
@@ -253,9 +332,9 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
                 <Table.Tr>
                   <Table.Td colSpan={5}>
                     {tasks.length === 0
-                      ? (state === 'queued'
-                          ? 'Waiting for the run to start; tasks appear when Ansible finishes.'
-                          : 'No per-task results were recorded for this run.')
+                      ? state === 'queued'
+                        ? 'Waiting for the run to start; tasks appear when Ansible finishes.'
+                        : 'No per-task results were recorded for this run.'
                       : 'No tasks match the selected filters.'}
                   </Table.Td>
                 </Table.Tr>
@@ -264,7 +343,6 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
           </Table>
         </div>
       </Card>
-
     </Stack>
   )
 }
@@ -273,7 +351,8 @@ export function RunDetailRoute({ project, playbooks, loading, onBack }) {
   const { run } = useParams()
   const [params] = useSearchParams()
   const host = params.get('host') || ''
-  const playbook = params.get('playbook') || playbooks.find((pb) => pb.name)?.name || ''
+  const playbook =
+    params.get('playbook') || playbooks.find((pb) => pb.name)?.name || ''
   return (
     <RunDetail
       runID={run}

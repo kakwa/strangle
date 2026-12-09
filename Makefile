@@ -23,7 +23,7 @@ LINT := $(GO) tool golangci-lint
 VULN := $(GO) tool govulncheck
 GINKGO := $(GO) tool ginkgo
 
-.PHONY: all build run test coverage ui-coverage tidy vet lint vulncheck ui ui-dev swag swag-check generate start-deps stop-deps
+.PHONY: all build run test coverage ui-coverage tidy vet lint vulncheck fmt ui ui-dev swag swag-check generate start-deps stop-deps
 
 all: build
 
@@ -79,6 +79,11 @@ vulncheck:
 
 tidy:
 	$(GO) mod tidy
+
+# Format Go code and the UI (including Markdown files) with Prettier.
+fmt:
+	$(GO) fmt ./...
+	cd ui && npm install && npm run format
 
 # Regenerate the checked-in OpenAPI 3.1 document from swag annotations.
 swag:

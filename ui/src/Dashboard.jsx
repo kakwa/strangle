@@ -1,4 +1,9 @@
-import { IconActivity, IconBook, IconRefresh, IconServer } from '@tabler/icons-react'
+import {
+  IconActivity,
+  IconBook,
+  IconRefresh,
+  IconServer,
+} from '@tabler/icons-react'
 import {
   ActionIcon,
   Card,
@@ -41,8 +46,13 @@ export function Dashboard({ data, onRefresh }) {
   const allPlaybooks = entries.flatMap((e) => e.playbooks || [])
   // A playbook whose latest run could not reach any of its hosts is a
   // problem state as far as the overview is concerned.
-  const failed = allPlaybooks.filter((pb) => pb.last_status === 'failed' || pb.last_status === 'unreachable').length
-  const lastRuns = allPlaybooks.map((pb) => pb.last_run_at).filter(Boolean).sort()
+  const failed = allPlaybooks.filter(
+    (pb) => pb.last_status === 'failed' || pb.last_status === 'unreachable',
+  ).length
+  const lastRuns = allPlaybooks
+    .map((pb) => pb.last_run_at)
+    .filter(Boolean)
+    .sort()
   const namesOf = (entry) => {
     const fromDetail = playbookNames(entry.detail)
     return fromDetail.length
@@ -57,7 +67,9 @@ export function Dashboard({ data, onRefresh }) {
         <SimpleGrid cols={{ base: 2, md: 4 }} gap="md">
           <Stat label="Hosts" value={allHosts.length} icon={IconServer} />
           <Stat label="Playbooks" value={allPlaybooks.length} icon={IconBook}>
-            <Text size="xs" c="dimmed" mt="xs">{names.join(', ') || '—'}</Text>
+            <Text size="xs" c="dimmed" mt="xs">
+              {names.join(', ') || '—'}
+            </Text>
           </Stat>
           <Stat label="Projects" value={entries.length} icon={IconServer}>
             <Text size="xs" c="dimmed" mt="xs">
@@ -76,7 +88,13 @@ export function Dashboard({ data, onRefresh }) {
         <Group justify="space-between" mb="sm">
           <Title order={4}>Projects</Title>
           {onRefresh && (
-            <ActionIcon variant="subtle" color="gray" aria-label="Refresh projects" title="Refresh" onClick={onRefresh}>
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              aria-label="Refresh projects"
+              title="Refresh"
+              onClick={onRefresh}
+            >
               <IconRefresh size={16} />
             </ActionIcon>
           )}

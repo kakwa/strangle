@@ -3,9 +3,9 @@
 import { asArray } from './api'
 
 export function playbookNames(detail) {
-  return asArray(detail?.playbooks).map((pb) =>
-    typeof pb === 'string' ? pb : pb?.name || pb?.playbook || '',
-  ).filter(Boolean)
+  return asArray(detail?.playbooks)
+    .map((pb) => (typeof pb === 'string' ? pb : pb?.name || pb?.playbook || ''))
+    .filter(Boolean)
 }
 
 export function fmtTime(t) {

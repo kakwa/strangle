@@ -6,13 +6,13 @@ Vault-type secrets store only a KV v2 path in strangle. Values stay in Vault/Ope
 
 ```yaml
 vault:
-  addr: https://vault.example.com   # required; absent means unconfigured
-  namespace: ""                     # optional
-  kv: secret                        # KV v2 mount, default "secret"
-  auth_mount: approle               # AppRole mount, default "approle"
-  role_id_file: /run/secrets/vault_role_id     # or role_id inline
+  addr: https://vault.example.com # required; absent means unconfigured
+  namespace: '' # optional
+  kv: secret # KV v2 mount, default "secret"
+  auth_mount: approle # AppRole mount, default "approle"
+  role_id_file: /run/secrets/vault_role_id # or role_id inline
   secret_id_file: /run/secrets/vault_secret_id # or secret_id inline
-  ca_cert_file: /etc/ssl/vault-ca.pem          # optional
+  ca_cert_file: /etc/ssl/vault-ca.pem # optional
 ```
 
 The block is active when `addr` is set. Without it the API still stores, lists and details vault-type secrets — it never reads values — but the worker cannot resolve them at run time.

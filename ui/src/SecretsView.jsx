@@ -53,7 +53,9 @@ export function SecretsView({ project }) {
       }
     }
     load()
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [base, refresh])
 
   const create = async (event) => {
@@ -90,7 +92,10 @@ export function SecretsView({ project }) {
         {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: rotateTarget.name, value: rotateTarget.value }),
+          body: JSON.stringify({
+            name: rotateTarget.name,
+            value: rotateTarget.value,
+          }),
         },
       )
       if (!res.ok) throw await requestError(res)
@@ -133,11 +138,15 @@ export function SecretsView({ project }) {
   return (
     <Stack gap="md">
       <Card withBorder>
-        <Title order={5} mb="sm">Store a secret</Title>
+        <Title order={5} mb="sm">
+          Store a secret
+        </Title>
         <form onSubmit={create}>
           <Stack gap="sm">
             {error && (
-              <Alert color="red" title="Request failed">{error}</Alert>
+              <Alert color="red" title="Request failed">
+                {error}
+              </Alert>
             )}
             <Group align="flex-end" gap="md" wrap="wrap">
               <Input
@@ -160,7 +169,11 @@ export function SecretsView({ project }) {
                 name="secret-value"
                 style={{ minWidth: 320, flex: 1 }}
               />
-              <Button type="submit" loading={busy === 'create'} disabled={!name.trim() || !value || busy}>
+              <Button
+                type="submit"
+                loading={busy === 'create'}
+                disabled={!name.trim() || !value || busy}
+              >
                 Store
               </Button>
             </Group>
@@ -169,17 +182,27 @@ export function SecretsView({ project }) {
       </Card>
 
       {created && (
-        <Alert color="teal" title={`Secret ${created.name} ${created.kind}`} icon={<IconLock size={16} />}>
+        <Alert
+          color="teal"
+          title={`Secret ${created.name} ${created.kind}`}
+          icon={<IconLock size={16} />}
+        >
           <Text size="sm">
-            The API never returns secret values, so the value you entered
-            cannot be read back.
+            The API never returns secret values, so the value you entered cannot
+            be read back.
           </Text>
         </Alert>
       )}
 
       <Card withBorder>
-        <Title order={5} mb="sm">Stored secrets</Title>
-        {loadError && <Alert color="red" title="API unavailable">{loadError}</Alert>}
+        <Title order={5} mb="sm">
+          Stored secrets
+        </Title>
+        {loadError && (
+          <Alert color="red" title="API unavailable">
+            {loadError}
+          </Alert>
+        )}
         <Table mt={loadError ? 'sm' : undefined}>
           <Table.Thead>
             <Table.Tr>
@@ -192,42 +215,55 @@ export function SecretsView({ project }) {
             {secrets === null && (
               <Table.Tr>
                 <Table.Td colSpan={3}>
-                  <Center py="md"><Loader size="sm" /></Center>
+                  <Center py="md">
+                    <Loader size="sm" />
+                  </Center>
                 </Table.Td>
               </Table.Tr>
             )}
-            {secrets !== null && secrets.map((secret) => (
-              <Table.Tr key={secret.name}>
-                <Table.Td><Code>{secret.name}</Code></Table.Td>
-                <Table.Td>
-                  <Text size="sm" c="dimmed">{fmtTime(secret.updated_at)}</Text>
-                </Table.Td>
-                <Table.Td>
-                  <Group gap="xs">
-                    <Button
-                      size="xs"
-                      variant="light"
-                      color="indigo"
-                      loading={!!rotateTarget && rotateTarget.name === secret.name && busy === secret.name}
-                      disabled={busy !== null}
-                      onClick={() => setRotateTarget({ name: secret.name, value: '' })}
-                    >
-                      Rotate
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="light"
-                      color="red"
-                      loading={!rotateTarget && busy === secret.name}
-                      disabled={busy !== null}
-                      onClick={() => remove(secret.name)}
-                    >
-                      Delete
-                    </Button>
-                  </Group>
-                </Table.Td>
-              </Table.Tr>
-            ))}
+            {secrets !== null &&
+              secrets.map((secret) => (
+                <Table.Tr key={secret.name}>
+                  <Table.Td>
+                    <Code>{secret.name}</Code>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm" c="dimmed">
+                      {fmtTime(secret.updated_at)}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Group gap="xs">
+                      <Button
+                        size="xs"
+                        variant="light"
+                        color="indigo"
+                        loading={
+                          !!rotateTarget &&
+                          rotateTarget.name === secret.name &&
+                          busy === secret.name
+                        }
+                        disabled={busy !== null}
+                        onClick={() =>
+                          setRotateTarget({ name: secret.name, value: '' })
+                        }
+                      >
+                        Rotate
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="light"
+                        color="red"
+                        loading={!rotateTarget && busy === secret.name}
+                        disabled={busy !== null}
+                        onClick={() => remove(secret.name)}
+                      >
+                        Delete
+                      </Button>
+                    </Group>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
             {secrets !== null && secrets.length === 0 && !loadError && (
               <Table.Tr>
                 <Table.Td colSpan={3}>
@@ -241,7 +277,9 @@ export function SecretsView({ project }) {
 
       {rotateTarget && (
         <Card withBorder>
-          <Title order={5} mb="sm">Rotate {rotateTarget.name}</Title>
+          <Title order={5} mb="sm">
+            Rotate {rotateTarget.name}
+          </Title>
           <form onSubmit={rotate}>
             <Group align="flex-end" gap="md" wrap="wrap">
               <PasswordInput
@@ -250,7 +288,10 @@ export function SecretsView({ project }) {
                 placeholder="the replacement value"
                 value={rotateTarget.value}
                 onChange={(event) =>
-                  setRotateTarget({ ...rotateTarget, value: event.currentTarget.value })
+                  setRotateTarget({
+                    ...rotateTarget,
+                    value: event.currentTarget.value,
+                  })
                 }
                 autoComplete="new-password"
                 name="secret-rotate-value"
@@ -275,7 +316,6 @@ export function SecretsView({ project }) {
           </form>
         </Card>
       )}
-
     </Stack>
   )
 }

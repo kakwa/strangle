@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  asArray, asObject, normalizeHosts, normalizePlaybooks, projectPath, readJSON, requestError,
+  asArray,
+  asObject,
+  normalizeHosts,
+  normalizePlaybooks,
+  projectPath,
+  readJSON,
+  requestError,
 } from './api'
 
 const PAGE_SIZE = 50
@@ -8,7 +14,13 @@ const PAGE_SIZE = 50
 // usePagedList walks a project list endpoint with the cursors advertised by
 // the API. `match` is sent to the server so filtering happens before paging;
 // local state keeps every page loaded so far until the scope or filter changes.
-export function usePagedList(resource, project, match, externalReloadKey = 0, group = '') {
+export function usePagedList(
+  resource,
+  project,
+  match,
+  externalReloadKey = 0,
+  group = '',
+) {
   const [items, setItems] = useState([])
   const [links, setLinks] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -38,7 +50,11 @@ export function usePagedList(resource, project, match, externalReloadKey = 0, gr
         if (!res.ok) throw await requestError(res)
         const page = await readJSON(res)
         if (!active) return
-        setItems(resource === 'hosts' ? normalizeHosts(page) : normalizePlaybooks(page))
+        setItems(
+          resource === 'hosts'
+            ? normalizeHosts(page)
+            : normalizePlaybooks(page),
+        )
         setLinks(asObject(page?._links))
         setError(null)
       } catch (err) {
@@ -47,7 +63,9 @@ export function usePagedList(resource, project, match, externalReloadKey = 0, gr
         if (active) setLoading(false)
       }
     })()
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [resource, project, match, group, reloadKey, externalReloadKey])
 
   const loadMore = useCallback(async () => {
@@ -60,7 +78,8 @@ export function usePagedList(resource, project, match, externalReloadKey = 0, gr
       const res = await fetch(links.next)
       if (!res.ok) throw await requestError(res)
       const page = await readJSON(res)
-      const incoming = resource === 'hosts' ? normalizeHosts(page) : normalizePlaybooks(page)
+      const incoming =
+        resource === 'hosts' ? normalizeHosts(page) : normalizePlaybooks(page)
       setItems((current) => {
         const seen = new Set(current.map((item) => item.name))
         const merged = [...current]
@@ -84,7 +103,12 @@ export function usePagedList(resource, project, match, externalReloadKey = 0, gr
   const refresh = useCallback(() => setReloadKey((n) => n + 1), [])
 
   return {
-    items, loading, loadingMore, error, loadMore, refresh,
+    items,
+    loading,
+    loadingMore,
+    error,
+    loadMore,
+    refresh,
     hasMore: Boolean(links?.has_more && links?.next),
   }
 }

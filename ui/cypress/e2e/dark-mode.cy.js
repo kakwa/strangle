@@ -32,12 +32,24 @@ describe('Dark mode', () => {
   it('switches the code view theme with the color scheme', () => {
     cy.visit('/playbooks?project=alpha')
     cy.contains('button', 'playbooks/web.yml').click()
-    cy.get('.code-view').should('have.css', 'background-color', 'rgb(253, 246, 227)')
+    cy.get('.code-view').should(
+      'have.css',
+      'background-color',
+      'rgb(253, 246, 227)',
+    )
 
     cy.get('[aria-label="Toggle dark mode"]').click()
-    cy.get('.code-view').should('have.css', 'background-color', 'rgb(0, 43, 54)')
+    cy.get('.code-view').should(
+      'have.css',
+      'background-color',
+      'rgb(0, 43, 54)',
+    )
 
     cy.get('[aria-label="Toggle dark mode"]').click()
-    cy.get('.code-view').should('have.css', 'background-color', 'rgb(253, 246, 227)')
+    cy.get('.code-view').should(
+      'have.css',
+      'background-color',
+      'rgb(253, 246, 227)',
+    )
   })
 })

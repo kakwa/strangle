@@ -7,8 +7,7 @@ import App from './App.jsx'
 import './index.css'
 
 const theme = createTheme({
-  fontFamily:
-    'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+  fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
   // Respect the OS-level reduced-motion preference so animated components
   // (e.g. accordion panels) render instantly for users who opt out of motion.
   respectReducedMotion: true,

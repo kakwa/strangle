@@ -79,7 +79,8 @@ describe('Hosts', () => {
     cy.contains('td', 'adhoc-01')
     cy.contains('td', 'web-01').should('not.exist')
     cy.get('table tbody tr').should('have.length', 2)
-    cy.location('search').should('contain', 'project=beta')
+    cy.location('search')
+      .should('contain', 'project=beta')
       .and('contain', 'project=beta')
       .and('contain', 'playbook=bootstrap')
   })
@@ -91,24 +92,35 @@ describe('Hosts', () => {
       groups: [],
       last_status: 'ok',
       last_run: {
-        run_id: 1, playbook: 'web', started_at: isoAgo(30 * 60_000), status: 'ok',
+        run_id: 1,
+        playbook: 'web',
+        started_at: isoAgo(30 * 60_000),
+        status: 'ok',
       },
       last_runs: {
         web: {
-          run_id: 1, playbook: 'web', started_at: isoAgo(30 * 60_000), status: 'ok',
+          run_id: 1,
+          playbook: 'web',
+          started_at: isoAgo(30 * 60_000),
+          status: 'ok',
         },
       },
     }))
     cy.intercept('GET', '/api/v1/projects/alpha/hosts*', (req) => {
       req.alias = req.query.cursor
         ? 'cursorHostPages'
-        : req.query.match ? 'matchedHostPages' : 'hostPages'
+        : req.query.match
+          ? 'matchedHostPages'
+          : 'hostPages'
       const limit = Math.min(Number(req.query.limit) || 50, 20)
       const match = String(req.query.match || '').toLowerCase()
-      const list = match ? all.filter((h) => h.name.toLowerCase().includes(match)) : all
+      const list = match
+        ? all.filter((h) => h.name.toLowerCase().includes(match))
+        : all
       const offset = Number(req.query.cursor) || 0
       const data = list.slice(offset, offset + limit)
-      const nextOffset = offset + data.length < list.length ? offset + data.length : null
+      const nextOffset =
+        offset + data.length < list.length ? offset + data.length : null
       const next = new URL(req.url)
       if (nextOffset === null) next.searchParams.delete('cursor')
       else next.searchParams.set('cursor', String(nextOffset))
@@ -130,7 +142,9 @@ describe('Hosts', () => {
       })
     }).as('hostPages')
     // Playbook membership now arrives with each host; no per-host probes.
-    cy.intercept('GET', '**/playbooks/web/hosts/*/runs?limit=1').as('hostRunProbes')
+    cy.intercept('GET', '**/playbooks/web/hosts/*/runs?limit=1').as(
+      'hostRunProbes',
+    )
 
     cy.visit('/hosts?project=alpha&playbook=web')
     cy.wait('@hostPages')
@@ -144,7 +158,9 @@ describe('Hosts', () => {
 
     cy.get('input[aria-label="Search hosts by name"]').type('NODE-5')
     cy.location('search').should('contain', 'match=NODE-5')
-    cy.wait('@matchedHostPages').its('request.query.match').should('eq', 'NODE-5')
+    cy.wait('@matchedHostPages')
+      .its('request.query.match')
+      .should('eq', 'NODE-5')
     cy.contains('td', 'node-50')
     cy.contains('td', 'node-00').should('not.exist')
     cy.get('@hostRunProbes.all').should('have.length', 0)
@@ -153,6 +169,8 @@ describe('Hosts', () => {
   it('opens a host from its row', () => {
     cy.contains('td', 'web-02').click()
     cy.location('pathname').should('eq', '/hosts/web-02')
-    cy.location('search').should('contain', 'project=alpha').and('contain', 'playbook=web')
+    cy.location('search')
+      .should('contain', 'project=alpha')
+      .and('contain', 'playbook=web')
   })
 })

@@ -22,8 +22,19 @@ import { fmtAgo, fmtTime } from './format'
 import { hostStatusColor } from './StatusBadge'
 
 export function PlaybooksView({
-  project, playbooks, loading, hostHrefForPlaybook, runHref, onNavigate,
-  match, onMatchChange, loadMore, hasMore, loadingMore, listError, onRefresh,
+  project,
+  playbooks,
+  loading,
+  hostHrefForPlaybook,
+  runHref,
+  onNavigate,
+  match,
+  onMatchChange,
+  loadMore,
+  hasMore,
+  loadingMore,
+  listError,
+  onRefresh,
 }) {
   const [selection, setSelection] = useState(null)
   const [file, setFile] = useState(null)
@@ -34,7 +45,9 @@ export function PlaybooksView({
   const [notice, setNotice] = useState(null)
   const [search, setSearch] = useState(match)
 
-  useEffect(() => { setSearch(match) }, [match])
+  useEffect(() => {
+    setSearch(match)
+  }, [match])
 
   const openFile = (playbook, kind, label) =>
     setSelection({ playbook, kind, label })
@@ -89,7 +102,9 @@ export function PlaybooksView({
         if (active) setFileLoading(false)
       }
     })()
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [project, selection?.playbook, selection?.kind])
 
   const fileLink = (playbook, kind, label) => (
@@ -136,12 +151,20 @@ export function PlaybooksView({
         </Group>
       </Group>
       {listError && (
-        <Alert color="red" mb="sm" title="Could not load playbooks">{listError}</Alert>
+        <Alert color="red" mb="sm" title="Could not load playbooks">
+          {listError}
+        </Alert>
       )}
       {actionError && (
-        <Alert color="red" mb="sm" title="Could not trigger run">{actionError}</Alert>
+        <Alert color="red" mb="sm" title="Could not trigger run">
+          {actionError}
+        </Alert>
       )}
-      {notice && <Alert color="teal" mb="sm" title="Run queued">{notice}</Alert>}
+      {notice && (
+        <Alert color="teal" mb="sm" title="Run queued">
+          {notice}
+        </Alert>
+      )}
       <Table>
         <Table.Thead>
           <Table.Tr>
@@ -170,17 +193,23 @@ export function PlaybooksView({
                   </Text>
                 </Table.Td>
                 <Table.Td>
-                  {pb.playbook ? fileLink(pb.name, 'playbook', pb.playbook) : '—'}
+                  {pb.playbook
+                    ? fileLink(pb.name, 'playbook', pb.playbook)
+                    : '—'}
                 </Table.Td>
                 <Table.Td>
-                  {pb.inventory ? fileLink(pb.name, 'inventory', pb.inventory) : '—'}
+                  {pb.inventory
+                    ? fileLink(pb.name, 'inventory', pb.inventory)
+                    : '—'}
                 </Table.Td>
                 <Table.Td>
                   {pb.last_run_at ? (
                     (() => {
                       const unreachable = pb.last_status === 'unreachable'
                       const failed = pb.failed_hosts > 0 || unreachable
-                      const color = unreachable ? 'red' : hostStatusColor(okHosts, pb.hosts)
+                      const color = unreachable
+                        ? 'red'
+                        : hostStatusColor(okHosts, pb.hosts)
                       const label = failed
                         ? `${okHosts} / ${pb.hosts} ${pb.hosts === 1 ? 'Host' : 'Hosts'}`
                         : `${okHosts} / ${pb.hosts} ${pb.hosts === 1 ? 'Host' : 'Hosts'} OK`
@@ -194,7 +223,9 @@ export function PlaybooksView({
                       )
                     })()
                   ) : (
-                    <Text size="xs" c="dimmed">never run</Text>
+                    <Text size="xs" c="dimmed">
+                      never run
+                    </Text>
                   )}
                 </Table.Td>
                 <Table.Td>
@@ -212,11 +243,17 @@ export function PlaybooksView({
                           #{pb.last_run_id}
                         </Text>
                       )}
-                      <Text size="xs" c="dimmed" title={fmtTime(pb.last_run_at)}>
+                      <Text
+                        size="xs"
+                        c="dimmed"
+                        title={fmtTime(pb.last_run_at)}
+                      >
                         {fmtAgo(pb.last_run_at)}
                       </Text>
                     </Group>
-                  ) : '—'}
+                  ) : (
+                    '—'
+                  )}
                 </Table.Td>
                 <Table.Td>
                   <Button
@@ -264,23 +301,41 @@ export function PlaybooksView({
         <Card
           withBorder
           mt="md"
-          style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
         >
           <Group justify="space-between" mb="sm" wrap="wrap">
             <Group gap="sm" wrap="wrap">
               <Title order={5}>{selection.label}</Title>
-              <Text size="xs" c="dimmed">{selection.playbook}</Text>
+              <Text size="xs" c="dimmed">
+                {selection.playbook}
+              </Text>
             </Group>
-            <Button variant="subtle" size="compact-sm" onClick={() => setSelection(null)}>
+            <Button
+              variant="subtle"
+              size="compact-sm"
+              onClick={() => setSelection(null)}
+            >
               Close
             </Button>
           </Group>
           {fileError && (
-            <Alert color="red" mb="sm" title="Could not load file">{fileError}</Alert>
+            <Alert color="red" mb="sm" title="Could not load file">
+              {fileError}
+            </Alert>
           )}
-          {fileLoading
-            ? <Loader size="sm" aria-label="Loading file" />
-            : <CodeView code={file?.content ?? ''} path={file?.path ?? selection.label} />}
+          {fileLoading ? (
+            <Loader size="sm" aria-label="Loading file" />
+          ) : (
+            <CodeView
+              code={file?.content ?? ''}
+              path={file?.path ?? selection.label}
+            />
+          )}
         </Card>
       )}
     </Card>

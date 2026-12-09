@@ -54,12 +54,17 @@ export function NavbarSegmented({
         )}
       </div>
 
-      <div className={classes.navbarMain} style={{ marginTop: 'var(--mantine-spacing-md)' }}>
+      <div
+        className={classes.navbarMain}
+        style={{ marginTop: 'var(--mantine-spacing-md)' }}
+      >
         {sections.map((item) => (
           <UnstyledButton
             key={item.label}
             className={classes.link}
-            data-active={item.label.toLowerCase() === activeSection || undefined}
+            data-active={
+              item.label.toLowerCase() === activeSection || undefined
+            }
             aria-label={item.label}
             title={collapsed ? item.label : undefined}
             onClick={(event) => {

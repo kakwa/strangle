@@ -62,7 +62,8 @@ function parseJSONWithStringIDs(text) {
       let end = i
       while (end < text.length && text[end] >= '0' && text[end] <= '9') end += 1
       const token = text.slice(i, end)
-      const partOfFloat = /[-+eE.]$/.test(out) || '.eE'.includes(text[end] || '')
+      const partOfFloat =
+        /[-+eE.]$/.test(out) || '.eE'.includes(text[end] || '')
       out += token.length > 15 && !partOfFloat ? `"${token}"` : token
       i = end
       continue
@@ -105,7 +106,11 @@ export async function triggerRun(url, comment) {
 // array too so a stale mock or cached response cannot take down the UI.
 export function asArray(value) {
   if (Array.isArray(value)) return value
-  if (value !== null && typeof value === 'object' && Array.isArray(value.data)) {
+  if (
+    value !== null &&
+    typeof value === 'object' &&
+    Array.isArray(value.data)
+  ) {
     return value.data
   }
   return []
@@ -150,7 +155,9 @@ export function normalizePlaybooks(value) {
       last_run_at: pb?.last_run_at ?? null,
       hosts: Number.isFinite(hosts) ? hosts : 0,
       failed_hosts: Number.isFinite(failedHosts) ? failedHosts : 0,
-      unreachable_hosts: Number.isFinite(unreachableHosts) ? unreachableHosts : 0,
+      unreachable_hosts: Number.isFinite(unreachableHosts)
+        ? unreachableHosts
+        : 0,
     }
   })
 }

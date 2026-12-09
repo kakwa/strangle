@@ -9,17 +9,20 @@ describe('Run detail', () => {
   })
 
   it('shows run metadata, filters statuses and expands a task diff', () => {
-    cy.intercept(
-      'GET',
-      '/api/v1/projects/alpha/playbooks/web/runs/42',
-    ).as('runDetail')
+    cy.intercept('GET', '/api/v1/projects/alpha/playbooks/web/runs/42').as(
+      'runDetail',
+    )
     cy.visit('/runs/42?project=alpha&playbook=web')
     cy.wait('@runDetail')
 
     cy.get('main').contains('h4', 'Run #42').should('be.visible')
-    cy.get('main').contains('h4', 'Run #42').closest('.mantine-Card-root')
-      .should('contain.text', 'ok').and('contain.text', 'web')
-      .and('contain.text', 'Started:').and('contain.text', 'Duration:')
+    cy.get('main')
+      .contains('h4', 'Run #42')
+      .closest('.mantine-Card-root')
+      .should('contain.text', 'ok')
+      .and('contain.text', 'web')
+      .and('contain.text', 'Started:')
+      .and('contain.text', 'Duration:')
 
     // Four tasks are loaded; skipped is excluded until it is selected.
     cy.get('main').contains('3 of 4 shown').should('be.visible')
@@ -32,28 +35,35 @@ describe('Run detail', () => {
     cy.get('main').contains('4 shown').should('be.visible')
     cy.get('main').contains('button', 'changed (1)').click()
     cy.get('main').contains('1 of 4 shown').should('be.visible')
-    cy.get('main table').should('contain.text', 'web-01').and('not.contain.text', 'web-02')
+    cy.get('main table')
+      .should('contain.text', 'web-01')
+      .and('not.contain.text', 'web-02')
 
     cy.get('main').contains('button', 'All (4)').click()
     cy.get('main table').contains('td', 'Install nginx').should('be.visible')
-    cy.get('main table').contains('tr', 'Install nginx')
-      .contains('button', 'Show').click()
-    cy.get('main table').should('contain.text', 'Diff').and('contain.text', '+present')
+    cy.get('main table')
+      .contains('tr', 'Install nginx')
+      .contains('button', 'Show')
+      .click()
+    cy.get('main table')
+      .should('contain.text', 'Diff')
+      .and('contain.text', '+present')
     cy.get('main table').contains('button', 'Hide').should('be.visible')
     cy.contains('p', '← back to playbooks')
   })
 
   it('loads every task without a load more control', () => {
-    cy.intercept(
-      'GET',
-      '/api/v1/projects/alpha/playbooks/common/runs/41',
-    ).as('run41')
+    cy.intercept('GET', '/api/v1/projects/alpha/playbooks/common/runs/41').as(
+      'run41',
+    )
     cy.visit('/runs/41?project=alpha&playbook=common')
     cy.wait('@run41')
 
     cy.get('main').contains('205 shown').should('be.visible')
     cy.get('main table tbody tr').should('have.length', 205)
-    cy.get('main table').contains('td', 'Check service 204').should('be.visible')
+    cy.get('main table')
+      .contains('td', 'Check service 204')
+      .should('be.visible')
     cy.contains('button', 'Load more tasks').should('not.exist')
   })
 
@@ -65,7 +75,9 @@ describe('Run detail', () => {
     cy.visit('/runs/3?project=alpha&playbook=web&host=web-01')
     cy.wait('@hostWeb01Run')
 
-    cy.get('main table').should('contain.text', 'web-01').and('not.contain.text', 'web-02')
+    cy.get('main table')
+      .should('contain.text', 'web-01')
+      .and('not.contain.text', 'web-02')
   })
 
   it('shows a failed host-scoped run with its task error', () => {
@@ -76,12 +88,19 @@ describe('Run detail', () => {
     cy.visit('/runs/4?project=beta&playbook=databases&host=db-01')
     cy.wait('@hostRun')
 
-    cy.get('main').contains('h4', 'Run #4').closest('.mantine-Card-root')
-      .should('contain.text', 'failed').and('contain.text', 'db-01')
+    cy.get('main')
+      .contains('h4', 'Run #4')
+      .closest('.mantine-Card-root')
+      .should('contain.text', 'failed')
+      .and('contain.text', 'db-01')
     cy.get('main table').contains('td', 'Start PostgreSQL').should('be.visible')
-    cy.get('main table').contains('tr', 'Start PostgreSQL')
-      .contains('button', 'Show').click()
-    cy.get('main table').should('contain.text', 'Error').and('contain.text', 'database unreachable')
+    cy.get('main table')
+      .contains('tr', 'Start PostgreSQL')
+      .contains('button', 'Show')
+      .click()
+    cy.get('main table')
+      .should('contain.text', 'Error')
+      .and('contain.text', 'database unreachable')
     cy.contains('p', '← back to host')
   })
 

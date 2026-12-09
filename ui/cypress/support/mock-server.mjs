@@ -29,20 +29,42 @@ let nextRunID = 45
 const PLAYBOOKS = {
   alpha: [
     {
-      name: 'web', playbook: 'playbooks/web.yml', inventory: 'inventory/hosts',
-      last_status: 'ok', last_run_id: 42, last_run_at: iso(30 * MIN), hosts: 2, failed_hosts: 0,
+      name: 'web',
+      playbook: 'playbooks/web.yml',
+      inventory: 'inventory/hosts',
+      last_status: 'ok',
+      last_run_id: 42,
+      last_run_at: iso(30 * MIN),
+      hosts: 2,
+      failed_hosts: 0,
     },
     {
-      name: 'common', playbook: 'playbooks/common.yml', inventory: 'inventory/hosts',
-      last_status: 'ok', last_run_id: 41, last_run_at: iso(3 * HOUR), hosts: 5, failed_hosts: 1,
+      name: 'common',
+      playbook: 'playbooks/common.yml',
+      inventory: 'inventory/hosts',
+      last_status: 'ok',
+      last_run_id: 41,
+      last_run_at: iso(3 * HOUR),
+      hosts: 5,
+      failed_hosts: 1,
     },
   ],
   beta: [
     {
-      name: 'databases', playbook: 'playbooks/db.yml', inventory: 'inventory/db',
-      last_status: 'failed', last_run_id: 44, last_run_at: iso(10 * MIN), hosts: 1, failed_hosts: 1,
+      name: 'databases',
+      playbook: 'playbooks/db.yml',
+      inventory: 'inventory/db',
+      last_status: 'failed',
+      last_run_id: 44,
+      last_run_at: iso(10 * MIN),
+      hosts: 1,
+      failed_hosts: 1,
     },
-    { name: 'bootstrap', playbook: 'playbooks/bootstrap.yml', inventory: 'inventory/db' },
+    {
+      name: 'bootstrap',
+      playbook: 'playbooks/bootstrap.yml',
+      inventory: 'inventory/db',
+    },
   ],
 }
 
@@ -50,23 +72,31 @@ const PLAYBOOKS = {
 // playbook metadata above so clicking a path in the UI has something real to
 // render in the code block.
 const FILE_CONTENTS = {
-  'alpha/web/playbook': '- name: Configure web\n  hosts: webservers\n  become: true\n  tasks:\n    - name: Install nginx\n      ansible.builtin.package:\n        name: nginx\n        state: present\n',
-  'alpha/web/inventory': '[webservers]\nweb-01 ansible_host=10.0.1.10\nweb-02 ansible_host=10.0.1.11\n',
+  'alpha/web/playbook':
+    '- name: Configure web\n  hosts: webservers\n  become: true\n  tasks:\n    - name: Install nginx\n      ansible.builtin.package:\n        name: nginx\n        state: present\n',
+  'alpha/web/inventory':
+    '[webservers]\nweb-01 ansible_host=10.0.1.10\nweb-02 ansible_host=10.0.1.11\n',
   'alpha/common/playbook': '- name: Common setup\n  hosts: all\n  tasks: []\n',
   'alpha/common/inventory': '[all]\nweb-01\nweb-02\n',
-  'beta/databases/playbook': '- name: Configure databases\n  hosts: databases\n  tasks: []\n',
+  'beta/databases/playbook':
+    '- name: Configure databases\n  hosts: databases\n  tasks: []\n',
   'beta/databases/inventory': '[databases]\ndb-01 ansible_host=10.0.2.10\n',
-  'beta/bootstrap/playbook': '- name: Bootstrap hosts\n  hosts: all\n  tasks: []\n',
+  'beta/bootstrap/playbook':
+    '- name: Bootstrap hosts\n  hosts: all\n  tasks: []\n',
   'beta/bootstrap/inventory': '[all]\ndb-01\nadhoc-01\n',
 }
 
 const PROJECTS = [
   {
-    id: 1, name: 'alpha', path: './ansible',
+    id: 1,
+    name: 'alpha',
+    path: './ansible',
     playbooks: PLAYBOOKS.alpha.map((pb) => ({ name: pb.name })),
   },
   {
-    id: 2, name: 'beta', path: './edge-ansible',
+    id: 2,
+    name: 'beta',
+    path: './edge-ansible',
     playbooks: PLAYBOOKS.beta.map((pb) => ({ name: pb.name })),
   },
 ]
@@ -76,10 +106,16 @@ const PROJECTS = [
 const HOSTS = {
   alpha: [
     {
-      target: 'alpha', name: 'web-01', ip: '10.0.1.10', user: 'deploy',
+      target: 'alpha',
+      name: 'web-01',
+      ip: '10.0.1.10',
+      user: 'deploy',
       groups: ['webservers', 'prod'],
-      first_seen_at: iso(24 * HOUR), last_seen_at: iso(30 * MIN), last_run_at: iso(30 * MIN),
-      last_status: 'changed', last_change_at: iso(30 * MIN),
+      first_seen_at: iso(24 * HOUR),
+      last_seen_at: iso(30 * MIN),
+      last_run_at: iso(30 * MIN),
+      last_status: 'changed',
+      last_change_at: iso(30 * MIN),
       facts: {
         ansible_hostname: 'web-01',
         ansible_os_family: 'Debian',
@@ -87,23 +123,36 @@ const HOSTS = {
       },
     },
     {
-      target: 'alpha', name: 'web-02', ip: '10.0.1.11', user: 'deploy',
+      target: 'alpha',
+      name: 'web-02',
+      ip: '10.0.1.11',
+      user: 'deploy',
       groups: ['webservers'],
-      first_seen_at: iso(24 * HOUR), last_seen_at: iso(HOUR), last_run_at: iso(HOUR),
+      first_seen_at: iso(24 * HOUR),
+      last_seen_at: iso(HOUR),
+      last_run_at: iso(HOUR),
       last_status: 'ok',
     },
   ],
   beta: [
     {
-      target: 'beta', name: 'db-01', ip: '10.0.2.20',
+      target: 'beta',
+      name: 'db-01',
+      ip: '10.0.2.20',
       groups: ['databases'],
-      first_seen_at: iso(24 * HOUR), last_seen_at: iso(10 * MIN), last_run_at: iso(10 * MIN),
+      first_seen_at: iso(24 * HOUR),
+      last_seen_at: iso(10 * MIN),
+      last_run_at: iso(10 * MIN),
       last_status: 'failed',
     },
     {
-      target: 'beta', name: 'adhoc-01',
-      first_seen_at: iso(HOUR), last_seen_at: iso(20 * MIN), last_run_at: iso(20 * MIN),
-      last_status: 'changed', last_change_at: iso(20 * MIN),
+      target: 'beta',
+      name: 'adhoc-01',
+      first_seen_at: iso(HOUR),
+      last_seen_at: iso(20 * MIN),
+      last_run_at: iso(20 * MIN),
+      last_status: 'changed',
+      last_change_at: iso(20 * MIN),
     },
   ],
 }
@@ -112,52 +161,118 @@ const HOSTS = {
 const HOST_RUNS = {
   'alpha/web/web-01': [
     {
-      run_id: 3, host: 'web-01', playbook: 'web',
-      started_at: iso(30 * MIN), duration_ms: 3800, exit_code: 0, success: true,
-      status: 'changed', ok: 12, changed: 3, failed: 0, unreachable: 0, skipped: 1,
-      rescued: 0, ignored: 0,
+      run_id: 3,
+      host: 'web-01',
+      playbook: 'web',
+      started_at: iso(30 * MIN),
+      duration_ms: 3800,
+      exit_code: 0,
+      success: true,
+      status: 'changed',
+      ok: 12,
+      changed: 3,
+      failed: 0,
+      unreachable: 0,
+      skipped: 1,
+      rescued: 0,
+      ignored: 0,
     },
   ],
   'alpha/common/web-01': [
     {
-      run_id: 1, host: 'web-01', playbook: 'common',
-      started_at: iso(3 * HOUR), duration_ms: 2100, exit_code: 0, success: true,
-      status: 'ok', ok: 8, changed: 0, failed: 0, unreachable: 0, skipped: 0,
-      rescued: 0, ignored: 0,
+      run_id: 1,
+      host: 'web-01',
+      playbook: 'common',
+      started_at: iso(3 * HOUR),
+      duration_ms: 2100,
+      exit_code: 0,
+      success: true,
+      status: 'ok',
+      ok: 8,
+      changed: 0,
+      failed: 0,
+      unreachable: 0,
+      skipped: 0,
+      rescued: 0,
+      ignored: 0,
     },
   ],
   'alpha/web/web-02': [
     {
-      run_id: 3, host: 'web-02', playbook: 'web',
-      started_at: iso(30 * MIN), duration_ms: 3800, exit_code: 0, success: true,
-      status: 'ok', ok: 7, changed: 0, failed: 0, unreachable: 0, skipped: 0,
-      rescued: 0, ignored: 0,
+      run_id: 3,
+      host: 'web-02',
+      playbook: 'web',
+      started_at: iso(30 * MIN),
+      duration_ms: 3800,
+      exit_code: 0,
+      success: true,
+      status: 'ok',
+      ok: 7,
+      changed: 0,
+      failed: 0,
+      unreachable: 0,
+      skipped: 0,
+      rescued: 0,
+      ignored: 0,
     },
   ],
   'beta/databases/db-01': [
     {
-      run_id: 4, host: 'db-01', playbook: 'databases',
-      started_at: iso(10 * MIN), duration_ms: 5000, exit_code: 2, success: false,
-      status: 'failed', ok: 4, changed: 0, failed: 2, unreachable: 0, skipped: 5,
-      rescued: 0, ignored: 0,
+      run_id: 4,
+      host: 'db-01',
+      playbook: 'databases',
+      started_at: iso(10 * MIN),
+      duration_ms: 5000,
+      exit_code: 2,
+      success: false,
+      status: 'failed',
+      ok: 4,
+      changed: 0,
+      failed: 2,
+      unreachable: 0,
+      skipped: 5,
+      rescued: 0,
+      ignored: 0,
     },
   ],
   'beta/bootstrap/db-01': [
     {
-      run_id: 2, host: 'db-01', playbook: 'bootstrap',
-      started_at: iso(2 * HOUR), duration_ms: 9000, exit_code: 0, success: true,
-      status: 'changed', ok: 5, changed: 1, failed: 0, unreachable: 0, skipped: 0,
-      rescued: 0, ignored: 0,
+      run_id: 2,
+      host: 'db-01',
+      playbook: 'bootstrap',
+      started_at: iso(2 * HOUR),
+      duration_ms: 9000,
+      exit_code: 0,
+      success: true,
+      status: 'changed',
+      ok: 5,
+      changed: 1,
+      failed: 0,
+      unreachable: 0,
+      skipped: 0,
+      rescued: 0,
+      ignored: 0,
     },
   ],
   // The host is absent from the first playbook's inventory, but has runs in
   // the second one. Used to verify automatic playbook selection.
   'beta/bootstrap/adhoc-01': [
     {
-      run_id: 5, host: 'adhoc-01', playbook: 'bootstrap',
-      started_at: iso(20 * MIN), duration_ms: 4200, exit_code: 0, success: true,
-      status: 'changed', ok: 4, changed: 1, failed: 0, unreachable: 0, skipped: 0,
-      rescued: 0, ignored: 0,
+      run_id: 5,
+      host: 'adhoc-01',
+      playbook: 'bootstrap',
+      started_at: iso(20 * MIN),
+      duration_ms: 4200,
+      exit_code: 0,
+      success: true,
+      status: 'changed',
+      ok: 4,
+      changed: 1,
+      failed: 0,
+      unreachable: 0,
+      skipped: 0,
+      rescued: 0,
+      ignored: 0,
     },
   ],
 }
@@ -195,21 +310,42 @@ function withLastRuns(project, hosts) {
 const PROJECT_RUNS = {
   alpha: [
     {
-      id: 42, playbook: 'web', started_at: iso(30 * MIN), finished_at: iso(30 * MIN - 3800),
-      duration_ms: 3800, exit_code: 0, success: true, state: 'completed',
-      hosts: 2, failed_hosts: 0,
+      id: 42,
+      playbook: 'web',
+      started_at: iso(30 * MIN),
+      finished_at: iso(30 * MIN - 3800),
+      duration_ms: 3800,
+      exit_code: 0,
+      success: true,
+      state: 'completed',
+      hosts: 2,
+      failed_hosts: 0,
     },
     {
-      id: 41, playbook: 'common', started_at: iso(3 * HOUR), finished_at: iso(3 * HOUR - 2100),
-      duration_ms: 2100, exit_code: 2, success: false, state: 'completed',
-      hosts: 5, failed_hosts: 1,
+      id: 41,
+      playbook: 'common',
+      started_at: iso(3 * HOUR),
+      finished_at: iso(3 * HOUR - 2100),
+      duration_ms: 2100,
+      exit_code: 2,
+      success: false,
+      state: 'completed',
+      hosts: 5,
+      failed_hosts: 1,
     },
   ],
   beta: [
     {
-      id: 44, playbook: 'databases', started_at: iso(10 * MIN), finished_at: iso(10 * MIN - 5000),
-      duration_ms: 5000, exit_code: 2, success: false, state: 'completed',
-      hosts: 1, failed_hosts: 1,
+      id: 44,
+      playbook: 'databases',
+      started_at: iso(10 * MIN),
+      finished_at: iso(10 * MIN - 5000),
+      duration_ms: 5000,
+      exit_code: 2,
+      success: false,
+      state: 'completed',
+      hosts: 1,
+      failed_hosts: 1,
     },
   ],
 }
@@ -259,63 +395,110 @@ for (const [key, runs] of Object.entries(HOST_RUNS)) {
 // Run 41 exercises the "no pagination in the UI" path: its detail payload must
 // carry every task, not just the first API page.
 const MANY_RUN_TASKS = Array.from({ length: 204 }, (_, index) => ({
-  id: 4110 + index, run_id: 41, host: 'web-01', task: `Check service ${index + 1}`,
-  status: 'ok', finished_at: iso(3 * HOUR),
+  id: 4110 + index,
+  run_id: 41,
+  host: 'web-01',
+  task: `Check service ${index + 1}`,
+  status: 'ok',
+  finished_at: iso(3 * HOUR),
 }))
 
 const RUN_TASKS = {
-  '42': [
+  42: [
     {
-      id: 4201, run_id: 42, host: 'web-01', task: 'Install nginx', status: 'changed',
+      id: 4201,
+      run_id: 42,
+      host: 'web-01',
+      task: 'Install nginx',
+      status: 'changed',
       diff: '--- before\n+++ after\n@@ -1 +1 @@\n-absent\n+present',
       finished_at: iso(30 * MIN),
     },
     {
-      id: 4202, run_id: 42, host: 'web-02', task: 'Install nginx', status: 'ok',
+      id: 4202,
+      run_id: 42,
+      host: 'web-02',
+      task: 'Install nginx',
+      status: 'ok',
       finished_at: iso(30 * MIN),
     },
     {
-      id: 4203, run_id: 42, host: 'web-01', task: 'Start nginx', status: 'ok',
+      id: 4203,
+      run_id: 42,
+      host: 'web-01',
+      task: 'Start nginx',
+      status: 'ok',
       finished_at: iso(30 * MIN),
     },
     {
-      id: 4204, run_id: 42, host: 'web-01', task: 'Reload nginx', status: 'skipped',
+      id: 4204,
+      run_id: 42,
+      host: 'web-01',
+      task: 'Reload nginx',
+      status: 'skipped',
       finished_at: iso(30 * MIN),
     },
   ],
-  '41': [
+  41: [
     {
-      id: 4101, run_id: 41, host: 'web-01', task: 'Configure sudoers', status: 'failed',
-      error: 'Task failed: connection closed', finished_at: iso(3 * HOUR),
+      id: 4101,
+      run_id: 41,
+      host: 'web-01',
+      task: 'Configure sudoers',
+      status: 'failed',
+      error: 'Task failed: connection closed',
+      finished_at: iso(3 * HOUR),
     },
     ...MANY_RUN_TASKS,
   ],
-  '44': [
+  44: [
     {
-      id: 4401, run_id: 44, host: 'db-01', task: 'Start PostgreSQL', status: 'failed',
-      error: 'Task failed: database unreachable', finished_at: iso(10 * MIN),
+      id: 4401,
+      run_id: 44,
+      host: 'db-01',
+      task: 'Start PostgreSQL',
+      status: 'failed',
+      error: 'Task failed: database unreachable',
+      finished_at: iso(10 * MIN),
     },
   ],
-  '4': [
+  4: [
     {
-      id: 401, run_id: 4, host: 'db-01', task: 'Start PostgreSQL', status: 'failed',
-      error: 'database unreachable', finished_at: iso(10 * MIN),
+      id: 401,
+      run_id: 4,
+      host: 'db-01',
+      task: 'Start PostgreSQL',
+      status: 'failed',
+      error: 'database unreachable',
+      finished_at: iso(10 * MIN),
     },
   ],
-  '3': [
+  3: [
     {
-      id: 301, run_id: 3, host: 'web-01', task: 'Install nginx', status: 'changed',
+      id: 301,
+      run_id: 3,
+      host: 'web-01',
+      task: 'Install nginx',
+      status: 'changed',
       diff: '--- before\n+++ after\n@@ -1 +1 @@\n-absent\n+present',
       finished_at: iso(30 * MIN),
     },
     {
-      id: 302, run_id: 3, host: 'web-02', task: 'Install nginx', status: 'ok',
+      id: 302,
+      run_id: 3,
+      host: 'web-02',
+      task: 'Install nginx',
+      status: 'ok',
       finished_at: iso(30 * MIN),
     },
   ],
-  '1': [
+  1: [
     {
-      id: 101, run_id: 1, host: 'web-01', task: 'Configure ntp', status: 'ok',
+      id: 101,
+      run_id: 1,
+      host: 'web-01',
+      task: 'Configure ntp',
+      status: 'ok',
       finished_at: iso(3 * HOUR),
     },
   ],
@@ -340,7 +523,8 @@ function resetRuns() {
   for (const key of Object.keys(HOST_RUNS)) delete HOST_RUNS[key]
   Object.assign(HOST_RUNS, clone(BASE_HOST_RUNS))
   RUN_DETAILS.clear()
-  for (const [id, detail] of BASE_RUN_DETAILS) RUN_DETAILS.set(id, clone(detail))
+  for (const [id, detail] of BASE_RUN_DETAILS)
+    RUN_DETAILS.set(id, clone(detail))
   for (const key of Object.keys(RUN_TASKS)) delete RUN_TASKS[key]
   Object.assign(RUN_TASKS, clone(BASE_RUN_TASKS))
   nextRunID = 45
@@ -348,16 +532,20 @@ function resetRuns() {
 
 const HOSTKEY_FIXTURES = [
   {
-    project: 'alpha', host: '10.0.1.10',
+    project: 'alpha',
+    host: '10.0.1.10',
     fingerprint: 'SHA256:mock-alpha-key',
     public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAlpha',
-    status: 'pending', first_seen: iso(5 * MIN),
+    status: 'pending',
+    first_seen: iso(5 * MIN),
   },
   {
-    project: 'beta', host: '10.0.2.20',
+    project: 'beta',
+    host: '10.0.2.20',
     fingerprint: 'SHA256:mock-beta-key',
     public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBeta',
-    status: 'pending', first_seen: iso(HOUR),
+    status: 'pending',
+    first_seen: iso(HOUR),
   },
 ]
 let hostkeys = HOSTKEY_FIXTURES.map((k) => ({ ...k }))
@@ -367,8 +555,10 @@ let hostkeys = HOSTKEY_FIXTURES.map((k) => ({ ...k }))
 // names and fingerprints only.
 const SSH_KEY_FIXTURES = [
   {
-    project: 'alpha', name: 'deploy',
-    private_key: '-----BEGIN OPENSSH PRIVATE KEY-----\nmock-deploy-key-material\n-----END OPENSSH PRIVATE KEY-----\n',
+    project: 'alpha',
+    name: 'deploy',
+    private_key:
+      '-----BEGIN OPENSSH PRIVATE KEY-----\nmock-deploy-key-material\n-----END OPENSSH PRIVATE KEY-----\n',
   },
 ]
 const mockFingerprint = (material) =>
@@ -381,7 +571,9 @@ function resetSSHKeys() {
   for (const f of SSH_KEY_FIXTURES) {
     const bucket = f.project
     if (!sshKeys.has(bucket)) sshKeys.set(bucket, [])
-    sshKeys.get(bucket).push({ ...f, fingerprint: mockFingerprint(f.private_key) })
+    sshKeys
+      .get(bucket)
+      .push({ ...f, fingerprint: mockFingerprint(f.private_key) })
   }
 }
 resetSSHKeys()
@@ -416,7 +608,10 @@ function parseCookies(header) {
   const out = {}
   for (const part of (header || '').split(';')) {
     const i = part.indexOf('=')
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim())
+    if (i > 0)
+      out[part.slice(0, i).trim()] = decodeURIComponent(
+        part.slice(i + 1).trim(),
+      )
   }
   return out
 }
@@ -474,21 +669,31 @@ function paged(reqUrl, items, defaultLimit = 50) {
   // resource name, applied before paging and preserved in the page links.
   const match = reqUrl.searchParams.get('match')?.trim().toLowerCase() || ''
   const filtered = match
-    ? items.filter((item) => String(item?.name ?? '').toLowerCase().includes(match))
+    ? items.filter((item) =>
+        String(item?.name ?? '')
+          .toLowerCase()
+          .includes(match),
+      )
     : items
   let cursor = null
   try {
-    const decoded = Buffer.from(reqUrl.searchParams.get('cursor') || '', 'base64url').toString()
+    const decoded = Buffer.from(
+      reqUrl.searchParams.get('cursor') || '',
+      'base64url',
+    ).toString()
     cursor = decoded ? JSON.parse(decoded) : null
   } catch {
     cursor = null
   }
-  let offset = cursor && Number.isFinite(Number(cursor.id)) ? Number(cursor.id) : 0
+  let offset =
+    cursor && Number.isFinite(Number(cursor.id)) ? Number(cursor.id) : 0
   if (cursor?.dir === 'prev') offset = Math.max(0, offset - limit)
   const data = filtered.slice(offset, offset + limit)
 
   const makeCursor = (at, dir) =>
-    Buffer.from(JSON.stringify({ id: at, ...(dir ? { dir } : {}) })).toString('base64url')
+    Buffer.from(JSON.stringify({ id: at, ...(dir ? { dir } : {}) })).toString(
+      'base64url',
+    )
   const query = (at, dir) => {
     const qs = new URLSearchParams(reqUrl.searchParams)
     qs.set('limit', String(limit))
@@ -499,7 +704,8 @@ function paged(reqUrl, items, defaultLimit = 50) {
   const qs = (q) => Object.fromEntries(q.entries())
   const origin = `${reqUrl.protocol}//${reqUrl.host}`
   const link = (q) => `${origin}${reqUrl.pathname}?${q.toString()}`
-  const nextAt = offset + data.length < filtered.length ? offset + data.length : null
+  const nextAt =
+    offset + data.length < filtered.length ? offset + data.length : null
   const prevAt = offset > 0 ? offset : null
   const nextQ = query(nextAt, null)
   const prevQ = query(prevAt, prevAt === null ? null : 'prev')
@@ -544,7 +750,8 @@ function publicToken({ owner, ...rest }) {
 // out of the list); rejecting discards it, mirroring the Go store.
 function patchHostKeys(req, res, project, host) {
   readJSON(req, res, (patch) => {
-    if (!Array.isArray(patch)) return json(res, 400, { error: 'JSON Patch array required' })
+    if (!Array.isArray(patch))
+      return json(res, 400, { error: 'JSON Patch array required' })
     let status = ''
     let fingerprint = ''
     for (const op of patch) {
@@ -553,7 +760,9 @@ function patchHostKeys(req, res, project, host) {
       }
       if (op.path === '/status') {
         if (op.value !== 'approved' && op.value !== 'rejected') {
-          return json(res, 400, { error: 'status must be approved or rejected' })
+          return json(res, 400, {
+            error: 'status must be approved or rejected',
+          })
         }
         status = op.value
       } else if (op.path === '/fingerprint') {
@@ -566,14 +775,22 @@ function patchHostKeys(req, res, project, host) {
       }
     }
     if (status !== 'approved' && status !== 'rejected') {
-      return json(res, 400, { error: 'status must be "approved" or "rejected"' })
+      return json(res, 400, {
+        error: 'status must be "approved" or "rejected"',
+      })
     }
-    const key = hostkeys.find((k) =>
-      k.project === project && k.host === host && k.status !== 'approved',
+    const key = hostkeys.find(
+      (k) =>
+        k.project === project && k.host === host && k.status !== 'approved',
     )
-    if (!key) return json(res, 404, { error: `no host key awaiting a decision for ${host}` })
+    if (!key)
+      return json(res, 404, {
+        error: `no host key awaiting a decision for ${host}`,
+      })
     if (fingerprint && fingerprint !== key.fingerprint) {
-      return json(res, 409, { error: 'fingerprint does not match the pending host key' })
+      return json(res, 409, {
+        error: 'fingerprint does not match the pending host key',
+      })
     }
     if (status === 'approved') {
       key.status = 'approved'
@@ -590,7 +807,8 @@ function playbookExists(project, playbook) {
 
 function hostHasRun(project, playbook, host, id) {
   const key = `${project}/${playbook}/${host}`
-  if ((HOST_RUNS[key] || []).some((run) => String(run.run_id) === String(id))) return true
+  if ((HOST_RUNS[key] || []).some((run) => String(run.run_id) === String(id)))
+    return true
   return RUN_DETAILS.get(String(id))?.limit === host
 }
 
@@ -598,7 +816,8 @@ function triggerRun(req, res, project, playbook, host) {
   readJSON(req, res, (body) => {
     const comment = typeof body.comment === 'string' ? body.comment.trim() : ''
     const check = body.check === true
-    const limit = host || (typeof body.limit === 'string' ? body.limit.trim() : '')
+    const limit =
+      host || (typeof body.limit === 'string' ? body.limit.trim() : '')
     const id = nextRunID++
     const run = {
       id,
@@ -623,9 +842,21 @@ function triggerRun(req, res, project, playbook, host) {
     if (host) {
       const hostKey = `${project}/${playbook}/${host}`
       ;(HOST_RUNS[hostKey] ||= []).unshift({
-        run_id: id, host, playbook, started_at: run.started_at,
-        duration_ms: 0, exit_code: 0, success: false, status: 'queued',
-        ok: 0, changed: 0, failed: 0, unreachable: 0, skipped: 0, rescued: 0, ignored: 0,
+        run_id: id,
+        host,
+        playbook,
+        started_at: run.started_at,
+        duration_ms: 0,
+        exit_code: 0,
+        success: false,
+        status: 'queued',
+        ok: 0,
+        changed: 0,
+        failed: 0,
+        unreachable: 0,
+        skipped: 0,
+        rescued: 0,
+        ignored: 0,
       })
     }
     const meta = (PLAYBOOKS[project] || []).find((pb) => pb.name === playbook)
@@ -634,7 +865,13 @@ function triggerRun(req, res, project, playbook, host) {
       meta.last_run_at = run.started_at
     }
     return json(res, 202, {
-      status: 'queued', run_id: id, target: project, playbook, check, comment, limit,
+      status: 'queued',
+      run_id: id,
+      target: project,
+      playbook,
+      check,
+      comment,
+      limit,
     })
   })
 }
@@ -649,7 +886,8 @@ const OPENAPI_SPEC = {
   info: {
     title: 'Strangle API',
     version: 'v1',
-    description: 'Versioned HTTP API for inspecting and administering Ansible playbook projects.',
+    description:
+      'Versioned HTTP API for inspecting and administering Ansible playbook projects.',
     license: { name: 'GPL-3.0' },
   },
   servers: [{ url: '/' }],
@@ -660,9 +898,13 @@ const OPENAPI_SPEC = {
         summary: 'Liveness probe',
         tags: ['system'],
         responses: {
-          '200': {
+          200: {
             description: 'Server is up',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.statusResponse' } } },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/api.statusResponse' },
+              },
+            },
           },
         },
       },
@@ -673,18 +915,46 @@ const OPENAPI_SPEC = {
         summary: 'Content of a playbook or inventory file',
         tags: ['playbooks'],
         parameters: [
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
-          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
-          { name: 'kind', in: 'path', required: true, schema: { type: 'string', enum: ['playbook', 'inventory'] }, description: 'File kind' },
+          {
+            name: 'project',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Project name',
+          },
+          {
+            name: 'playbook',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Playbook name',
+          },
+          {
+            name: 'kind',
+            in: 'path',
+            required: true,
+            schema: { type: 'string', enum: ['playbook', 'inventory'] },
+            description: 'File kind',
+          },
         ],
         responses: {
-          '200': {
+          200: {
             description: 'File content',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.playbookFileResponse' } } },
+            content: {
+              'application/json': {
+                schema: {
+                  $ref: '#/components/schemas/api.playbookFileResponse',
+                },
+              },
+            },
           },
-          '401': {
+          401: {
             description: 'not authenticated',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.apiError' } } },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/api.apiError' },
+              },
+            },
           },
         },
         security: [{ sessionCookie: [] }, { userBearer: [] }],
@@ -696,13 +966,29 @@ const OPENAPI_SPEC = {
         summary: 'Run history of one playbook, newest first',
         tags: ['runs'],
         parameters: [
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
-          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
+          {
+            name: 'project',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Project name',
+          },
+          {
+            name: 'playbook',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Playbook name',
+          },
         ],
         responses: {
-          '200': {
+          200: {
             description: 'Runs',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runListResponse' } } },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/api.runListResponse' },
+              },
+            },
           },
         },
         security: [{ sessionCookie: [] }, { userBearer: [] }],
@@ -712,18 +998,38 @@ const OPENAPI_SPEC = {
         summary: 'Trigger a run of one playbook',
         tags: ['runs'],
         parameters: [
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
-          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
+          {
+            name: 'project',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Project name',
+          },
+          {
+            name: 'playbook',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Playbook name',
+          },
         ],
         requestBody: {
           required: false,
           description: 'optional comment, check flag and host limit',
-          content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runTriggerRequest' } } },
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/api.runTriggerRequest' },
+            },
+          },
         },
         responses: {
-          '202': {
+          202: {
             description: 'Run queued',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runTriggerResponse' } } },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/api.runTriggerResponse' },
+              },
+            },
           },
         },
         security: [{ sessionCookie: [] }, { userBearer: [] }],
@@ -735,14 +1041,36 @@ const OPENAPI_SPEC = {
         summary: 'One run of one playbook, including logs and errors',
         tags: ['runs'],
         parameters: [
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
-          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
-          { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
+          {
+            name: 'project',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Project name',
+          },
+          {
+            name: 'playbook',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Playbook name',
+          },
+          {
+            name: 'run',
+            in: 'path',
+            required: true,
+            schema: { type: 'integer' },
+            description: 'Run ID',
+          },
         ],
         responses: {
-          '200': {
+          200: {
             description: 'Run',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runRecord' } } },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/api.runRecord' },
+              },
+            },
           },
         },
         security: [{ sessionCookie: [] }, { userBearer: [] }],
@@ -754,14 +1082,38 @@ const OPENAPI_SPEC = {
         summary: 'Task results of one playbook run',
         tags: ['runs'],
         parameters: [
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
-          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
-          { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
+          {
+            name: 'project',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Project name',
+          },
+          {
+            name: 'playbook',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Playbook name',
+          },
+          {
+            name: 'run',
+            in: 'path',
+            required: true,
+            schema: { type: 'integer' },
+            description: 'Run ID',
+          },
         ],
         responses: {
-          '200': {
+          200: {
             description: 'Tasks',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.taskRunListResponse' } } },
+            content: {
+              'application/json': {
+                schema: {
+                  $ref: '#/components/schemas/api.taskRunListResponse',
+                },
+              },
+            },
           },
         },
         security: [{ sessionCookie: [] }, { userBearer: [] }],
@@ -773,14 +1125,38 @@ const OPENAPI_SPEC = {
         summary: 'Run history of one host for one playbook',
         tags: ['hosts'],
         parameters: [
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
-          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
-          { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
+          {
+            name: 'project',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Project name',
+          },
+          {
+            name: 'playbook',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Playbook name',
+          },
+          {
+            name: 'host',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Host name',
+          },
         ],
         responses: {
-          '200': {
+          200: {
             description: 'Host runs',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.hostRunListResponse' } } },
+            content: {
+              'application/json': {
+                schema: {
+                  $ref: '#/components/schemas/api.hostRunListResponse',
+                },
+              },
+            },
           },
         },
         security: [{ sessionCookie: [] }, { userBearer: [] }],
@@ -790,19 +1166,45 @@ const OPENAPI_SPEC = {
         summary: 'Trigger a playbook run restricted to one host',
         tags: ['hosts'],
         parameters: [
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
-          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
-          { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
+          {
+            name: 'project',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Project name',
+          },
+          {
+            name: 'playbook',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Playbook name',
+          },
+          {
+            name: 'host',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Host name',
+          },
         ],
         requestBody: {
           required: false,
           description: 'optional comment and check flag',
-          content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runTriggerRequest' } } },
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/api.runTriggerRequest' },
+            },
+          },
         },
         responses: {
-          '202': {
+          202: {
             description: 'Run queued',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runTriggerResponse' } } },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/api.runTriggerResponse' },
+              },
+            },
           },
         },
         security: [{ sessionCookie: [] }, { userBearer: [] }],
@@ -814,40 +1216,99 @@ const OPENAPI_SPEC = {
         summary: 'One run of one host for one playbook',
         tags: ['hosts'],
         parameters: [
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
-          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
-          { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
-          { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
+          {
+            name: 'project',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Project name',
+          },
+          {
+            name: 'playbook',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Playbook name',
+          },
+          {
+            name: 'host',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+            description: 'Host name',
+          },
+          {
+            name: 'run',
+            in: 'path',
+            required: true,
+            schema: { type: 'integer' },
+            description: 'Run ID',
+          },
         ],
         responses: {
-          '200': {
+          200: {
             description: 'Run',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.runRecord' } } },
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/api.runRecord' },
+              },
+            },
           },
         },
         security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
     },
-    '/api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks': {
-      get: {
-        operationId: 'get_playbooks_playbook_hosts_host_runs_run_tasks',
-        summary: 'Task results of one host-scoped run',
-        tags: ['hosts'],
-        parameters: [
-          { name: 'project', in: 'path', required: true, schema: { type: 'string' }, description: 'Project name' },
-          { name: 'playbook', in: 'path', required: true, schema: { type: 'string' }, description: 'Playbook name' },
-          { name: 'host', in: 'path', required: true, schema: { type: 'string' }, description: 'Host name' },
-          { name: 'run', in: 'path', required: true, schema: { type: 'integer' }, description: 'Run ID' },
-        ],
-        responses: {
-          '200': {
-            description: 'Tasks',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/api.taskRunListResponse' } } },
+    '/api/v1/projects/{project}/playbooks/{playbook}/hosts/{host}/runs/{run}/tasks':
+      {
+        get: {
+          operationId: 'get_playbooks_playbook_hosts_host_runs_run_tasks',
+          summary: 'Task results of one host-scoped run',
+          tags: ['hosts'],
+          parameters: [
+            {
+              name: 'project',
+              in: 'path',
+              required: true,
+              schema: { type: 'string' },
+              description: 'Project name',
+            },
+            {
+              name: 'playbook',
+              in: 'path',
+              required: true,
+              schema: { type: 'string' },
+              description: 'Playbook name',
+            },
+            {
+              name: 'host',
+              in: 'path',
+              required: true,
+              schema: { type: 'string' },
+              description: 'Host name',
+            },
+            {
+              name: 'run',
+              in: 'path',
+              required: true,
+              schema: { type: 'integer' },
+              description: 'Run ID',
+            },
+          ],
+          responses: {
+            200: {
+              description: 'Tasks',
+              content: {
+                'application/json': {
+                  schema: {
+                    $ref: '#/components/schemas/api.taskRunListResponse',
+                  },
+                },
+              },
+            },
           },
+          security: [{ sessionCookie: [] }, { userBearer: [] }],
         },
-        security: [{ sessionCookie: [] }, { userBearer: [] }],
       },
-    },
   },
   components: {
     securitySchemes: {
@@ -855,33 +1316,55 @@ const OPENAPI_SPEC = {
       userBearer: { type: 'http', scheme: 'bearer' },
     },
     schemas: {
-      'api.apiError': { type: 'object', properties: { error: { type: 'string' } } },
-      'api.statusResponse': { type: 'object', properties: { status: { type: 'string' } } },
+      'api.apiError': {
+        type: 'object',
+        properties: { error: { type: 'string' } },
+      },
+      'api.statusResponse': {
+        type: 'object',
+        properties: { status: { type: 'string' } },
+      },
       'api.runTriggerRequest': {
         type: 'object',
         properties: {
-          comment: { type: 'string' }, check: { type: 'boolean' }, limit: { type: 'string' },
+          comment: { type: 'string' },
+          check: { type: 'boolean' },
+          limit: { type: 'string' },
         },
       },
       'api.runTriggerResponse': {
         type: 'object',
         properties: {
-          status: { type: 'string' }, run_id: { type: 'integer' },
-          target: { type: 'string' }, playbook: { type: 'string' },
-          check: { type: 'boolean' }, comment: { type: 'string' }, limit: { type: 'string' },
+          status: { type: 'string' },
+          run_id: { type: 'integer' },
+          target: { type: 'string' },
+          playbook: { type: 'string' },
+          check: { type: 'boolean' },
+          comment: { type: 'string' },
+          limit: { type: 'string' },
         },
       },
       'api.runRecord': {
         type: 'object',
         properties: {
-          id: { type: 'integer' }, target: { type: 'string' }, playbook: { type: 'string' },
-          state: { type: 'string' }, success: { type: 'boolean' }, comment: { type: 'string' },
-          limit: { type: 'string' }, output: { type: 'string' },
+          id: { type: 'integer' },
+          target: { type: 'string' },
+          playbook: { type: 'string' },
+          state: { type: 'string' },
+          success: { type: 'boolean' },
+          comment: { type: 'string' },
+          limit: { type: 'string' },
+          output: { type: 'string' },
         },
       },
       'api.runListResponse': {
         type: 'object',
-        properties: { data: { type: 'array', items: { $ref: '#/components/schemas/api.runRecord' } } },
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/api.runRecord' },
+          },
+        },
       },
       'api.hostRunListResponse': {
         type: 'object',
@@ -894,8 +1377,10 @@ const OPENAPI_SPEC = {
       'api.playbookFileResponse': {
         type: 'object',
         properties: {
-          playbook: { type: 'string' }, kind: { type: 'string' },
-          path: { type: 'string' }, content: { type: 'string' },
+          playbook: { type: 'string' },
+          kind: { type: 'string' },
+          path: { type: 'string' },
+          content: { type: 'string' },
         },
       },
     },
@@ -913,16 +1398,24 @@ function handleApi(req, res, url) {
   }
   if (req.method === 'POST' && p === `${V1}/login`) {
     return readJSON(req, res, (creds) => {
-      if (typeof creds.username !== 'string' || USERS[creds.username] !== creds.password) {
+      if (
+        typeof creds.username !== 'string' ||
+        USERS[creds.username] !== creds.password
+      ) {
         return json(res, 401, { error: 'invalid username or password' })
       }
       const token = randomBytes(32).toString('hex')
-      sessions.set(token, { username: creds.username, expires: Date.now() + SESSION_TTL_MS })
+      sessions.set(token, {
+        username: creds.username,
+        expires: Date.now() + SESSION_TTL_MS,
+      })
       res.writeHead(200, {
         'Content-Type': 'application/json',
         'Set-Cookie': `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`,
       })
-      return res.end(JSON.stringify({ authenticated: true, username: creds.username }))
+      return res.end(
+        JSON.stringify({ authenticated: true, username: creds.username }),
+      )
     })
   }
   if (req.method === 'POST' && p === `${V1}/logout`) {
@@ -957,7 +1450,8 @@ function handleApi(req, res, url) {
       return json(res, 200, { status: 'reset' })
     }
     if (req.method === 'POST' && p === `${V1}/_mock/reset-tokens`) {
-      for (const [raw, t] of tokens) if (t.owner === me.username) tokens.delete(raw)
+      for (const [raw, t] of tokens)
+        if (t.owner === me.username) tokens.delete(raw)
       return json(res, 200, { status: 'reset' })
     }
     if (req.method === 'POST' && p === `${V1}/_mock/reset-runs`) {
@@ -1009,15 +1503,22 @@ function handleApi(req, res, url) {
     const id = playbookRun[3] ? decodeURIComponent(playbookRun[3]) : null
     const tasks = playbookRun[4] === 'tasks'
     if (!projectExists(project) || !playbookExists(project, playbook)) {
-      return json(res, 404, { error: `unknown playbook ${project}/${playbook}` })
+      return json(res, 404, {
+        error: `unknown playbook ${project}/${playbook}`,
+      })
     }
     if (!id && req.method === 'POST') {
       return triggerRun(req, res, project, playbook, null)
     }
     const detail = id ? RUN_DETAILS.get(id) : null
-    const inScope = detail && detail.target === project && detail.playbook === playbook
+    const inScope =
+      detail && detail.target === project && detail.playbook === playbook
     if (!id && req.method === 'GET') {
-      return json(res, 200, paged(url, PLAYBOOK_RUNS[`${project}/${playbook}`] || []))
+      return json(
+        res,
+        200,
+        paged(url, PLAYBOOK_RUNS[`${project}/${playbook}`] || []),
+      )
     }
     if (inScope && req.method === 'GET' && tasks) {
       return json(res, 200, paged(url, RUN_TASKS[id] || []))
@@ -1025,11 +1526,15 @@ function handleApi(req, res, url) {
     if (inScope && req.method === 'GET') {
       return json(res, 200, { ...detail, tasks: RUN_TASKS[id] || [] })
     }
-    return json(res, id ? 404 : 405, { error: id ? 'unknown run' : 'method not allowed' })
+    return json(res, id ? 404 : 405, {
+      error: id ? 'unknown run' : 'method not allowed',
+    })
   }
 
   // Project-level runs.
-  const projectRun = p.match(/^\/api\/v1\/projects\/([^/]+)\/runs(?:\/([^/]+))?$/)
+  const projectRun = p.match(
+    /^\/api\/v1\/projects\/([^/]+)\/runs(?:\/([^/]+))?$/,
+  )
   if (projectRun) {
     const project = decodeURIComponent(projectRun[1])
     if (!projectExists(project)) {
@@ -1067,10 +1572,20 @@ function handleApi(req, res, url) {
       return json(res, 200, paged(url, HOST_RUNS[key] || [], 10))
     }
     const detail = id ? RUN_DETAILS.get(id) : null
-    const inScope = detail && detail.target === project && detail.playbook === playbook
-      && hostHasRun(project, playbook, host, id)
+    const inScope =
+      detail &&
+      detail.target === project &&
+      detail.playbook === playbook &&
+      hostHasRun(project, playbook, host, id)
     if (inScope && req.method === 'GET' && tasks) {
-      return json(res, 200, paged(url, (RUN_TASKS[id] || []).filter((t) => t.host === host)))
+      return json(
+        res,
+        200,
+        paged(
+          url,
+          (RUN_TASKS[id] || []).filter((t) => t.host === host),
+        ),
+      )
     }
     if (inScope && req.method === 'GET') {
       return json(res, 200, {
@@ -1078,7 +1593,9 @@ function handleApi(req, res, url) {
         tasks: (RUN_TASKS[id] || []).filter((task) => task.host === host),
       })
     }
-    return json(res, id ? 404 : 405, { error: id ? 'unknown run or host' : 'method not allowed' })
+    return json(res, id ? 404 : 405, {
+      error: id ? 'unknown run or host' : 'method not allowed',
+    })
   }
 
   // Project-scoped SSH host keys: the keys awaiting a decision, and the
@@ -1090,27 +1607,43 @@ function handleApi(req, res, url) {
       return json(res, 404, { error: `unknown project ${project}` })
     }
     if (req.method === 'GET') {
-      return json(res, 200, paged(url, hostkeys
-        .filter((k) => k.project === project && k.status !== 'approved')
-        .map(({ project: _c, ...pub }) => pub)))
+      return json(
+        res,
+        200,
+        paged(
+          url,
+          hostkeys
+            .filter((k) => k.project === project && k.status !== 'approved')
+            .map(({ project: _c, ...pub }) => pub),
+        ),
+      )
     }
     return json(res, 405, { error: 'method not allowed' })
   }
 
-  const hostkeyDecision = p.match(/^\/api\/v1\/projects\/([^/]+)\/hosts\/([^/]+)$/)
+  const hostkeyDecision = p.match(
+    /^\/api\/v1\/projects\/([^/]+)\/hosts\/([^/]+)$/,
+  )
   if (hostkeyDecision) {
     const project = decodeURIComponent(hostkeyDecision[1])
     if (!projectExists(project)) {
       return json(res, 404, { error: `unknown project ${project}` })
     }
     if (req.method === 'PATCH') {
-      return patchHostKeys(req, res, project, decodeURIComponent(hostkeyDecision[2]))
+      return patchHostKeys(
+        req,
+        res,
+        project,
+        decodeURIComponent(hostkeyDecision[2]),
+      )
     }
     return json(res, 405, { error: 'method not allowed' })
   }
 
   // Project-scoped SSH private keys: list, store, delete.
-  const sshKey = p.match(/^\/api\/v1\/projects\/([^/]+)\/ssh-keys(?:\/([^/]+))?$/)
+  const sshKey = p.match(
+    /^\/api\/v1\/projects\/([^/]+)\/ssh-keys(?:\/([^/]+))?$/,
+  )
   if (sshKey) {
     const project = decodeURIComponent(sshKey[1])
     const keyName = sshKey[2] ? decodeURIComponent(sshKey[2]) : null
@@ -1120,19 +1653,34 @@ function handleApi(req, res, url) {
     const bucket = project
     const stored = sshKeys.get(bucket) || []
     if (req.method === 'GET' && !keyName) {
-      return json(res, 200, paged(url, stored.map(({ name, fingerprint }) => ({ name, fingerprint }))))
+      return json(
+        res,
+        200,
+        paged(
+          url,
+          stored.map(({ name, fingerprint }) => ({ name, fingerprint })),
+        ),
+      )
     }
     if (req.method === 'POST' && !keyName) {
       return readJSON(req, res, (body) => {
         const name = typeof body.name === 'string' ? body.name.trim() : ''
-        const material = typeof body.private_key === 'string' ? body.private_key : ''
-        const passphrase = typeof body.passphrase === 'string' ? body.passphrase : ''
-        if (!name || !material) return json(res, 400, { error: 'name and private_key are required' })
+        const material =
+          typeof body.private_key === 'string' ? body.private_key : ''
+        const passphrase =
+          typeof body.passphrase === 'string' ? body.passphrase : ''
+        if (!name || !material)
+          return json(res, 400, { error: 'name and private_key are required' })
         if (stored.some((k) => k.name === name)) {
           return json(res, 409, { error: `key "${name}" already exists` })
         }
         if (!sshKeys.has(bucket)) sshKeys.set(bucket, [])
-        const rec = { name, private_key: material, passphrase, fingerprint: mockFingerprint(material) }
+        const rec = {
+          name,
+          private_key: material,
+          passphrase,
+          fingerprint: mockFingerprint(material),
+        }
         sshKeys.get(bucket).push(rec)
         return json(res, 201, { name, fingerprint: rec.fingerprint })
       })
@@ -1140,7 +1688,8 @@ function handleApi(req, res, url) {
     if (req.method === 'DELETE' && keyName) {
       const list = sshKeys.get(bucket)
       const idx = list ? list.findIndex((k) => k.name === keyName) : -1
-      if (idx === -1) return json(res, 404, { error: `key "${keyName}" not found` })
+      if (idx === -1)
+        return json(res, 404, { error: `key "${keyName}" not found` })
       list.splice(idx, 1)
       res.writeHead(204)
       return res.end()
@@ -1154,8 +1703,11 @@ function handleApi(req, res, url) {
   if (p === `${V1}/tokens` || tokenDel) {
     if (p === `${V1}/tokens` && req.method === 'GET') {
       const mine = [...tokens.values()]
-        .filter((t) => t.owner === me.username
-          && (!t.expires_at || Date.now() < new Date(t.expires_at).getTime()))
+        .filter(
+          (t) =>
+            t.owner === me.username &&
+            (!t.expires_at || Date.now() < new Date(t.expires_at).getTime()),
+        )
         .sort((a, b) => a.name.localeCompare(b.name))
       return json(res, 200, paged(url, mine.map(publicToken)))
     }
@@ -1163,18 +1715,22 @@ function handleApi(req, res, url) {
       return readJSON(req, res, (body) => {
         const name = typeof body.name === 'string' ? body.name.trim() : ''
         if (!name) return json(res, 400, { error: 'name is required' })
-        const dup = [...tokens.values()].some((t) =>
-          t.owner === me.username && t.name === name,
+        const dup = [...tokens.values()].some(
+          (t) => t.owner === me.username && t.name === name,
         )
-        if (dup) return json(res, 409, { error: `token "${name}" already exists` })
+        if (dup)
+          return json(res, 409, { error: `token "${name}" already exists` })
         const raw = TOKEN_PREFIX + randomBytes(32).toString('hex')
         const rec = {
-          name, owner: me.username,
+          name,
+          owner: me.username,
           prefix: raw.slice(0, TOKEN_PREFIX.length + 8),
-          created_at: new Date().toISOString(), last_used_at: null,
+          created_at: new Date().toISOString(),
+          last_used_at: null,
         }
         const ttl = Number(body.ttl_hours) || 0
-        if (ttl > 0) rec.expires_at = new Date(Date.now() + ttl * HOUR).toISOString()
+        if (ttl > 0)
+          rec.expires_at = new Date(Date.now() + ttl * HOUR).toISOString()
         tokens.set(raw, rec)
         return json(res, 201, { raw, token: publicToken(rec) })
       })
@@ -1202,7 +1758,11 @@ function handleApi(req, res, url) {
     }
 
     if (req.method === 'GET' && resource === 'hosts') {
-      return json(res, 200, paged(url, withLastRuns(project, HOSTS[project] || [])))
+      return json(
+        res,
+        200,
+        paged(url, withLastRuns(project, HOSTS[project] || [])),
+      )
     }
     if (req.method === 'GET' && resource === 'playbooks') {
       return json(res, 200, paged(url, PLAYBOOKS[project] || []))
@@ -1210,7 +1770,6 @@ function handleApi(req, res, url) {
     if (req.method === 'POST' && resource === 'hook') {
       return json(res, 200, { status: 'ok' })
     }
-
   }
 
   return json(res, 404, { error: `unknown API route ${p}` })
@@ -1243,7 +1802,9 @@ async function serveStatic(req, res, url) {
   }
   try {
     const data = await readFile(file)
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' })
+    res.writeHead(200, {
+      'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream',
+    })
     res.end(data)
   } catch {
     res.writeHead(404)
@@ -1260,9 +1821,13 @@ createServer((req, res) => {
   // a request that looks like an old API route.
   if (url.pathname.startsWith('/api/')) {
     res.writeHead(404, { 'Content-Type': 'application/json' })
-    return res.end(JSON.stringify({ error: `unknown API route ${url.pathname}` }))
+    return res.end(
+      JSON.stringify({ error: `unknown API route ${url.pathname}` }),
+    )
   }
   return serveStatic(req, res, url)
 }).listen(PORT, '127.0.0.1', () => {
-  console.log(`mock strangle server on http://127.0.0.1:${PORT} (serving ${dist})`)
+  console.log(
+    `mock strangle server on http://127.0.0.1:${PORT} (serving ${dist})`,
+  )
 })

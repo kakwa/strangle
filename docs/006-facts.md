@@ -4,7 +4,7 @@ Strangle stores the latest `ansible_facts` blob for each host record. A run that
 
 Facts follow the host identity: project, host name, playbook and inventory. The same hostname seen by different playbooks or inventories can have separate snapshots.
 
-View them in the UI under the host's *Ansible Facts* tab, or in the host record returned by `GET /api/v1/projects/{project}/hosts` and host detail endpoints. There is no dedicated facts endpoint. Secret values in facts are masked like other output.
+View them in the UI under the host's _Ansible Facts_ tab, or in the host record returned by `GET /api/v1/projects/{project}/hosts` and host detail endpoints. There is no dedicated facts endpoint. Secret values in facts are masked like other output.
 
 ## Cross-host facts: `external_facts`
 
@@ -23,8 +23,7 @@ When it is on, the worker collects the stored facts of every host of the project
 external_fact:
   host1:
     monitoring_url: http://stuff.local
-  host2:
-    ...
+  host2: ...
 ```
 
 The playbook then reads `{{ external_fact.host1.monitoring_url }}` (or `external_fact[host1]['monitoring_url']`) — for example, to wire monitoring targets gathered on one node into a play that runs on the others.

@@ -2,13 +2,13 @@
 
 Every error the strangle API answers with is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem document, serialized as JSON with the media type `application/problem+json`. The document carries:
 
-| Field | Meaning |
-|---|---|
-| `type` | A URI reference identifying the condition. Strangle's type URLs point at the section of this page that describes the condition, so a client can de-reference any error it receives. |
-| `title` | A short, human-readable summary of the condition. |
-| `status` | The HTTP status code of the response. |
-| `detail` | A human-readable explanation specific to this occurrence. |
-| `instance` | The URL of the request that triggered the error (set by the server). |
+| Field      | Meaning                                                                                                                                                                             |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`     | A URI reference identifying the condition. Strangle's type URLs point at the section of this page that describes the condition, so a client can de-reference any error it receives. |
+| `title`    | A short, human-readable summary of the condition.                                                                                                                                   |
+| `status`   | The HTTP status code of the response.                                                                                                                                               |
+| `detail`   | A human-readable explanation specific to this occurrence.                                                                                                                           |
+| `instance` | The URL of the request that triggered the error (set by the server).                                                                                                                |
 
 `type` is stable and machine-readable; match on it. `detail` describes the occurrence and is free to change.
 

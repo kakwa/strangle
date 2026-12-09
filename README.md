@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/kakwa/strangle/actions/workflows/ci.yml/badge.svg)](https://github.com/kakwa/strangle/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/kakwa/strangle/branch/main/graph/badge.svg)](https://codecov.io/gh/kakwa/strangle)
-<img src="ui/public/assets/strangle_logo.svg" alt="Strangle logo" width="160" align="right" /> 
+<img src="ui/public/assets/strangle_logo.svg" alt="Strangle logo" width="160" align="right" />
 
 Strangle is an Ansible control server that keeps your infrastructure in sync with your playbooks.
 
@@ -26,6 +26,7 @@ sudo apt install \
 ### Build
 
 Compiling `./bin/strangle-server`:
+
 ```sh
 make build
 ```
@@ -49,7 +50,7 @@ playbooks:
   - name: base
     playbook: ./site.yml
     inventory: ./inventory.yml
-    schedule: "@every 30m"
+    schedule: '@every 30m'
     options:
       user: deploy
       become: true
@@ -126,9 +127,9 @@ role. Roles are mapped from a Keycloak claim (`roles`) via
 
 | Service                               | Login                                        | Notes                                                                                      |
 | ------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Strangle UI                           | *(none, auth disabled)*                      | with `tests/server.yml`; use `tests/server-oauth.yml` for Keycloak login                   |
+| Strangle UI                           | _(none, auth disabled)_                      | with `tests/server.yml`; use `tests/server-oauth.yml` for Keycloak login                   |
 | Vault (dev)                           | token `root`                                 | AppRole credentials printed by `make start-deps`                                           |
-| PostgreSQL                            | `postgres` / *(no password, trust auth)*     | `postgres://postgres@127.0.0.1:5432/strangle`                                              |
+| PostgreSQL                            | `postgres` / _(no password, trust auth)_     | `postgres://postgres@127.0.0.1:5432/strangle`                                              |
 | LDAP                                  | admin `cn=admin,dc=example,dc=com` / `admin` | service user `uid=strangle,ou=people,dc=example,dc=com` / `strangle`                       |
 | Keycloak (admin)                      | `admin` / `admin`                            | <http://127.0.0.1:10443> (console)                                                         |
 | Keycloak (test users)                 | see table above (password = username)        | OIDC users mapped to Strangle roles (`oauth` realm, client `strangle` / `strangle-secret`) |
@@ -139,4 +140,4 @@ For details, see [tests/README.md](tests/README.md) and [docker-compose/README.m
 ## Documentation
 
 - User & operator docs: [docs/](docs/README.md)
-- Internal/architecture docs: [docs/internal/001-architecture.md](docs/internal/001-architecture.md) (see also [code layout](docs/internal/002-code-layout.md) and [DB schema](docs/internal/003-database-schema.md))
+- Architecture docs: [docs/developpement/001-architecture.md](docs/developpement/001-architecture.md) (see also [code layout](docs/developpement/002-code-layout.md) and [DB schema](docs/developpement/003-database-schema.md))

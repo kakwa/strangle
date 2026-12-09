@@ -26,7 +26,15 @@ import { StatusBadge } from './StatusBadge'
 // when the initial playbook has no runs we probe the other playbooks once and
 // switch to the first one that has runs for this host. Per-task results live on
 // the run detail screen linked from each row.
-export function HostDetail({ host, record, project, playbooks, runHref, onBack, initialPlaybook = '' }) {
+export function HostDetail({
+  host,
+  record,
+  project,
+  playbooks,
+  runHref,
+  onBack,
+  initialPlaybook = '',
+}) {
   const [playbook, setPlaybook] = useState(initialPlaybook || '')
   const [runs, setRuns] = useState([])
   const [error, setError] = useState(null)
@@ -56,10 +64,21 @@ export function HostDetail({ host, record, project, playbooks, runHref, onBack, 
         playbookHostPath(project, playbook, host, 'runs'),
       )
       setNotice(`Run #${result.run_id} queued on ${host}`)
-      setRuns((current) => [{
-        run_id: result.run_id, host, playbook, started_at: new Date().toISOString(),
-        status: 'queued', ok: 0, changed: 0, failed: 0, unreachable: 0, skipped: 0,
-      }, ...current])
+      setRuns((current) => [
+        {
+          run_id: result.run_id,
+          host,
+          playbook,
+          started_at: new Date().toISOString(),
+          status: 'queued',
+          ok: 0,
+          changed: 0,
+          failed: 0,
+          unreachable: 0,
+          skipped: 0,
+        },
+        ...current,
+      ])
       setRefreshKey((n) => n + 1)
     } catch (err) {
       setActionError(err.message)
@@ -84,9 +103,8 @@ export function HostDetail({ host, record, project, playbooks, runHref, onBack, 
     setError(null)
     if (!project || !playbook) return undefined
     let active = true
-    const hasRuns = (name) => Boolean(
-      record?.last_runs?.[name] || record?.last_run?.playbook === name,
-    )
+    const hasRuns = (name) =>
+      Boolean(record?.last_runs?.[name] || record?.last_run?.playbook === name)
     const refresh = async () => {
       try {
         const res = await fetch(
@@ -95,7 +113,12 @@ export function HostDetail({ host, record, project, playbooks, runHref, onBack, 
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = asArray(await readJSON(res))
         if (!active) return
-        if (data.length === 0 && !manualPlaybook && !autoChecked && options.length > 1) {
+        if (
+          data.length === 0 &&
+          !manualPlaybook &&
+          !autoChecked &&
+          options.length > 1
+        ) {
           let found = ''
           for (const name of options) {
             if (name === playbook) continue
@@ -119,13 +142,25 @@ export function HostDetail({ host, record, project, playbooks, runHref, onBack, 
       }
     }
     refresh()
-    return () => { active = false }
-  }, [project, playbook, host, manualPlaybook, autoChecked, optionsKey, refreshKey])
+    return () => {
+      active = false
+    }
+  }, [
+    project,
+    playbook,
+    host,
+    manualPlaybook,
+    autoChecked,
+    optionsKey,
+    refreshKey,
+  ])
 
   const facts = parseFacts(record?.facts)
-  const factsEmpty = facts === null
-    || (typeof facts === 'object' && Object.keys(facts).length === 0)
-  const factsCode = typeof facts === 'string' ? facts : JSON.stringify(facts, null, 2)
+  const factsEmpty =
+    facts === null ||
+    (typeof facts === 'object' && Object.keys(facts).length === 0)
+  const factsCode =
+    typeof facts === 'string' ? facts : JSON.stringify(facts, null, 2)
 
   return (
     <Stack gap="md" h="100%" style={{ minHeight: 0 }}>
@@ -133,15 +168,24 @@ export function HostDetail({ host, record, project, playbooks, runHref, onBack, 
         <Group justify="space-between">
           <Group gap="sm" align="center">
             <Text fw="bold">{host}</Text>
-            <Text size="xs" c="dimmed">{project}</Text>
+            <Text size="xs" c="dimmed">
+              {project}
+            </Text>
             {runs[0] && (
               <>
                 <StatusBadge status={runs[0].status} />
-                <Text size="xs" c="dimmed">last run {fmtAgo(runs[0].started_at)}</Text>
+                <Text size="xs" c="dimmed">
+                  last run {fmtAgo(runs[0].started_at)}
+                </Text>
               </>
             )}
           </Group>
-          <Text size="sm" c="dimmed" onClick={onBack} style={{ cursor: 'pointer' }}>
+          <Text
+            size="sm"
+            c="dimmed"
+            onClick={onBack}
+            style={{ cursor: 'pointer' }}
+          >
             ← back to hosts
           </Text>
         </Group>
@@ -151,7 +195,12 @@ export function HostDetail({ host, record, project, playbooks, runHref, onBack, 
         defaultValue="runs"
         variant="outline"
         radius="md"
-        style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+        }}
       >
         <Tabs.List>
           <Tabs.Tab value="runs">Playbook Runs</Tabs.Tab>
@@ -186,11 +235,21 @@ export function HostDetail({ host, record, project, playbooks, runHref, onBack, 
                 Run on this host
               </Button>
             </Group>
-            {error && <Alert color="red" mb="sm" title="Could not load runs">{error}</Alert>}
-            {actionError && (
-              <Alert color="red" mb="sm" title="Could not trigger run">{actionError}</Alert>
+            {error && (
+              <Alert color="red" mb="sm" title="Could not load runs">
+                {error}
+              </Alert>
             )}
-            {notice && <Alert color="teal" mb="sm" title="Run queued">{notice}</Alert>}
+            {actionError && (
+              <Alert color="red" mb="sm" title="Could not trigger run">
+                {actionError}
+              </Alert>
+            )}
+            {notice && (
+              <Alert color="teal" mb="sm" title="Run queued">
+                {notice}
+              </Alert>
+            )}
             <Table>
               <Table.Thead>
                 <Table.Tr>
@@ -219,14 +278,26 @@ export function HostDetail({ host, record, project, playbooks, runHref, onBack, 
                       </Text>
                     </Table.Td>
                     <Table.Td>{fmtTime(r.started_at)}</Table.Td>
-                    <Table.Td><StatusBadge status={r.status} /></Table.Td>
+                    <Table.Td>
+                      <StatusBadge status={r.status} />
+                    </Table.Td>
                     <Table.Td>{r.ok}</Table.Td>
                     <Table.Td>{r.changed}</Table.Td>
                     <Table.Td>
-                      <Text component="span" c={r.failed > 0 ? 'red' : 'inherit'}>{r.failed}</Text>
+                      <Text
+                        component="span"
+                        c={r.failed > 0 ? 'red' : 'inherit'}
+                      >
+                        {r.failed}
+                      </Text>
                     </Table.Td>
                     <Table.Td>
-                      <Text component="span" c={r.unreachable > 0 ? 'orange' : 'inherit'}>{r.unreachable}</Text>
+                      <Text
+                        component="span"
+                        c={r.unreachable > 0 ? 'orange' : 'inherit'}
+                      >
+                        {r.unreachable}
+                      </Text>
                     </Table.Td>
                     <Table.Td>{r.skipped}</Table.Td>
                   </Table.Tr>
@@ -248,11 +319,20 @@ export function HostDetail({ host, record, project, playbooks, runHref, onBack, 
         <Tabs.Panel value="facts" pt="md" style={{ flex: 1, minHeight: 0 }}>
           <Card
             withBorder
-            style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' }}
+            style={{
+              height: '100%',
+              minHeight: 0,
+              display: 'flex',
+              flexDirection: 'column',
+            }}
           >
-            {!factsEmpty
-              ? <CodeView code={factsCode} language="json" />
-              : <Text size="sm" c="dimmed">No Ansible facts recorded for this host</Text>}
+            {!factsEmpty ? (
+              <CodeView code={factsCode} language="json" />
+            ) : (
+              <Text size="sm" c="dimmed">
+                No Ansible facts recorded for this host
+              </Text>
+            )}
           </Card>
         </Tabs.Panel>
       </Tabs>
@@ -260,12 +340,23 @@ export function HostDetail({ host, record, project, playbooks, runHref, onBack, 
   )
 }
 
-export function HostDetailRoute({ hosts, project, playbooks, runHref, loading, onBack }) {
+export function HostDetailRoute({
+  hosts,
+  project,
+  playbooks,
+  runHref,
+  loading,
+  onBack,
+}) {
   const { host } = useParams()
   const [params] = useSearchParams()
   const initialPlaybook = params.get('playbook') || ''
   if (loading) {
-    return <Center py="xl"><Loader /></Center>
+    return (
+      <Center py="xl">
+        <Loader />
+      </Center>
+    )
   }
   const record = hosts.find((h) => h.name === host)
   if (!record) {

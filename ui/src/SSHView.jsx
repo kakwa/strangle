@@ -32,7 +32,12 @@ export function SSHView({ project }) {
         defaultValue="keys"
         variant="outline"
         radius="md"
-        style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+        }}
       >
         <Tabs.List>
           <Tabs.Tab value="keys">SSH keys</Tabs.Tab>
@@ -79,7 +84,9 @@ function SSHKeysTab({ project }) {
       }
     }
     load()
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [project, refresh])
 
   const create = async (event) => {
@@ -126,8 +133,14 @@ function SSHKeysTab({ project }) {
   return (
     <Stack gap="md">
       <Card withBorder>
-        <Title order={5} mb="sm">Stored keys</Title>
-        {error && <Alert color="red" title="API unavailable">{error}</Alert>}
+        <Title order={5} mb="sm">
+          Stored keys
+        </Title>
+        {error && (
+          <Alert color="red" title="API unavailable">
+            {error}
+          </Alert>
+        )}
         <Table mt={error ? 'sm' : undefined}>
           <Table.Thead>
             <Table.Tr>
@@ -140,29 +153,36 @@ function SSHKeysTab({ project }) {
             {keys === null && (
               <Table.Tr>
                 <Table.Td colSpan={3}>
-                  <Center py="md"><Loader size="sm" /></Center>
+                  <Center py="md">
+                    <Loader size="sm" />
+                  </Center>
                 </Table.Td>
               </Table.Tr>
             )}
-            {keys !== null && keys.map((key) => (
-              <Table.Tr key={key.name}>
-                <Table.Td><Code>{key.name}</Code></Table.Td>
-                <Table.Td>
-                  <Text size="xs" ff="monospace">{key.fingerprint || '—'}</Text>
-                </Table.Td>
-                <Table.Td>
-                  <Button
-                    size="xs"
-                    color="red"
-                    variant="light"
-                    loading={busy === key.name}
-                    onClick={() => remove(key.name)}
-                  >
-                    Delete
-                  </Button>
-                </Table.Td>
-              </Table.Tr>
-            ))}
+            {keys !== null &&
+              keys.map((key) => (
+                <Table.Tr key={key.name}>
+                  <Table.Td>
+                    <Code>{key.name}</Code>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="xs" ff="monospace">
+                      {key.fingerprint || '—'}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Button
+                      size="xs"
+                      color="red"
+                      variant="light"
+                      loading={busy === key.name}
+                      onClick={() => remove(key.name)}
+                    >
+                      Delete
+                    </Button>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
             {keys !== null && keys.length === 0 && !error && (
               <Table.Tr>
                 <Table.Td colSpan={3}>
@@ -174,10 +194,16 @@ function SSHKeysTab({ project }) {
         </Table>
       </Card>
       <Card withBorder>
-        <Title order={5} mb="sm">Store a key</Title>
+        <Title order={5} mb="sm">
+          Store a key
+        </Title>
         <form onSubmit={create}>
           <Stack gap="sm">
-            {formError && <Alert color="red" title="Could not store or delete the key">{formError}</Alert>}
+            {formError && (
+              <Alert color="red" title="Could not store or delete the key">
+                {formError}
+              </Alert>
+            )}
             <Group align="flex-end" gap="md" wrap="wrap">
               <Input
                 aria-label="Key name"
@@ -210,7 +236,11 @@ function SSHKeysTab({ project }) {
               ff="monospace"
             />
             <Group>
-              <Button type="submit" loading={busy === 'create'} disabled={!name.trim() || !material.trim()}>
+              <Button
+                type="submit"
+                loading={busy === 'create'}
+                disabled={!name.trim() || !material.trim()}
+              >
                 Store key
               </Button>
             </Group>
@@ -250,7 +280,9 @@ function HostKeysTab({ project }) {
       }
     }
     load()
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [project, refresh])
 
   const decide = async (status, key) => {
@@ -259,7 +291,11 @@ function HostKeysTab({ project }) {
     try {
       const patch = [{ op: 'replace', path: '/status', value: status }]
       if (status === 'approved' && key.fingerprint) {
-        patch.push({ op: 'replace', path: '/fingerprint', value: key.fingerprint })
+        patch.push({
+          op: 'replace',
+          path: '/fingerprint',
+          value: key.fingerprint,
+        })
       }
       const res = await fetch(
         projectPath(project, `hosts/${encodeURIComponent(key.host)}`),
@@ -282,14 +318,26 @@ function HostKeysTab({ project }) {
     <Card withBorder>
       <Group gap="sm" align="center" mb="xs">
         <Title order={5}>Awaiting a decision</Title>
-        {keys !== null && keys.length > 0 && <Badge color="orange" variant="light">{keys.length}</Badge>}
+        {keys !== null && keys.length > 0 && (
+          <Badge color="orange" variant="light">
+            {keys.length}
+          </Badge>
+        )}
       </Group>
       <Text size="xs" c="dimmed" mb="sm">
         Unknown or changed SSH host keys are held here until you approve or
         reject them for this project.
       </Text>
-      {error && <Alert color="red" title="API unavailable">{error}</Alert>}
-      {actionError && <Alert color="red" title="Could not update the host key">{actionError}</Alert>}
+      {error && (
+        <Alert color="red" title="API unavailable">
+          {error}
+        </Alert>
+      )}
+      {actionError && (
+        <Alert color="red" title="Could not update the host key">
+          {actionError}
+        </Alert>
+      )}
       <Table mt="sm">
         <Table.Thead>
           <Table.Tr>
@@ -304,49 +352,61 @@ function HostKeysTab({ project }) {
           {keys === null && (
             <Table.Tr>
               <Table.Td colSpan={5}>
-                <Center py="md"><Loader size="sm" /></Center>
+                <Center py="md">
+                  <Loader size="sm" />
+                </Center>
               </Table.Td>
             </Table.Tr>
           )}
-          {keys !== null && keys.map((key) => (
-            <Table.Tr key={key.host}>
-              <Table.Td>{key.host}</Table.Td>
-              <Table.Td>
-                <Stack gap={2}>
-                  <Text size="xs" ff="monospace">{key.fingerprint}</Text>
-                  {key.public_key && (
-                    <Text size="xs" c="dimmed" ff="monospace" style={{ wordBreak: 'break-all' }}>
-                      {key.public_key.trim()}
+          {keys !== null &&
+            keys.map((key) => (
+              <Table.Tr key={key.host}>
+                <Table.Td>{key.host}</Table.Td>
+                <Table.Td>
+                  <Stack gap={2}>
+                    <Text size="xs" ff="monospace">
+                      {key.fingerprint}
                     </Text>
-                  )}
-                </Stack>
-              </Table.Td>
-              <Table.Td>{fmtTime(key.first_seen)}</Table.Td>
-              <Table.Td><StatusBadge status={key.status || 'pending'} /></Table.Td>
-              <Table.Td>
-                <Group gap="xs" wrap="nowrap">
-                  <Button
-                    size="xs"
-                    color="green"
-                    variant="light"
-                    loading={busy === `approved|${key.host}`}
-                    onClick={() => decide('approved', key)}
-                  >
-                    Approve
-                  </Button>
-                  <Button
-                    size="xs"
-                    color="red"
-                    variant="light"
-                    loading={busy === `rejected|${key.host}`}
-                    onClick={() => decide('rejected', key)}
-                  >
-                    Reject
-                  </Button>
-                </Group>
-              </Table.Td>
-            </Table.Tr>
-          ))}
+                    {key.public_key && (
+                      <Text
+                        size="xs"
+                        c="dimmed"
+                        ff="monospace"
+                        style={{ wordBreak: 'break-all' }}
+                      >
+                        {key.public_key.trim()}
+                      </Text>
+                    )}
+                  </Stack>
+                </Table.Td>
+                <Table.Td>{fmtTime(key.first_seen)}</Table.Td>
+                <Table.Td>
+                  <StatusBadge status={key.status || 'pending'} />
+                </Table.Td>
+                <Table.Td>
+                  <Group gap="xs" wrap="nowrap">
+                    <Button
+                      size="xs"
+                      color="green"
+                      variant="light"
+                      loading={busy === `approved|${key.host}`}
+                      onClick={() => decide('approved', key)}
+                    >
+                      Approve
+                    </Button>
+                    <Button
+                      size="xs"
+                      color="red"
+                      variant="light"
+                      loading={busy === `rejected|${key.host}`}
+                      onClick={() => decide('rejected', key)}
+                    >
+                      Reject
+                    </Button>
+                  </Group>
+                </Table.Td>
+              </Table.Tr>
+            ))}
           {keys !== null && keys.length === 0 && !error && (
             <Table.Tr>
               <Table.Td colSpan={5}>

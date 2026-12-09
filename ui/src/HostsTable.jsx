@@ -17,20 +17,37 @@ import { InfiniteScrollSentinel } from './InfiniteScrollSentinel'
 import { fmtAgo } from './format'
 
 export function HostsTable({
-  hosts, playbooks, playbook, onPlaybookChange, onHost,
-  group, onGroupChange, groupOptions,
-  match, onMatchChange, loadMore, hasMore, loading, loadingMore, listError, onRefresh,
+  hosts,
+  playbooks,
+  playbook,
+  onPlaybookChange,
+  onHost,
+  group,
+  onGroupChange,
+  groupOptions,
+  match,
+  onMatchChange,
+  loadMore,
+  hasMore,
+  loading,
+  loadingMore,
+  listError,
+  onRefresh,
 }) {
   const [search, setSearch] = useState(match)
 
-  useEffect(() => { setSearch(match) }, [match])
+  useEffect(() => {
+    setSearch(match)
+  }, [match])
   const options = playbooks.map((pb) => pb.name).filter(Boolean)
   const optionsKey = options.join('\u0000')
   // last_runs ships with each host, so selecting a playbook no longer needs
   // one run-history request per row.
-  const visible = hosts.filter((h) => !playbook || Boolean(
-    h.last_runs?.[playbook] || h.last_run?.playbook === playbook,
-  ))
+  const visible = hosts.filter(
+    (h) =>
+      !playbook ||
+      Boolean(h.last_runs?.[playbook] || h.last_run?.playbook === playbook),
+  )
 
   // Auto-select the first playbook when none (or an unknown one) is active.
   // The callback prop is recreated on every parent render, so this effect can
@@ -50,7 +67,12 @@ export function HostsTable({
     <Card withBorder style={{ overflow: 'visible' }}>
       <Group justify="space-between" mb="md" wrap="wrap">
         <Group gap="xs" align="center" wrap="wrap">
-          <Text component="label" htmlFor="hosts-playbook-select" size="sm" fw={500}>
+          <Text
+            component="label"
+            htmlFor="hosts-playbook-select"
+            size="sm"
+            fw={500}
+          >
             Playbook
           </Text>
           <NativeSelect
@@ -101,7 +123,11 @@ export function HostsTable({
           style={{ width: 220 }}
         />
       </Group>
-      {listError && <Alert color="red" mb="sm" title="Could not load hosts">{listError}</Alert>}
+      {listError && (
+        <Alert color="red" mb="sm" title="Could not load hosts">
+          {listError}
+        </Alert>
+      )}
       <Table>
         <Table.Thead>
           <Table.Tr>
@@ -115,7 +141,11 @@ export function HostsTable({
         </Table.Thead>
         <Table.Tbody>
           {visible.map((h) => (
-            <Table.Tr key={h.name} onClick={() => onHost(h.name)} style={{ cursor: 'pointer' }}>
+            <Table.Tr
+              key={h.name}
+              onClick={() => onHost(h.name)}
+              style={{ cursor: 'pointer' }}
+            >
               <Table.Td>
                 <Text fw="bold">{h.name}</Text>
               </Table.Td>
@@ -123,31 +153,37 @@ export function HostsTable({
               <Table.Td>
                 <Group gap={4} wrap="wrap">
                   {(h.groups || []).map((g) => (
-                    <Badge key={g} size="xs" variant="subtle">{g}</Badge>
+                    <Badge key={g} size="xs" variant="subtle">
+                      {g}
+                    </Badge>
                   ))}
                 </Group>
               </Table.Td>
-              <Table.Td><StatusBadge status={h.last_status} /></Table.Td>
+              <Table.Td>
+                <StatusBadge status={h.last_status} />
+              </Table.Td>
               <Table.Td>
                 {fmtAgo(
-                  (playbook ? h.last_runs?.[playbook] : null)?.started_at
-                    || h.last_run?.started_at
-                    || h.last_run_at,
+                  (playbook ? h.last_runs?.[playbook] : null)?.started_at ||
+                    h.last_run?.started_at ||
+                    h.last_run_at,
                 )}
               </Table.Td>
-              <Table.Td>{h.last_change_at ? fmtAgo(h.last_change_at) : '—'}</Table.Td>
+              <Table.Td>
+                {h.last_change_at ? fmtAgo(h.last_change_at) : '—'}
+              </Table.Td>
             </Table.Tr>
           ))}
           {visible.length === 0 && (
             <Table.Tr>
               <Table.Td colSpan={6}>
                 {loading
-                ? 'Loading hosts…'
-                : options.length === 0
-                  ? 'No playbooks configured for this project'
-                  : search.trim()
-                    ? `No hosts matching “${search.trim()}”`
-                    : `No hosts have runs in ${playbook || 'this playbook'} yet`}
+                  ? 'Loading hosts…'
+                  : options.length === 0
+                    ? 'No playbooks configured for this project'
+                    : search.trim()
+                      ? `No hosts matching “${search.trim()}”`
+                      : `No hosts have runs in ${playbook || 'this playbook'} yet`}
               </Table.Td>
             </Table.Tr>
           )}

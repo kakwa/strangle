@@ -8,7 +8,9 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test:e2e": "node cypress/support/run-e2e.mjs"
+    "test:e2e": "node cypress/support/run-e2e.mjs",
+    "format": "prettier --write --config .prettierrc --ignore-path .prettierignore . ../README.md '../docs/**/*.md'",
+    "format:check": "prettier --check --config .prettierrc --ignore-path .prettierignore . ../README.md '../docs/**/*.md'"
   },
   "dependencies": {
     "@mantine/core": "^9.8.3",
@@ -25,6 +27,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "cypress": "^16.4.0",
     "nyc": "^18.0.0",
+    "prettier": "3.10.2",
     "vite": "^8.4.0",
     "vite-plugin-istanbul": "^9.0.1"
   },

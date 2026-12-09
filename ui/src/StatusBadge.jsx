@@ -15,7 +15,15 @@ export const STATUS_COLORS = {
 
 // Task statuses offered as quick filters on the run's task list. Statuses
 // outside this list still appear in the table, they just have no toggle.
-export const TASK_STATUSES = ['ok', 'changed', 'failed', 'unreachable', 'skipped', 'ignored', 'rescued']
+export const TASK_STATUSES = [
+  'ok',
+  'changed',
+  'failed',
+  'unreachable',
+  'skipped',
+  'ignored',
+  'rescued',
+]
 
 // All known statuses except skipped. Unknown statuses are added once the run's
 // tasks arrive so they are visible by default too.
@@ -28,7 +36,11 @@ export function defaultTaskStatuses(loadedStatuses = []) {
 
 export function StatusBadge({ status }) {
   const color = STATUS_COLORS[status] || 'gray'
-  return <Badge color={color} variant="light">{status || 'unknown'}</Badge>
+  return (
+    <Badge color={color} variant="light">
+      {status || 'unknown'}
+    </Badge>
+  )
 }
 
 // Run records expose a lifecycle state plus a success flag. Completed runs map
