@@ -64,5 +64,3 @@ func (s *Server) Hook(c *echo.Context) error {
 	}
 	return c.JSON(http.StatusOK, syncResponse{Project: project, Rev: rev, Changed: changed})
 }
-
-
