@@ -16,7 +16,6 @@ Start with the task you want to accomplish.
 - [004. Secrets](./004-secrets.md) — declaring, storing, masking, rotating.
 - [005. Vault secrets](./005-secrets-vault.md) — Vault/OpenBao KV v2 backend.
 - [006. Facts](./006-facts.md) — stored per-host facts, cross-host `external_facts` and limitations.
-- [007. Encryption at rest](./007-encryption-at-rest.md) — symmetric encryption of stored secrets and SSH keys.
 - [999. API error model](./999-problems.md) — RFC 9457 problem documents and their type URLs.
 
 ## Developer documentation
