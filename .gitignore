@@ -81,3 +81,14 @@ api/docs/swagger*
 # Generated database schema diagram (scripts/gen-dbschema)
 strangle-dbschema.dot
 strangle-dbschema.svg
+
+# Docusaurus website
+website/node_modules/
+website/build/
+website/.docusaurus/
+website/.cache-loader/
+
+# Docusaurus website (lives under docs/website)
+docs/website/node_modules/
+docs/website/build/
+docs/website/.docusaurus/

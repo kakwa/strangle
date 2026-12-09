@@ -1,3 +1,9 @@
+---
+id: dev-api-pagination
+title: 'List responses and pagination'
+slug: /development/api-pagination
+---
+
 # 004. List responses and pagination
 
 All list endpoints use one envelope:

@@ -1,0 +1,36 @@
+:root {
+  --ifm-color-primary: #4b6b8b;
+  --ifm-color-primary-dark: #405c78;
+  --ifm-color-primary-darker: #3c566f;
+  --ifm-color-primary-darkest: #2f4457;
+  --ifm-color-primary-light: #567b9e;
+  --ifm-color-primary-lighter: #5d84a8;
+  --ifm-color-primary-lightest: #7499bd;
+  --ifm-code-font-size: 95%;
+}
+
+[data-theme='dark'] {
+  --ifm-color-primary: #7fa9cc;
+  --ifm-color-primary-dark: #6b9cc4;
+  --ifm-color-primary-darker: #6195bf;
+  --ifm-color-primary-darkest: #4b7ea8;
+  --ifm-color-primary-light: #93b6d5;
+  --ifm-color-primary-lighter: #9dbfdb;
+  --ifm-color-primary-lightest: #bbd4e8;
+}
+
+.heroBanner {
+  padding: 4rem 0;
+  text-align: center;
+}
+
+.heroLogo {
+  width: 180px;
+  margin-bottom: 1.5rem;
+}
+
+.heroSubtitle {
+  font-size: 1.2rem;
+  max-width: 720px;
+  margin: 0 auto 1.5rem;
+}

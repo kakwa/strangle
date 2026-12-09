@@ -1,3 +1,8 @@
+---
+id: projects
+title: 'Projects and playbooks'
+---
+
 # 002. Projects and playbooks
 
 Two files describe projects:
@@ -26,7 +31,7 @@ projects:
 
 Relative `path` and `private_key_file` values resolve against `project.yml`. Retention and cleanup blocks override only the limits/delay; the interval is process-wide.
 
-`project.yml` is authoritative: at startup, projects no longer listed are removed with their hosts, runs, secrets and keys. `ssh_keys` is described in [SSH](003-ssh.md#declaring-keys-in-projectyml).
+`project.yml` is authoritative: at startup, projects no longer listed are removed with their hosts, runs, secrets and keys. `ssh_keys` is described in [SSH](./003-ssh.md#declaring-keys-in-projectyml).
 
 ## `strangle.yml`
 
@@ -48,7 +53,7 @@ playbooks:
 
 `playbook` and `inventory` resolve against `working_dir` (default: project path). Playbook and secret names must match `[A-Za-z0-9._-]`. Jobs wait for their first cron tick; there is no startup run. `--diff` is always passed to Ansible.
 
-`external_facts` opts a job in for cross-host facts: the stored facts of every host of the project are injected as the `external_fact` variable, keyed by host name. See [Facts](006-facts.md#cross-host-facts-external_facts).
+`external_facts` opts a job in for cross-host facts: the stored facts of every host of the project are injected as the `external_fact` variable, keyed by host name. See [Facts](./006-facts.md#cross-host-facts-external_facts).
 
 ### Schedules
 
@@ -72,7 +77,7 @@ Project and job options merge field by field:
 | `connection`                                                              | Connection plugin; default `strangle_ssh`. |
 | `become`, `become_method`, `become_user`                                  | Privilege escalation.                      |
 | `become_password_file`, `connection_password_file`, `vault_password_file` | Password files.                            |
-| `ssh`                                                                     | SSH options; see [SSH](003-ssh.md).        |
+| `ssh`                                                                     | SSH options; see [SSH](./003-ssh.md).      |
 
 Passwords must come from files because the embedded interpreter cannot answer interactive prompts.
 
@@ -126,4 +131,4 @@ playbooks:
     secrets: [db_creds, api_token]
 ```
 
-The worker resolves values at run time as `{{ strangle_secrets.db_creds }}` and `{{ strangle_secrets.api_token }}`. A missing secret fails the run before any task starts. See [Secrets](004-secrets.md) and [Vault secrets](005-secrets-vault.md).
+The worker resolves values at run time as `{{ strangle_secrets.db_creds }}` and `{{ strangle_secrets.api_token }}`. A missing secret fails the run before any task starts. See [Secrets](./004-secrets.md) and [Vault secrets](./005-secrets-vault.md).

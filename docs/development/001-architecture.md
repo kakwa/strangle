@@ -1,3 +1,9 @@
+---
+id: dev-architecture
+title: 'Architecture'
+slug: /development/architecture
+---
+
 # 001. Architecture
 
 ## Process model

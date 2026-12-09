@@ -1,3 +1,9 @@
+---
+id: dev-code-layout
+title: 'Code layout'
+slug: /development/code-layout
+---
+
 # 002. Code layout
 
 Go uses an MVC-style split: `api` is HTTP, `controller` is application logic, `model` is persistence. UI assets are embedded in the server binary.
@@ -39,4 +45,4 @@ Responsibilities:
 - **`utils/cipher`** encrypts secret values and SSH key material at rest (AES-GCM, `strangle:`-prefixed); **`model`** applies it on read and write. The key is required in `server.yml`.
 - **`config`** loads and validates YAML and resolves relative paths.
 
-See [architecture](001-architecture.md), [database schema](003-database-schema.md) and [API pagination](004-api-pagination.md).
+See [architecture](./001-architecture.md), [database schema](./003-database-schema.md) and [API pagination](./004-api-pagination.md).

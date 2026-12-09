@@ -23,7 +23,7 @@ LINT := $(GO) tool golangci-lint
 VULN := $(GO) tool govulncheck
 GINKGO := $(GO) tool ginkgo
 
-.PHONY: all build run test coverage ui-coverage tidy vet lint vulncheck fmt ui ui-dev swag swag-check generate start-deps stop-deps
+.PHONY: all build run test coverage ui-coverage tidy vet lint vulncheck fmt ui ui-dev swag swag-check generate start-deps stop-deps public-doc server-public-doc
 
 all: build
 
@@ -121,3 +121,13 @@ ui:
 
 ui-dev:
 	cd ui && npm run dev
+
+# Build the public documentation site (Docusaurus) into docs/website/build.
+# Versioned docs are managed by `cd docs/website && npm run version -- <tag>`
+# (run by the docs workflow on tag publish) and committed under docs/website/versioned_*.
+public-doc:
+	cd docs/website && npm install && npm run build
+
+# Serve the built public documentation site locally.
+server-public-doc: public-doc
+	cd docs/website && npm run serve

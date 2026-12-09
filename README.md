@@ -140,4 +140,4 @@ For details, see [tests/README.md](tests/README.md) and [docker-compose/README.m
 ## Documentation
 
 - User & operator docs: [docs/](docs/README.md)
-- Architecture docs: [docs/developpement/001-architecture.md](docs/developpement/001-architecture.md) (see also [code layout](docs/developpement/002-code-layout.md) and [DB schema](docs/developpement/003-database-schema.md))
+- Architecture docs: [docs/development/001-architecture.md](docs/development/001-architecture.md) (see also [code layout](docs/development/002-code-layout.md) and [DB schema](docs/development/003-database-schema.md))

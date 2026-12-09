@@ -1,3 +1,8 @@
+---
+id: secrets
+title: 'Secrets'
+---
+
 # 004. Secrets
 
 A playbook declares secret names; the worker resolves them at run time and injects one `strangle_secrets` variable.
@@ -55,7 +60,7 @@ Names beginning with `__setting__`, `__metadata__` or `__old_values__` are reser
 
 ## Storage and masking
 
-Internal values are stored in the database, encrypted at rest (AES-GCM, always on) — see [Encryption at rest](007-encryption-at-rest.md). Vault secrets keep only their path.
+Internal values are stored in the database, encrypted at rest (AES-GCM, always on) — see [Encryption at rest](./007-encryption-at-rest.md). Vault secrets keep only their path.
 
 Secret values are replaced with `******` in task diffs, errors, facts and the 4 KiB failure tail before logging or storage. Structured values are masked leaf by leaf. Previous values in `__old_values__` are masked too. A manual secret keeps the last 10 previous values; a versioned secret keeps what its rotation setting allows.
 
@@ -92,4 +97,4 @@ Content-Type: application/json
 
 `204` = current; `200` = a newer version exists; `410` = retired. The ticker is optional. It has no role gate: any authenticated identity may tick, including the machine role that exists for exactly these service accounts. The UUID must belong to the named project.
 
-See the [rotation design](developpement/005-secret-rotation.md) for companion records and lifecycle details.
+See the [rotation design](./development/005-secret-rotation.md) for companion records and lifecycle details.

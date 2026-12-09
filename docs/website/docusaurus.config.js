@@ -1,0 +1,115 @@
+// @ts-check
+const { themes } = require('prism-react-renderer');
+
+/** @type {import('@docusaurus/types').Config} */
+const config = {
+  title: 'Strangle',
+  tagline: 'An Ansible control server that keeps your infrastructure in sync with your playbooks.',
+  favicon: 'img/favicon.svg',
+  url: 'https://kakwa.github.io',
+  baseUrl: '/strangle/',
+  organizationName: 'kakwa',
+  projectName: 'strangle',
+  trailingSlash: false,
+
+  onBrokenLinks: 'warn',
+  markdown: {
+    mermaid: true,
+    hooks: {
+      onBrokenMarkdownLinks: 'warn',
+    },
+  },
+  themes: ['@docusaurus/theme-mermaid'],
+
+  i18n: {
+    defaultLocale: 'en',
+    locales: ['en'],
+  },
+
+  presets: [
+    [
+      'classic',
+      /** @type {import('@docusaurus/preset-classic').Options} */ ({
+        docs: {
+          path: '..',
+          exclude: ['website/**'],
+          routeBasePath: 'docs',
+          sidebarPath: require.resolve('./sidebars.js'),
+          editUrl: 'https://github.com/kakwa/strangle/edit/main/docs/',
+          showLastUpdateTime: false,
+          // "next" is published from main; tagged releases become versioned docs.
+          includeCurrentVersion: true,
+        },
+        blog: false,
+        theme: {
+          customCss: require.resolve('./src/css/custom.css'),
+        },
+      }),
+    ],
+  ],
+
+  // Build-time, fully static full-text search (no server / third-party index).
+  plugins: [
+    [
+      'docusaurus-plugin-pagefind',
+      {
+        forceLanguage: 'en',
+      },
+    ],
+  ],
+
+  themeConfig:
+    /** @type {import('@docusaurus/preset-classic').ThemeConfig} */ ({
+      image: 'img/strangle_logo.svg',
+      navbar: {
+        title: 'Strangle',
+        logo: {
+          alt: 'Strangle logo',
+          src: 'img/strangle_logo.svg',
+        },
+        items: [
+          {
+            type: 'docSidebar',
+            sidebarId: 'docsSidebar',
+            position: 'left',
+            label: 'Documentation',
+          },
+          {
+            type: 'docsVersionDropdown',
+            position: 'right',
+          },
+          {
+            href: 'https://github.com/kakwa/strangle',
+            label: 'GitHub',
+            position: 'right',
+          },
+        ],
+      },
+      footer: {
+        style: 'dark',
+        links: [
+          {
+            title: 'Docs',
+            items: [
+              { label: 'User guides', to: '/docs/' },
+              { label: 'Development', to: '/docs/development/architecture' },
+            ],
+          },
+          {
+            title: 'More',
+            items: [
+              { label: 'GitHub', href: 'https://github.com/kakwa/strangle' },
+            ],
+          },
+        ],
+        copyright: `Copyright © ${new Date().getFullYear()} Strangle contributors. GPL-3.0-or-later.`,
+      },
+      prism: {
+        theme: themes.github,
+        darkTheme: themes.dracula,
+        additionalLanguages: ['bash', 'yaml', 'json', 'go', 'ini', 'hcl'],
+      },
+    }),
+};
+
+module.exports = config;

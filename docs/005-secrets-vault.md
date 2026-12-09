@@ -1,6 +1,11 @@
+---
+id: secrets-vault
+title: 'Vault secrets'
+---
+
 # 005. Vault secrets
 
-Vault-type secrets store only a KV v2 path in strangle. Values stay in Vault/OpenBao and are read on demand; strangle never writes to the store. This is separate from the Vault backend used to sign [SSH certificates](003-ssh.md#vault).
+Vault-type secrets store only a KV v2 path in strangle. Values stay in Vault/OpenBao and are read on demand; strangle never writes to the store. This is separate from the Vault backend used to sign [SSH certificates](./003-ssh.md#vault).
 
 ## Configure the server
 
@@ -50,6 +55,6 @@ Content-Type: application/json
 - Update changes the path; a vault secret accepts no `value`.
 - List and detail never return the value: detail answers with the path, so the API needs no Vault connection at all.
 
-The worker resolves values at run time and injects them as `strangle_secrets.<name>`. See [Secrets](004-secrets.md).
+The worker resolves values at run time and injects them as `strangle_secrets.<name>`. See [Secrets](./004-secrets.md).
 
-For local development, [`docker-compose/`](../docker-compose/README.md) provides a dev Vault with a KV v2 mount, SSH engine and seeded `strangle` AppRole. `make start-deps` prints the credentials.
+For local development, [`docker-compose/`](./) provides a dev Vault with a KV v2 mount, SSH engine and seeded `strangle` AppRole. `make start-deps` prints the credentials.
