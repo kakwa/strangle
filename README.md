@@ -92,7 +92,8 @@ go run ./tests/stackload
 # Run against the Podman test stack configuration (auth disabled)
 ./bin/strangle-server serve -s tests/server.yml -p tests/project.yml
 
-# Or with Keycloak (OAuth2/OIDC) login pre-enabled (keycloak URL: http://127.0.0.1:10443 admin/admin)
+# Or with Keycloak (OAuth2/OIDC) login pre-enabled
+# (keycloak URL: http://127.0.0.1:10443 admin/admin)
 ./bin/strangle-server serve -s tests/server-oauth.yml -p tests/project.yml
 ```
 
