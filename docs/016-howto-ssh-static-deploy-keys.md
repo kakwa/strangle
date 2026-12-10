@@ -1,0 +1,83 @@
+---
+id: howto-ssh-static-deploy-keys
+title: 'Set up SSH static deploy keys'
+---
+
+# Set up SSH static deploy keys
+
+The keys strangle authenticates with, the second of three SSH guides:
+[host keys](./015-howto-ssh-host-keys.md) and
+[short-lived certificates](./017-howto-ssh-shortlived-certificates.md).
+
+A playbook combines static options (`private_key_file`, `use_agent`,
+`password`) and private keys stored for the project in the database. Static
+and agent keys are offered as public-key methods; `password` is a fallback.
+
+## Declare keys in project.yml
+
+Declare the project's keys in `project.yml` — they are loaded into the database
+at startup and offered to workers dialing the project's hosts:
+
+```yaml
+projects:
+  - name: site
+    path: /opt/strangle/site
+    ssh_keys:
+      - name: deploy
+        private_key_file: /run/secrets/ssh/id_ed25519
+        passphrase: '' # optional
+      - name: backup
+        private_key: |
+          -----BEGIN OPENSSH PRIVATE KEY-----
+          ...
+          -----END OPENSSH PRIVATE KEY-----
+```
+
+Each entry needs a unique `name` and exactly one of `private_key` or
+`private_key_file`. Relative paths resolve against `project.yml`.
+`project.yml` overwrites declared keys at startup; keys added through the API
+or UI are left alone.
+
+## Manage keys at runtime
+
+Keys can also be managed at runtime, per project:
+
+```text
+GET    /api/v1/projects/{project}/ssh-keys
+POST   /api/v1/projects/{project}/ssh-keys
+DELETE /api/v1/projects/{project}/ssh-keys/{name}
+```
+
+## Use the keys in a playbook
+
+Then point the playbook at what to use:
+
+```yaml
+options:
+  ssh:
+    user: deploy
+    port: 22
+    private_key_file: /run/secrets/ssh/id_ed25519
+    # or: use_agent: true — keys from SSH_AUTH_SOCK
+```
+
+## cloud-init: the deploy key
+
+The same first-boot run can place the deploy public key in the user's
+`authorized_keys`:
+
+```yaml
+#cloud-config
+users:
+  # Deploy user; ssh_authorized_keys writes /home/deploy/.ssh/authorized_keys.
+  - name: deploy
+    gecos: Strangle deploy
+    groups: [sudo] # wheel on RHEL derivatives
+    shell: /bin/bash
+    sudo: ['ALL=(ALL) NOPASSWD:ALL']
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3Nza... strangle-deploy
+```
+
+The deploy key is the first-access and non-certificate fallback; remove it if
+static public-key login should be impossible.
