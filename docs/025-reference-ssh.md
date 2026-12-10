@@ -35,9 +35,9 @@ options:
     # -- Authentication ------------------------------------------------------
     # Static key (used when no certificate is configured).
     private_key_file: /run/secrets/ssh/id_ed25519
-    private_key_passphrase: "<passphrase>" # optional; omitted for unencrypted keys
+    private_key_passphrase: '<passphrase>' # optional; omitted for unencrypted keys
     use_agent: false # true: use keys from SSH_AUTH_SOCK
-    password: "<password>" # password fallback; discouraged, prefer keys/certificates
+    password: '<password>' # password fallback; discouraged, prefer keys/certificates
 
     # -- Connection defaults -------------------------------------------------
     user: deploy # fallback SSH user
