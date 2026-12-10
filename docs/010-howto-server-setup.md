@@ -120,4 +120,4 @@ Once initialized, the server should become available at `http://localhost:8080`.
 - [Set up local authentication](./014-howto-local-auth.md) - Create and manage local login accounts
 - [Set up OIDC authentication](./012-howto-oidc-auth.md) - OAuth2/OIDC login with group-to-role mapping
 - [Set up LDAP authentication](./013-howto-ldap-auth.md) - LDAP login with group-to-role mapping
-- [server.yml reference](./020-reference-server-yml.md) - Full configuration file parameters reference
+- [server.yml reference](./022-reference-server-yml.md) - Full configuration file parameters reference

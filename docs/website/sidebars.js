@@ -11,11 +11,16 @@ const sidebars = {
       items: [
         'demo-setup',
         'howto-server-setup',
+        'howto-project-setup',
+        'howto-local-auth',
         'howto-oidc-auth',
         'howto-ldap-auth',
-        'howto-ssh',
+        'howto-ssh-host-keys',
+        'howto-ssh-static-deploy-keys',
+        'howto-ssh-shortlived-certificates',
         'howto-secrets',
         'howto-vault-secrets',
+        'howto-sandbox-troubleshooting',
       ],
     },
     {
@@ -23,6 +28,7 @@ const sidebars = {
       label: 'Reference',
       collapsed: false,
       items: [
+        'reference-cli',
         'reference-server-yml',
         'reference-project-yml',
         'reference-strangle-yml',

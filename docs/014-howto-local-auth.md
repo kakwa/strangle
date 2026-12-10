@@ -11,7 +11,7 @@ provisioned out of band with the `strangle-server user` command (not through
 the API).
 
 For the full `auth` configuration, see the
-[server.yml reference](./020-reference-server-yml.md#authentication).
+[server.yml reference](./022-reference-server-yml.md#authentication).
 
 ## 1. Enable local login
 
@@ -74,10 +74,10 @@ auth:
 ```
 
 Roles, in increasing privilege: `viewer`, `machine`, `user`, `secret-manager`,
-`admin`. See [Roles](./020-reference-server-yml.md#roles).
+`admin`. See [Roles](./022-reference-server-yml.md#roles).
 
 ## 5. Sign in
 
 Restart the server (if it was running) and sign in with the account name and
 password at `http://<host>:<port>/`. API clients can obtain a session the same
-way via the login endpoint (see the [HTTP API reference](./026-reference-api.md)).
+way via the login endpoint (see the [HTTP API reference](./028-reference-api.md)).

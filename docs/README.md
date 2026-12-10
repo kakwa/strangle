@@ -24,31 +24,37 @@ information, and an understanding of how Strangle works under the hood.
   with group-to-role mapping.
 - [Set up LDAP authentication](./013-howto-ldap-auth.md) — LDAP login with
   group-to-role mapping.
-- [Set up SSH](./015-howto-ssh.md) — deploy keys, host-key policies,
-  short-lived certificates, cloud-init bootstrap.
-- [Manage secrets](./016-howto-secrets.md) — store, rotate and consume
+- [Set up SSH host keys](015-howto-ssh-host-keys.md) - pre-signed certificates, manual
+  approval, acceptance policies.
+- [Set up SSH static deploy keys](016-howto-ssh-static-deploy-keys.md) - project keys, agent and
+  password auth.
+- [Set up SSH short-lived certificates](017-howto-ssh-shortlived-certificates.md) - user certificates
+  from an internal CA or Vault.
+- [Manage secrets](./018-howto-secrets.md) — store, rotate and consume
   secrets from playbooks.
-- [Set up Vault secrets](./017-howto-vault-secrets.md) — Vault/OpenBao KV v2
+- [Set up Vault secrets](./019-howto-vault-secrets.md) — Vault/OpenBao KV v2
   backend for secret values.
-- [Troubleshoot sandboxing](./018-howto-sandbox-troubleshooting.md) — Landlock
+- [Troubleshoot sandboxing](./020-howto-sandbox-troubleshooting.md) — Landlock
   worker isolation and its allowlist parameters.
 
 ## Reference
 
-- [server.yml](./020-reference-server-yml.md) — every server
+- [Command line](./021-reference-cli.md) — `strangle-server` help, serve and
+  local user management.
+- [server.yml](./022-reference-server-yml.md) — every server
   configuration key: settings, database, encryption, auth, roles, sandbox,
   retention, vault.
-- [project.yml](./021-reference-project-yml.md) — project list,
+- [project.yml](./023-reference-project-yml.md) — project list,
   paths, template vars, git sync, retention, SSH keys.
-- [strangle.yml](./022-reference-strangle-yml.md) — playbooks,
+- [strangle.yml](./024-reference-strangle-yml.md) — playbooks,
   schedules, run options, templating.
-- [SSH](./023-reference-ssh.md) — transport options, key sources,
-  host-key policies, certificate backends.
-- [Secrets](./024-reference-secrets.md) — endpoints, storage,
+- [SSH](./025-reference-ssh.md) — transport options and
+  host-key policies.
+- [Secrets](./026-reference-secrets.md) — endpoints, storage,
   masking, rotation, tickers.
-- [Facts](./025-reference-facts.md) — stored per-host facts and
+- [Facts](./027-reference-facts.md) — stored per-host facts and
   cross-host `external_facts`.
-- [HTTP API](./026-reference-api.md) — Swagger UI and the OpenAPI
+- [HTTP API](./028-reference-api.md) — Swagger UI and the OpenAPI
   document.
 - [API error model](./999-problems.md) — RFC 9457 problem documents and their
   type URLs.
@@ -70,6 +76,6 @@ information, and an understanding of how Strangle works under the hood.
 The versioned API lives under `/api/v1` and powers both the web UI and
 external integrations. Its interactive reference is the Swagger UI served by
 the server at `/api/docs`, backed by the OpenAPI document generated with
-`make swag` — see the [HTTP API reference](./026-reference-api.md).
+`make swag` — see the [HTTP API reference](./028-reference-api.md).
 
 Strangle is GPL-3.0-or-later; see [LICENSE](https://github.com/kakwa/strangle/blob/main/LICENSE).

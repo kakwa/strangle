@@ -9,7 +9,7 @@ Strangle keeps encrypted values in the database and injects them into playbook
 runs as variables, so playbooks never carry credentials in their files. This
 guide covers the two ways to provide secret values — internal storage and
 Vault/OpenBao — and how playbooks consume them. For the key-by-key reference,
-see [Secrets](./024-reference-secrets.md).
+see [Secrets](./026-reference-secrets.md).
 
 ## 1. Store a secret
 
@@ -52,7 +52,7 @@ vault:
 The AppRole needs read access to the used KV paths, e.g.
 `path "secret/data/projects/*" { capabilities = ["read"] }`. Without the
 server block, vault-type secrets can be created and listed but resolving them
-fails. Full details are in [Vault-backed secrets](./017-howto-vault-secrets.md).
+fails. Full details are in [Vault-backed secrets](./019-howto-vault-secrets.md).
 
 ## 3. Consume the secret in a playbook
 
@@ -79,5 +79,5 @@ memory for the run and are not written to disk.
 
 ## Where to go next
 
-- [Vault-backed secrets](./017-howto-vault-secrets.md) — the full Vault integration.
-- [Secrets reference](./024-reference-secrets.md) — every key and field.
+- [Vault-backed secrets](./019-howto-vault-secrets.md) — the full Vault integration.
+- [Secrets reference](./026-reference-secrets.md) — every key and field.

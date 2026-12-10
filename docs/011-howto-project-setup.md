@@ -8,8 +8,8 @@ title: 'Set up an Ansible project'
 This guide wires an Ansible project into Strangle: register it in `project.yml`,
 then describe how its playbooks run in a `strangle.yml` inside the project.
 
-For the exhaustive key list, see the [project.yml](./021-reference-project-yml.md)
-and [strangle.yml](./022-reference-strangle-yml.md) references.
+For the exhaustive key list, see the [project.yml](./023-reference-project-yml.md)
+and [strangle.yml](./024-reference-strangle-yml.md) references.
 
 ## 1. Register the project
 
@@ -64,7 +64,7 @@ playbooks:
 
 Common `options` fields: `user`, `become`, `extra_vars`, `limit`, `tags`,
 `skip_tags`, `check`, `diff`. See the
-[strangle.yml reference](./022-reference-strangle-yml.md#options) for the
+[strangle.yml reference](./024-reference-strangle-yml.md#options) for the
 full list.
 
 ## 4. Sync a git-backed project (optional)
@@ -85,7 +85,7 @@ projects:
 
 `POST /api/v1/projects/{project}/hook` re-syncs one project (and can switch the
 tracked branch with a `branch` field). See the
-[project.yml reference](./021-reference-project-yml.md#authority-and-syncing) for details.
+[project.yml reference](./023-reference-project-yml.md#authority-and-syncing) for details.
 
 ## 5. Start (or restart) the server
 

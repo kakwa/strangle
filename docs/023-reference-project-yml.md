@@ -6,7 +6,7 @@ title: 'project.yml'
 # project.yml
 
 The server-wide list of Ansible projects. Each entry points at a directory
-that contains a [strangle.yml](./022-reference-strangle-yml.md) with the
+that contains a [strangle.yml](./024-reference-strangle-yml.md) with the
 project's playbooks.
 
 ## Parameters
@@ -16,7 +16,7 @@ project's playbooks.
 | `projects`                       | —                            | see below                         | (Required) Ordered project list; at least one entry. Legacy `collections:` / `targets:` keys are still accepted, but only one list may be given. |
 | `projects[].name`                | —                            | `site`                            | (Required) Globally unique identifier, used in the API and UI.                                                                                   |
 | `projects[].path`                | —                            | `/opt/strangle/site`              | (Required) Project directory containing `strangle.yml`; relative paths resolve against `project.yml`.                                            |
-| `projects[].vars`                | `{}`                         | `environment: production`         | Template variables for the project's `strangle.yml` (see [templating](./022-reference-strangle-yml.md#templating)).                              |
+| `projects[].vars`                | `{}`                         | `environment: production`         | Template variables for the project's `strangle.yml` (see [templating](./024-reference-strangle-yml.md#templating)).                              |
 | `projects[].git.url`             | —                            | `https://git.example.com/i/s.git` | Upstream repository. When set, strangle clones into `path` and keeps the checkout in sync (in-process go-git; no system `git`).                  |
 | `projects[].git.ref`             | remote default branch        | `release-1.4`                     | Branch, tag or commit to track; takes precedence over `branch`.                                                                                  |
 | `projects[].git.branch`          | remote default branch `main` | `main`                            | Shorthand for `ref` when `ref` is unset.                                                                                                         |
@@ -33,7 +33,7 @@ inherited), and the maintenance interval is process-wide.
 `ssh_keys[]` entries need a unique `name` and exactly one of `private_key`
 (inline PEM) or `private_key_file` (relative paths resolve against
 `project.yml`), plus an optional `passphrase`. See the
-[SSH reference](./023-reference-ssh.md#declaring-keys-in-projectyml).
+[Set up SSH](./016-howto-ssh-static-deploy-keys.md).
 
 Vars keys follow `[A-Za-z0-9._-]`; `Name` and `Branch` are reserved.
 

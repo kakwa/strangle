@@ -86,19 +86,13 @@ const config = {
           },
         ],
       },
-      // Flat (column-less) link list: the theme renders it as a single
-      // centered row instead of the default multi-column footer.
       footer: {
         style: 'dark',
-        links: [
-          { label: 'Documentation', to: '/docs/' },
-          { label: 'Internals', to: '/docs/internals/architecture' },
-          { label: 'GitHub', href: 'https://github.com/kakwa/strangle' },
-        ],
+        links: [],
         // The theme injects this string as raw HTML, so angle brackets must
         // be written as entities: a literal "<" breaks the HTML parser and
         // fails the production build.
-        copyright: `Copyright © ${new Date().getFullYear()} kakwalab &lt; carpentier.pf AT gmail.com &gt; GPL-3.0-or-later.`,
+        copyright: `Copyright © ${new Date().getFullYear()} kakwalab &lt; carpentier.pf AT gmail.com &gt; GPL-3.0-or-later. · <a href="https://github.com/kakwa/strangle" target="_blank" rel="noopener noreferrer">GitHub</a>`,
       },
       mermaid: {
         // Render diagrams at their intrinsic size instead of squeezing them
