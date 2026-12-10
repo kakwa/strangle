@@ -13,7 +13,7 @@ export default function Home() {
           <img className="heroLogo" src={useBaseUrl('/img/strangle_logo.svg')} alt="Strangle logo" />
           <h1 className="hero__title">Strangle</h1>
           <p className="heroSubtitle">
-            An Ansible control server that keeps your infrastructure in sync with your playbooks.
+            An Ansible Control Server to run your Playbooks.
           </p>
           <div>
             <Link className="button button--secondary button--lg" to="/docs/">
@@ -25,16 +25,28 @@ export default function Home() {
       <main className="container" style={{padding: '2rem 0 3rem'}}>
         <div className="row">
           <div className="col col--4">
-            <h3>Scheduled playbooks</h3>
-            <p>Run Ansible playbooks on a schedule in a sandboxed environment and report errors and resource changes.</p>
+            <h3>Scheduled Playbook Runs</h3>
+            <p>Run your Ansible playbooks on a schedule, ensure reality reflects your code</p>
           </div>
           <div className="col col--4">
-            <h3>Facts and secrets</h3>
-            <p>Record Ansible facts, manage secrets with masking and rotation, and integrate with Vault/OpenBao.</p>
+            <h3>Change Reporting</h3>
+            <p>Tracks Tasks changes, enabling you check when resources changed, and helps you troubleshooting errors.</p>
           </div>
           <div className="col col--4">
-            <h3>Git and webhooks</h3>
-            <p>Sync projects from Git, trigger runs on demand, and manage everything through the API and web UI.</p>
+            <h3>Facts and Secrets Management</h3>
+            <p>Offers helpers for Secrets rotation and Facts management, enabling further infrastructure instrumentation.</p>
+          </div>
+          <div className="col col--4">
+            <h3>Sandboxing</h3>
+            <p>Protects the Ansible control node by leveraging Linux Kernel Landlock.</p>
+          </div>
+          <div className="col col--4">
+            <h3>Git Workflow</h3>
+            <p>Syncs your Ansible projects from Git in realtime thanks to webhook integration.</p>
+          </div>
+          <div className="col col--4">
+            <h3>SSH Deploy Key/Certificate Management</h3>
+            <p>Leverages short-lived SSH certficates to avoid hardcoded keys.</p>
           </div>
         </div>
       </main>

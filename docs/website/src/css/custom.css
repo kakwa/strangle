@@ -7,6 +7,8 @@
   --ifm-color-primary-lighter: #5d84a8;
   --ifm-color-primary-lightest: #7499bd;
   --ifm-code-font-size: 95%;
+  /* Compact footer: Infima's default vertical padding is generous. */
+  --ifm-footer-padding-vertical: 1rem;
 }
 
 [data-theme='dark'] {
@@ -33,6 +35,16 @@
   font-size: 1.2rem;
   max-width: 720px;
   margin: 0 auto 1.5rem;
+}
+
+/* Compact footer: trim the default link-row margin and the tall line-height
+   Infima applies to footer links. */
+.footer__links {
+  margin-bottom: 0.5rem;
+}
+
+.footer__link-item {
+  line-height: 1.6;
 }
 
 /* Mermaid diagrams are rendered at their intrinsic size (useMaxWidth:

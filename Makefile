@@ -23,7 +23,7 @@ LINT := $(GO) tool golangci-lint
 VULN := $(GO) tool govulncheck
 GINKGO := $(GO) tool ginkgo
 
-.PHONY: all build run test coverage ui-coverage tidy vet lint vulncheck fmt ui ui-dev swag swag-check generate start-deps stop-deps public-doc server-public-doc
+.PHONY: all build run test coverage ui-coverage tidy vet lint vulncheck fmt ui ui-dev swag swag-check generate start-deps stop-deps public-doc serve-md-doc
 
 all: build
 
@@ -128,6 +128,7 @@ ui-dev:
 public-doc:
 	cd docs/website && npm install && npm run build
 
-# Serve the built public documentation site locally.
-server-public-doc: public-doc
-	cd docs/website && npm run serve
+# Serve the built public documentation site locally. --no-open keeps
+# docusaurus from popping a browser tab open on every run.
+serve-md-doc: public-doc
+	cd docs/website && npm run serve -- --no-open

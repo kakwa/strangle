@@ -4,7 +4,7 @@ const { themes } = require('prism-react-renderer');
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: 'Strangle',
-  tagline: 'An Ansible control server that keeps your infrastructure in sync with your playbooks.',
+  tagline: 'Strangle: an Ansible Control Server.',
   favicon: 'img/favicon.svg',
   url: 'https://kakwa.github.io',
   baseUrl: '/strangle/',
@@ -86,24 +86,19 @@ const config = {
           },
         ],
       },
+      // Flat (column-less) link list: the theme renders it as a single
+      // centered row instead of the default multi-column footer.
       footer: {
         style: 'dark',
         links: [
-          {
-            title: 'Docs',
-            items: [
-              { label: 'User guides', to: '/docs/' },
-              { label: 'Development', to: '/docs/development/architecture' },
-            ],
-          },
-          {
-            title: 'More',
-            items: [
-              { label: 'GitHub', href: 'https://github.com/kakwa/strangle' },
-            ],
-          },
+          { label: 'User guides', to: '/docs/' },
+          { label: 'Development', to: '/docs/development/architecture' },
+          { label: 'GitHub', href: 'https://github.com/kakwa/strangle' },
         ],
-        copyright: `Copyright © ${new Date().getFullYear()} Strangle contributors. GPL-3.0-or-later.`,
+        // The theme injects this string as raw HTML, so angle brackets must
+        // be written as entities: a literal "<" breaks the HTML parser and
+        // fails the production build.
+        copyright: `Copyright © ${new Date().getFullYear()} kakwalab &lt; carpentier.pf AT gmail.com &gt; GPL-3.0-or-later.`,
       },
       mermaid: {
         // Render diagrams at their intrinsic size instead of squeezing them
