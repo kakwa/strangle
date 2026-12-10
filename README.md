@@ -37,7 +37,7 @@ make build
 vim config/server.yml
 
 # Create a local user (if you keep auth enabled)
-./bin/strangle-server user add admin --password-stdin -s config/server.yml
+./bin/strangle-server user add admin --role admin --password-stdin -s config/server.yml
 
 # Add your Ansible projects dir/git Strangle should manage
 vim config/project.yml

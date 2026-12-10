@@ -28,24 +28,30 @@ var ErrInvalidMembership = errors.New("auth: membership needs a user and project
 
 // User is a local UI account. Hash is the argon2id PHC string; it is never
 // serialized (JSON tags exclude it), so returning a User in an API response
-// is safe.
+// is safe. Roles are the permission levels stored with the account; they are
+// raised on top of the configured default role at login and token resolution.
 type User struct {
-	Name string `json:"name"`
-	Hash string `json:"-"`
+	Name  string   `json:"name"`
+	Roles []string `json:"roles,omitempty"`
+	Hash  string   `json:"-"`
 }
 
 // UserStore stores local UI users. Implementations must be safe for
 // concurrent use. The production implementation is db.UserStore on PostgreSQL.
 type UserStore interface {
-	// CreateUser stores a new user with the given argon2id hash. It fails
-	// if the name already exists.
-	CreateUser(ctx context.Context, name, hash string) error
+	// CreateUser stores a new user with the given argon2id hash and roles.
+	// It fails if the name already exists or a role name is unknown.
+	CreateUser(ctx context.Context, name, hash string, roles ...string) error
 	// GetUser returns the user with the given name, or ErrNotFound.
 	GetUser(ctx context.Context, name string) (*User, error)
 	// ListUsers returns all users, sorted by name.
 	ListUsers(ctx context.Context) ([]*User, error)
 	// Count returns the number of users.
 	Count(ctx context.Context) (int, error)
+	// UpdateUser replaces the user's roles when the slice is non-nil (an
+	// empty slice clears them) and its password hash when hash is non-empty.
+	// It returns ErrNotFound when the user does not exist.
+	UpdateUser(ctx context.Context, name, hash string, roles []string) error
 	// RemoveUser deletes the user with the given name, or ErrNotFound.
 	RemoveUser(ctx context.Context, name string) error
 	Close() error

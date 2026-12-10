@@ -74,10 +74,11 @@ auth_disable: true
 #     user_info_url: http://127.0.0.1:10443/realms/strangle/protocol/openid-connect/userinfo
 #     redirect_url: http://127.0.0.1:8080/api/v1/login/oauth2/callback
 #     scopes: ["openid", "profile", "email"]
-#   # Optional: map the Keycloak user to an admin role.
+#   # Optional: map a Keycloak group to an admin role.
 #   # roles:
-#   #   users:
-#   #     alice: admin
+#   #   default: viewer
+#   #   groups:
+#   #     strangle-admins: admin
 
 # Landlock sandboxing between projects: each project's checkout is
 # read-only for its workers, Ansible writes go to a private scratch

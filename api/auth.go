@@ -81,7 +81,7 @@ func (s *Server) initAuth() {
 	case local:
 		s.authLogger.Warnw("local login enabled but no users are configured yet",
 			"backends", s.loginBackends(),
-			"hint", "create the first account with: strangle-server user add <name> --password <pw>")
+			"hint", "create the first account with: strangle-server user add <name> -s server.yml")
 	default:
 		s.authLogger.Infow("UI authentication enabled via external login backends", "backends", s.loginBackends())
 	}
@@ -108,9 +108,11 @@ func (s *Server) loginBackends() []string {
 // bearer token.
 //
 // The role: a session carries the role fixed at login time; a bearer token
-// resolves its owner's role on every request (no group claims are stored
-// with tokens). With authentication off every request is treated as admin,
-// so role gates never restrict an open deployment.
+// resolves its owner's role on every request. Local accounts carry their
+// roles with them, so the token picks those up; external (LDAP/OAuth2)
+// owners resolve through the configured default and group mappings. With
+// authentication off every request is treated as admin, so role gates never
+// restrict an open deployment.
 func (s *Server) resolveAuth(r *http.Request) Auth {
 	var a Auth
 	if sess, ok := s.sessionFrom(r); ok {
@@ -120,13 +122,26 @@ func (s *Server) resolveAuth(r *http.Request) Auth {
 	} else if raw, ok := bearerTokenValue(r); ok && s.authn.Tokens != nil {
 		if tok, err := s.authn.Tokens.Lookup(r.Context(), raw); err == nil {
 			a.User = tok.Owner
-			a.Role = s.authn.Roles.Resolve(tok.Owner, nil)
+			a.Role = s.tokenRole(r.Context(), tok.Owner)
 		}
 	}
 	if !s.authOn {
 		a.Role = auth.RoleAdmin
 	}
 	return a
+}
+
+// tokenRole resolves the role for a bearer token's owner. When the owner is a
+// local account its stored roles are applied on top of the configured
+// default; otherwise (an external LDAP/OAuth2 identity) the owner resolves
+// through the default and group mappings with no group claims.
+func (s *Server) tokenRole(ctx context.Context, owner string) auth.Role {
+	if s.authn.Users != nil {
+		if u, err := s.authn.Users.GetUser(ctx, owner); err == nil {
+			return s.resolveLocalRole(owner, u.Roles)
+		}
+	}
+	return s.resolveRole(owner, nil)
 }
 
 // sessionFrom resolves the session carried by the request cookie, if any.

@@ -69,8 +69,7 @@ Groups can be mapped to Strangle roles.
 | -------------------- | -------- | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `auth_disable`       | `false`  | `true`                    | Run the API open (development only); unless set, at least one login backend must be enabled.                    |
 | `auth.local.enabled` | `false`  | `true`                    | Enable local strangle user login (accounts created via `strangle-server user add`).                             |
-| `auth.roles.default` | `viewer` | `admin`                   | Role every identity gets unless a user or group mapping grants a higher one; `none` denies unmapped identities. |
-| `auth.roles.users`   | —        | `{ alice: admin }`        | User-to-role mapping, applied on top of the default.                                                            |
+| `auth.roles.default` | `viewer` | `admin`                   | Role every identity gets unless a group mapping (or, for a local account, its stored role) grants a higher one; `none` denies unmapped identities. |
 | `auth.roles.groups`  | —        | `{ ops: secret-manager }` | `group: role` map applied to groups from the login backend.                                                     |
 
 ### LDAP
@@ -122,7 +121,7 @@ Available Strangle roles, in increasing order of privilege:
 | `secret-manager` | Manage secrets and SSH keys, on top of `user`. API tokens, projects and users stay `admin` territory.                                                                                    |
 | `admin`          | Manage projects, users and tokens, on top of `secret-manager`.                                                                                                                           |
 
-Resolution takes the **highest** of the default role, the role mapped for the username and the roles mapped for each of the identity's groups; a lower mapping never downgrades. Local accounts have no groups, so for them only the default and user mappings apply. When the `auth.roles` block is absent entirely, every authenticated identity is an `admin` — set it to restrict access.
+Resolution takes the **highest** of the default role, the roles mapped for each of the identity's groups and — for a local account — the roles stored with the account itself; a lower mapping never downgrades. Local accounts carry their roles with them (set with `strangle-server user add --role` / `user update --role`), so `auth.roles.default` is only their fallback. When the `auth.roles` block is absent entirely, every authenticated identity is an `admin` — set it to restrict access.
 
 ## Sandboxing
 
@@ -194,11 +193,8 @@ auth:
     enabled: true # local user login (accounts from `strangle-server user add`)
   roles:
     default: viewer # role for identities without a more specific mapping
-    users:
-      alice: admin
-      bob: user
     groups:
-      ops: secret-manager # applied to groups from the login backend
+      ops: secret-manager # applied to groups from login backend
   ldap:
     enabled: true
     url: ldaps://ldap.example.com

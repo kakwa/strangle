@@ -128,16 +128,20 @@ func playbookName(i int) string {
 }
 
 // seedUser is a local UI account. Its password is always its own login, which
-// keeps the test credentials easy to remember.
+// keeps the test credentials easy to remember. Roles are the permission
+// levels stored with the account; an empty list falls back to the configured
+// default role.
 type seedUser struct {
-	Name string
+	Name  string
+	Roles []string
 }
 
 // usersFor builds the three accounts. There is no per-project access
-// control, so the accounts carry no grants.
+// control, so the accounts carry no grants; the admin account gets the admin
+// role so it can manage resources when role settings are configured.
 func usersFor() []seedUser {
 	return []seedUser{
-		{Name: "admin"},
+		{Name: "admin", Roles: []string{"admin"}},
 		{Name: "one"},
 		{Name: "two"},
 	}
@@ -363,7 +367,7 @@ func seedUsers(ctx context.Context, d *store.DB) error {
 		if err != nil {
 			return fmt.Errorf("hash password for user %q: %w", u.Name, err)
 		}
-		if err := d.Users().CreateUser(ctx, u.Name, hash); err != nil {
+		if err := d.Users().CreateUser(ctx, u.Name, hash, u.Roles...); err != nil {
 			return fmt.Errorf("create user %q: %w", u.Name, err)
 		}
 	}

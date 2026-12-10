@@ -279,22 +279,20 @@ type LocalAuthConfig struct {
 }
 
 // RolesConfig maps identities to permission roles. Resolution takes the
-// highest of the default role, the role configured for the username, and
-// the roles configured for each of the identity's directory groups. Local
-// accounts have no groups, so for them only Default and Users apply.
+// highest of the default role and the roles configured for each of the
+// identity's directory groups. Local accounts have no groups; their roles are
+// stored with the account (`strangle-server user add --role`).
 type RolesConfig struct {
-	// Default is the role every authenticated identity gets unless a
-	// Users or Groups entry grants a higher one. Defaults to "viewer".
+	// Default is the role every authenticated identity gets unless a Groups
+	// entry grants a higher one. Defaults to "viewer".
 	Default string `yaml:"default,omitempty"`
-	// Users maps usernames to the role they get on top of Default.
-	Users map[string]string `yaml:"users,omitempty"`
 	// Groups maps directory (LDAP/OAuth2) group names to roles.
 	Groups map[string]string `yaml:"groups,omitempty"`
 }
 
 // Enabled reports whether role settings are configured.
 func (r RolesConfig) Enabled() bool {
-	return r.Default != "" || len(r.Users) > 0 || len(r.Groups) > 0
+	return r.Default != "" || len(r.Groups) > 0
 }
 
 // LDAPServerConfig is the auth.ldap block of server.yml: an LDAP directory
@@ -526,7 +524,7 @@ func (s *ServerConfig) validateVault() error {
 func (s *ServerConfig) validateAuth() error {
 	a := &s.Auth
 	if a.Roles.Enabled() {
-		if _, err := auth.NewRoleSettings(a.Roles.Default, a.Roles.Users, a.Roles.Groups); err != nil {
+		if _, err := auth.NewRoleSettings(a.Roles.Default, a.Roles.Groups); err != nil {
 			return fmt.Errorf("server: auth.roles: %w", err)
 		}
 	}

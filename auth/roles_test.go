@@ -82,68 +82,57 @@ var _ = Describe("Role", func() {
 
 var _ = Describe("RoleSettings", func() {
 	It("defaults to viewer when no default role is configured", func() {
-		rs, err := NewRoleSettings("", nil, nil)
+		rs, err := NewRoleSettings("", nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(rs.Default).To(Equal(RoleViewer))
 		Expect(rs.Resolve("alice", nil)).To(Equal(RoleViewer))
 	})
 
 	It("denies identities with no explicit mapping when default is none", func() {
-		rs, err := NewRoleSettings("none", map[string]string{"alice": "admin"}, nil)
+		rs, err := NewRoleSettings("none", map[string]string{"admins": "admin"})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(rs.Default).To(Equal(RoleNone))
 		// No mapping: denied (below viewer).
 		Expect(rs.Resolve("stranger", nil)).To(Equal(RoleNone))
 		Expect(rs.Resolve("stranger", nil).AtLeast(RoleViewer)).To(BeFalse())
-		// Explicit mapping still grants access.
-		Expect(rs.Resolve("alice", nil)).To(Equal(RoleAdmin))
+		// Group mapping still grants access.
+		Expect(rs.Resolve("stranger", []string{"admins"})).To(Equal(RoleAdmin))
 	})
 
-	It("applies a configured default and never downgrades a user below it", func() {
-		rs, err := NewRoleSettings("admin", map[string]string{"bob": "user"}, map[string]string{"admins": "admin"})
+	It("applies a configured default and never downgrades below it", func() {
+		rs, err := NewRoleSettings("admin", map[string]string{"ops": "user"})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(rs.Resolve("anyone", nil)).To(Equal(RoleAdmin))
-		// A configured entry below the default never downgrades.
-		Expect(rs.Resolve("bob", nil)).To(Equal(RoleAdmin))
+		// A group entry below the default never downgrades.
+		Expect(rs.Resolve("bob", []string{"ops"})).To(Equal(RoleAdmin))
 	})
 
-	It("rejects an invalid default, user or group role", func() {
-		_, err := NewRoleSettings("superuser", nil, nil)
+	It("rejects an invalid default or group role", func() {
+		_, err := NewRoleSettings("superuser", nil)
 		Expect(err).To(HaveOccurred())
-		_, err = NewRoleSettings("viewer", map[string]string{"bob": "nope"}, nil)
-		Expect(err).To(HaveOccurred())
-		_, err = NewRoleSettings("viewer", nil, map[string]string{"g": "nope"})
+		_, err = NewRoleSettings("viewer", map[string]string{"g": "nope"})
 		Expect(err).To(HaveOccurred())
 	})
 
-	It("resolves the highest of the default, user and group roles", func() {
+	It("resolves the highest of the default and group roles", func() {
 		rs, err := NewRoleSettings("viewer",
-			map[string]string{"alice": "admin", "bob": "user", "bot": "machine", "dana": "secret-manager"},
 			map[string]string{"ops": "user", "admins": "admin", "machines": "machine"},
 		)
 		Expect(err).ToNot(HaveOccurred())
 
 		// Unknown identity: the default role.
 		Expect(rs.Resolve("carol", nil)).To(Equal(RoleViewer))
-		// A configured user entry wins over the default.
-		Expect(rs.Resolve("alice", nil)).To(Equal(RoleAdmin))
-		Expect(rs.Resolve("bob", nil)).To(Equal(RoleUser))
 		// A group entry raises an unlisted user.
 		Expect(rs.Resolve("dave", []string{"ops"})).To(Equal(RoleUser))
-		// The highest of user and group entries wins.
-		Expect(rs.Resolve("bob", []string{"admins"})).To(Equal(RoleAdmin))
-		// A lower group never downgrades a higher entry.
-		Expect(rs.Resolve("alice", []string{"ops"})).To(Equal(RoleAdmin))
+		// The highest of several group entries wins.
+		Expect(rs.Resolve("bob", []string{"ops", "admins"})).To(Equal(RoleAdmin))
+		// A lower group never downgrades a higher one.
+		Expect(rs.Resolve("alice", []string{"ops", "admins", "machines"})).To(Equal(RoleAdmin))
 		// Unknown groups are ignored.
 		Expect(rs.Resolve("carol", []string{"nobody"})).To(Equal(RoleViewer))
 		// A machine mapping is kept even though it ranks below the viewer
-		// default: the account is a deliberate machine identity.
-		Expect(rs.Resolve("bot", nil)).To(Equal(RoleMachine))
-		// A group entry can grant the machine role.
+		// default: the identity is a deliberate machine account.
 		Expect(rs.Resolve("cron", []string{"machines"})).To(Equal(RoleMachine))
-		// ...but never overrides a higher entry.
-		Expect(rs.Resolve("alice", []string{"machines"})).To(Equal(RoleAdmin))
-		Expect(rs.Resolve("dana", nil)).To(Equal(RoleSecretManager))
 	})
 
 	// Nil settings mean authentication is on but roles are unconfigured:
@@ -151,5 +140,34 @@ var _ = Describe("RoleSettings", func() {
 	It("resolves admin when settings is nil", func() {
 		var rs *RoleSettings
 		Expect(rs.Resolve("alice", nil)).To(Equal(RoleAdmin))
+	})
+})
+
+var _ = Describe("ResolveLocal", func() {
+	It("raises the stored roles on top of the default", func() {
+		rs, err := NewRoleSettings("viewer", nil)
+		Expect(err).ToNot(HaveOccurred())
+		// No stored roles: the default.
+		Expect(rs.ResolveLocal("carol", nil)).To(Equal(RoleViewer))
+		Expect(rs.ResolveLocal("bob", []string{"user"})).To(Equal(RoleUser))
+		Expect(rs.ResolveLocal("alice", []string{"admin"})).To(Equal(RoleAdmin))
+		// Several stored roles: the highest wins.
+		Expect(rs.ResolveLocal("dave", []string{"viewer", "secret-manager"})).To(Equal(RoleSecretManager))
+		// Machine ranks above viewer, so an explicit machine store wins.
+		Expect(rs.ResolveLocal("erin", []string{"machine"})).To(Equal(RoleMachine))
+	})
+
+	It("skips unknown stored role names", func() {
+		rs, err := NewRoleSettings("viewer", nil)
+		Expect(err).ToNot(HaveOccurred())
+		// Hand-edited rows may carry names that no longer parse; they are
+		// ignored rather than fatal.
+		Expect(rs.ResolveLocal("alice", []string{"root", "admin"})).To(Equal(RoleAdmin))
+		Expect(rs.ResolveLocal("bob", []string{"nope"})).To(Equal(RoleViewer))
+	})
+
+	It("resolves admin when settings is nil regardless of stored roles", func() {
+		var rs *RoleSettings
+		Expect(rs.ResolveLocal("alice", []string{"viewer"})).To(Equal(RoleAdmin))
 	})
 })

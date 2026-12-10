@@ -11,17 +11,44 @@ import (
 )
 
 // UserRecord is the users table: one row per local UI account. Users are
-// global to the server; roles come from the server configuration, not the
-// database.
+// global to the server; their roles are stored with the account itself.
 type UserRecord struct {
-	ID   uint64 `gorm:"primaryKey"`
-	Name string `gorm:"size:255;uniqueIndex"`
-	Hash string `gorm:"size:512"` // argon2id PHC string
+	ID    uint64 `gorm:"primaryKey"`
+	Name  string `gorm:"size:255;uniqueIndex"`
+	Hash  string `gorm:"size:512"` // argon2id PHC string
+	Roles string `gorm:"size:512"` // comma-separated role names
 }
 
 // TableName pins the table name; gorm's default for UserRecord would be
 // user_records.
 func (UserRecord) TableName() string { return "users" }
+
+// splitRoles parses the comma-separated roles column.
+func splitRoles(s string) []string {
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// joinRoles renders role names for the comma-separated roles column.
+func joinRoles(roles []string) string {
+	return strings.Join(roles, ",")
+}
+
+// validateRoles rejects unknown role names before they reach the table.
+func validateRoles(roles []string) error {
+	for _, r := range roles {
+		if _, err := auth.ParseRole(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // UserStore implements auth.UserStore on the users table.
 type UserStore struct {
@@ -33,12 +60,15 @@ func (d *DB) Users() *UserStore {
 	return &UserStore{db: d.gdb}
 }
 
-func (u *UserStore) CreateUser(ctx context.Context, name, hash string) error {
+func (u *UserStore) CreateUser(ctx context.Context, name, hash string, roles ...string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return errors.New("db: user name is empty")
 	}
-	if err := u.db.WithContext(ctx).Create(&UserRecord{Name: name, Hash: hash}).Error; err != nil {
+	if err := validateRoles(roles); err != nil {
+		return fmt.Errorf("db: %w", err)
+	}
+	if err := u.db.WithContext(ctx).Create(&UserRecord{Name: name, Hash: hash, Roles: joinRoles(roles)}).Error; err != nil {
 		// The postgres driver translates unique-constraint violations
 		// (SQLSTATE 23505) into gorm.ErrDuplicatedKey.
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
@@ -57,7 +87,7 @@ func (u *UserStore) GetUser(ctx context.Context, name string) (*auth.User, error
 		}
 		return nil, err
 	}
-	return &auth.User{Name: rec.Name, Hash: rec.Hash}, nil
+	return &auth.User{Name: rec.Name, Roles: splitRoles(rec.Roles), Hash: rec.Hash}, nil
 }
 
 func (u *UserStore) ListUsers(ctx context.Context) ([]*auth.User, error) {
@@ -67,7 +97,7 @@ func (u *UserStore) ListUsers(ctx context.Context) ([]*auth.User, error) {
 	}
 	out := make([]*auth.User, 0, len(recs))
 	for _, r := range recs {
-		out = append(out, &auth.User{Name: r.Name, Hash: r.Hash})
+		out = append(out, &auth.User{Name: r.Name, Roles: splitRoles(r.Roles), Hash: r.Hash})
 	}
 	return out, nil
 }
@@ -78,6 +108,32 @@ func (u *UserStore) Count(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	return int(n), nil
+}
+
+func (u *UserStore) UpdateUser(ctx context.Context, name, hash string, roles []string) error {
+	if roles != nil {
+		if err := validateRoles(roles); err != nil {
+			return fmt.Errorf("db: %w", err)
+		}
+	}
+	var rec UserRecord
+	if err := u.db.WithContext(ctx).Where("name = ?", name).First(&rec).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return auth.ErrNotFound
+		}
+		return err
+	}
+	updates := map[string]any{}
+	if hash != "" {
+		updates["hash"] = hash
+	}
+	if roles != nil {
+		updates["roles"] = joinRoles(roles)
+	}
+	if len(updates) == 0 {
+		return nil // the user exists; nothing to change
+	}
+	return u.db.WithContext(ctx).Model(&UserRecord{}).Where("name = ?", name).Updates(updates).Error
 }
 
 func (u *UserStore) RemoveUser(ctx context.Context, name string) error {

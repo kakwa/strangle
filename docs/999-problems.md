@@ -318,7 +318,7 @@ A local login attempt while the local backend is not enabled (`auth.local.enable
   "type": "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#local-login-disabled",
   "title": "Local login is disabled",
   "status": 401,
-  "detail": "local login is not enabled: set auth.local.enabled to true and create the first account with strangle-server user add <name> --password <pw>",
+  "detail": "local login is not enabled: set auth.local.enabled to true and create an account with strangle-server user add",
   "instance": "https://strangle.example.com/api/v1/login"
 }
 ```

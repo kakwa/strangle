@@ -182,7 +182,7 @@ var _ = Describe("LDAP Login", func() {
 		)
 		ensureLDAPTestGroup(GinkgoT(), url, groupDN, groupCN, memberDN)
 
-		roles, err := auth.NewRoleSettings("viewer", nil, map[string]string{groupCN: "user"})
+		roles, err := auth.NewRoleSettings("viewer", map[string]string{groupCN: "user"})
 		Expect(err).ToNot(HaveOccurred())
 		d := testutil.OpenDB(GinkgoT(), "server")
 		s := newLDAPTestServer(GinkgoT(), d, liveLDAPClient(GinkgoT(), url), roles)

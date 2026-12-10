@@ -70,11 +70,11 @@ curl -X POST localhost:8080/api/v1/projects/site/hook \
   -H "Authorization: Bearer <token>" -d '{"branch": "release-1.4"}'
 ```
 
-```yaml
-auth:
-  roles:
-    users:
-      sync-bot: machine
+Create the service account with the `machine` role stored on it (then mint an
+API token for it):
+
+```sh
+strangle-server user add sync-bot --role machine -s server.yml
 ```
 
 A bad `strangle.yml` in the checkout keeps the previous playbook list and

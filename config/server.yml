@@ -53,11 +53,15 @@ workdir: ../tests/workdir/
 # identity, tokens are managed under an empty owner.
 auth_disable: true
 
-# Accounts live in the database above:
-#   strangle-server user add <name> --password-stdin
+# Accounts live in the database above, roles included:
+#   strangle-server user add <name> --role admin --password-stdin
 # auth:
 #   local:
 #     enabled: true        # local user login; the default is off
+#   roles:
+#     default: viewer      # role for identities without a more specific mapping
+#     groups:
+#       ops: secret-manager  # group -> role, for LDAP/OAuth2 identities
 #   ldap:
 #     enabled: true        # LDAP login; url and base_dn become required
 #     url: ldap://ldap.example.com

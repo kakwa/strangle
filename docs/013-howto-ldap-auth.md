@@ -87,10 +87,9 @@ auth:
       strangle-users: user
 ```
 
-Resolution takes the **highest** of the default role, the role mapped for the
-username (`roles.users`) and the roles mapped for each of the user's groups;
-a lower mapping never downgrades. With `default: none`, identities that match
-no mapping are denied access entirely.
+Resolution takes the **highest** of the default role and the roles mapped for
+each of the user's groups; a lower mapping never downgrades. With
+`default: none`, identities that match no mapping are denied access entirely.
 
 ## 4. Restart and verify
 
@@ -100,5 +99,5 @@ answer `403 insufficient-role` when the role is too low (see the
 [API error model](./999-problems.md#insufficient-role)).
 
 > [!TIP]
-> Local accounts created with `strangle-server user add` have no groups, so
-> for them only `roles.default` and `roles.users` apply.
+> Local accounts carry their roles with them (set with `strangle-server user
+> add --role`), so `roles.default` is only their fallback.

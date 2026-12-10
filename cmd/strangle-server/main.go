@@ -47,18 +47,10 @@ var (
 
 func main() {
 	root := &cobra.Command{
-		Use:   "strangle-server",
-		Short: "Run the strangle server and its workers.",
-		// The error is printed by main; keep cobra from printing it too.
+		Use:           "strangle-server",
+		Short:         "Run Strangle Ansible controler server/helpers.",
 		SilenceErrors: true,
 		SilenceUsage:  true,
-		Long: "strangle-server applies Ansible playbooks from a project of projects " +
-			"on a schedule and reports on the results through an HTTP API and web UI.\n\n" +
-			"It reads two configuration files: a server file with process-level " +
-			"settings and a project file listing the Ansible projects to apply. " +
-			"Each project directory must contain its own strangle.yml.\n\n" +
-			"Run \"strangle-server serve\" to start the master process, and " +
-			"\"strangle-server user\" to create the local UI accounts it logs in with.",
 	}
 
 	root.AddCommand(serveCmd())
@@ -76,7 +68,7 @@ func main() {
 func serveCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "Start the strangle server (master process).",
+		Short: "Start the Strangle server (master process).",
 		RunE:  run,
 	}
 	cmd.Flags().StringVarP(&serverConfigPath, "server-config", "s", "", "path to the server configuration file")
@@ -86,8 +78,9 @@ func serveCmd() *cobra.Command {
 	return cmd
 }
 
-// workerCmd is the subcommand run inside a worker child process: it serves
+// workerCmd is the subcommand run for a worker child process: it serves
 // the worker JSON-RPC API over a unix socket.
+// It's typically run by the master process
 func workerCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "worker",
@@ -119,26 +112,21 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 	defer func() { _ = lg.Sync() }()
 
-	// River emits its own client and migration logs at a separately
-	// configurable level, so they can be kept quiet while strangle's logs
-	// stay verbose. The queue adds the riverqueue component field itself.
+	// Set river (job scheduler) log level
 	riverLG, err := logging.New(conf.Server.RiverLogs.Level)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = riverLG.Sync() }()
 
-	// GORM's SQL statements are logged at a separately configurable level, so
-	// query chatter can be quietened (or turned on at debug) while strangle's
-	// own logs stay verbose.
+	// Set GORM's SQL log level.
 	dbQueryLG, err := logging.New(conf.Server.DatabaseLogs.Level)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = dbQueryLG.Sync() }()
 
-	// Each subsystem tags its own entries; these component loggers are for
-	// the master/worker process-level entries that sit outside them.
+	// Create logger for each component
 	apiLG := logging.WithComponent(lg, logging.ComponentAPI)
 	dbLG := logging.WithComponent(lg, logging.ComponentDB)
 	managerLG := logging.WithComponent(lg, logging.ComponentWorkerManager)
@@ -275,7 +263,7 @@ func run(cmd *cobra.Command, args []string) error {
 		Sessions: sessions,
 	}
 	if conf.Server.Auth.Roles.Enabled() {
-		rs, rerr := auth.NewRoleSettings(conf.Server.Auth.Roles.Default, conf.Server.Auth.Roles.Users, conf.Server.Auth.Roles.Groups)
+		rs, rerr := auth.NewRoleSettings(conf.Server.Auth.Roles.Default, conf.Server.Auth.Roles.Groups)
 		if rerr != nil {
 			return fail("failed to parse role settings: %w", rerr)
 		}

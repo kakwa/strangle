@@ -80,19 +80,18 @@ func (r Role) AtLeast(other Role) bool {
 }
 
 // RoleSettings maps identities to roles. Resolution takes the highest of:
-// the default role, the role configured for the username, and the roles
-// configured for each of the user's groups. Local accounts have no groups,
-// so their role comes from Default or Users.
+// the default role and the roles configured for each of the user's groups.
+// Local accounts have no groups; their roles are stored with the account
+// itself (see ResolveLocal).
 type RoleSettings struct {
 	Default Role
-	Users   map[string]Role
 	Groups  map[string]Role
 }
 
 // NewRoleSettings builds RoleSettings from raw configuration values,
 // validating every role name. An empty default becomes RoleViewer; set it to
-// "none" to deny identities that match no explicit user or group mapping.
-func NewRoleSettings(defaultRole string, users, groups map[string]string) (*RoleSettings, error) {
+// "none" to deny identities that match no explicit group mapping.
+func NewRoleSettings(defaultRole string, groups map[string]string) (*RoleSettings, error) {
 	def := RoleViewer
 	if strings.TrimSpace(defaultRole) != "" {
 		parsed, err := ParseRole(defaultRole)
@@ -101,14 +100,7 @@ func NewRoleSettings(defaultRole string, users, groups map[string]string) (*Role
 		}
 		def = parsed
 	}
-	rs := &RoleSettings{Default: def, Users: map[string]Role{}, Groups: map[string]Role{}}
-	for name, raw := range users {
-		role, err := ParseRole(raw)
-		if err != nil {
-			return nil, fmt.Errorf("auth: user %q: %w", name, err)
-		}
-		rs.Users[name] = role
-	}
+	rs := &RoleSettings{Default: def, Groups: map[string]Role{}}
 	for name, raw := range groups {
 		role, err := ParseRole(raw)
 		if err != nil {
@@ -126,11 +118,27 @@ func (rs *RoleSettings) Resolve(username string, groups []string) Role {
 		return RoleAdmin
 	}
 	role := rs.Default
-	if r, ok := rs.Users[username]; ok && r.AtLeast(role) {
-		role = r
-	}
 	for _, g := range groups {
 		if r, ok := rs.Groups[g]; ok && r.AtLeast(role) {
+			role = r
+		}
+	}
+	return role
+}
+
+// ResolveLocal returns the role for a local account: the highest of what the
+// settings resolve (the default role; local accounts have no groups) and the
+// roles stored with the account itself. Unknown stored role names are skipped
+// — they are rejected when written, so this only guards against hand-edited
+// rows.
+func (rs *RoleSettings) ResolveLocal(username string, roles []string) Role {
+	role := rs.Resolve(username, nil)
+	for _, raw := range roles {
+		r, err := ParseRole(raw)
+		if err != nil {
+			continue
+		}
+		if r.AtLeast(role) {
 			role = r
 		}
 	}

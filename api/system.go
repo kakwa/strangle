@@ -56,6 +56,16 @@ func (s *Server) resolveRole(name string, groups []string) auth.Role {
 	return s.authn.Roles.Resolve(name, groups)
 }
 
+// resolveLocalRole maps a local account to its role: the configured default
+// raised by the roles stored with the account itself. A nil role settings
+// (roles not configured) resolves everything to admin.
+func (s *Server) resolveLocalRole(name string, roles []string) auth.Role {
+	if s.authn.Roles == nil {
+		return auth.RoleAdmin
+	}
+	return s.authn.Roles.ResolveLocal(name, roles)
+}
+
 // Health godoc
 //
 // @ID      get_health
@@ -98,9 +108,9 @@ func (s *Server) Login(c *echo.Context) error {
 		// Same error for unknown user and wrong password: no account enumeration.
 		return errInvalidCredentials()
 	}
-	// The role is fixed for the lifetime of the session; a role reassignment
-	// takes effect at the next login.
-	role := s.resolveRole(user.Name, nil)
+	// The role is fixed for the lifetime of the session; a role change via
+	// `strangle-server user update` takes effect at the next login.
+	role := s.resolveLocalRole(user.Name, user.Roles)
 	token, err := s.sessions.Create(c.Request().Context(), user.Name, role)
 	if err != nil {
 		return errInternal(err)

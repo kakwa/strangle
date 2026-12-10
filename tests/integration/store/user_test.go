@@ -56,4 +56,51 @@ var _ = Describe("User store", func() {
 		// not boot with a stray account (which would enable authentication).
 		Expect(users.RemoveUser(ctx, "bob")).To(Succeed())
 	})
+
+	It("stores roles with the account and updates them", func() {
+		d, _ := openTestDB(GinkgoT())
+		defer d.Close()
+
+		ctx := context.Background()
+		users := d.Users()
+
+		hash, err := auth.HashPassword("s3cret")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(users.CreateUser(ctx, "alice", hash, "admin", "user")).To(Succeed())
+		// Unknown role names are rejected at write time.
+		Expect(users.CreateUser(ctx, "carol", hash, "root")).To(HaveOccurred())
+
+		u, err := users.GetUser(ctx, "alice")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(u.Roles).To(Equal([]string{"admin", "user"}))
+
+		// Updating the roles leaves the password alone.
+		Expect(users.UpdateUser(ctx, "alice", "", []string{"viewer"})).To(Succeed())
+		u, err = users.GetUser(ctx, "alice")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(u.Roles).To(Equal([]string{"viewer"}))
+		Expect(u.Hash).To(Equal(hash))
+
+		// Updating the password leaves the roles alone.
+		newHash, err := auth.HashPassword("n3w-s3cret")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(users.UpdateUser(ctx, "alice", newHash, nil)).To(Succeed())
+		u, err = users.GetUser(ctx, "alice")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(u.Hash).To(Equal(newHash))
+		Expect(auth.VerifyPassword(u.Hash, "n3w-s3cret")).To(BeTrue())
+		Expect(u.Roles).To(Equal([]string{"viewer"}))
+
+		// An empty slice clears the stored roles.
+		Expect(users.UpdateUser(ctx, "alice", "", []string{})).To(Succeed())
+		u, err = users.GetUser(ctx, "alice")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(u.Roles).To(BeEmpty())
+
+		// Unknown user and unknown role are rejected.
+		Expect(users.UpdateUser(ctx, "nobody", "", nil)).To(MatchError(auth.ErrNotFound))
+		Expect(users.UpdateUser(ctx, "alice", "", []string{"root"})).To(HaveOccurred())
+
+		Expect(users.RemoveUser(ctx, "alice")).To(Succeed())
+	})
 })

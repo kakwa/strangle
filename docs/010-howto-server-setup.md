@@ -96,13 +96,16 @@ playbooks:
 
 ## 4. Create admin user
 
-Create a local account (the password can also be read from stdin with `--password-stdin`):
+Create a local account with the `admin` role. The password is prompted for on
+the terminal, or read from stdin with `--password-stdin` / the
+`STRANGLE_USER_ADD_PASSWORD` environment variable:
 
 ```sh
-./bin/strangle-server user add admin --password '<change-me>' -s server.yml
+./bin/strangle-server user add admin --role admin -s server.yml
 ```
 
-This stores the account in the configured database. Local login must be enabled in `server.yml` (`auth.local.enabled: true`).
+This stores the account and its roles in the configured database. Local login
+must be enabled in `server.yml` (`auth.local.enabled: true`).
 
 ## 5. Start the server
 

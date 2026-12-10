@@ -20,7 +20,8 @@ import (
 // newRolesTestServer builds an auth-on server with the given role settings
 // over the standard test projects. The users table carries alice (admin),
 // bob (user), carol (viewer default), dave (secret-manager) and bot
-// (machine); the role settings decide what each of them may do.
+// (machine); the roles are stored with each account, and the role settings
+// supply the default everyone else gets.
 func newRolesTestServer(t GinkgoTInterface, rs *auth.RoleSettings) *api.Server {
 	t.Helper()
 	st := testutil.OpenDB(t, "roles")
@@ -28,11 +29,11 @@ func newRolesTestServer(t GinkgoTInterface, rs *auth.RoleSettings) *api.Server {
 		t.Fatalf("SyncProjects: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	seedUser(t, st.Users(), "alice", "s3cret")
-	seedUser(t, st.Users(), "bob", "s3cret")
+	seedUser(t, st.Users(), "alice", "s3cret", "admin")
+	seedUser(t, st.Users(), "bob", "s3cret", "user")
 	seedUser(t, st.Users(), "carol", "s3cret")
-	seedUser(t, st.Users(), "dave", "s3cret")
-	seedUser(t, st.Users(), "bot", "s3cret")
+	seedUser(t, st.Users(), "dave", "s3cret", "secret-manager")
+	seedUser(t, st.Users(), "bot", "s3cret", "machine")
 	apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
 	return api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
 		&controller.Controller{Applier: apr, Store: st},
@@ -67,9 +68,9 @@ var _ = Describe("Role Settings Route Gating", func() {
 	var cookies map[string]*http.Cookie
 
 	BeforeEach(func() {
-		rs, err := auth.NewRoleSettings("viewer",
-			map[string]string{"alice": "admin", "bob": "user",
-				"dave": "secret-manager", "bot": "machine"}, nil)
+		// The per-account roles live with the users; the settings only set
+		// the default role for identities with no stored roles.
+		rs, err := auth.NewRoleSettings("viewer", nil)
 		Expect(err).ToNot(HaveOccurred())
 		s = newRolesTestServer(GinkgoT(), rs)
 		cookies = map[string]*http.Cookie{}
@@ -226,7 +227,7 @@ var _ = Describe("Open Mode", func() {
 		st := testutil.OpenDB(GinkgoT(), "roles")
 		Expect(st.SyncProjects(context.Background(), testProjects)).To(Succeed())
 		GinkgoT().Cleanup(func() { _ = st.Close() })
-		rs, err := auth.NewRoleSettings("viewer", nil, nil)
+		rs, err := auth.NewRoleSettings("viewer", nil)
 		Expect(err).ToNot(HaveOccurred())
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st},
@@ -241,14 +242,15 @@ var _ = Describe("Open Mode", func() {
 var _ = Describe("Bearer Token Role Resolution", func() {
 	It("resolves the owner's role on every request", func() {
 		// bob's token passes the user gate but is refused at the admin gate.
-		rs, err := auth.NewRoleSettings("viewer", map[string]string{"bob": "user"}, nil)
+		rs, err := auth.NewRoleSettings("viewer", nil)
 		Expect(err).ToNot(HaveOccurred())
 		st := testutil.OpenDB(GinkgoT(), "roles")
 		Expect(st.SyncProjects(context.Background(), testProjects)).To(Succeed())
 		GinkgoT().Cleanup(func() { _ = st.Close() })
-		// Seed bob as a user: local login is enabled, so the token resolves
-		// against the user store and role settings.
-		seedUser(GinkgoT(), st.Users(), "bob", "s3cret")
+		// Seed bob as a user with the user role stored on the account: local
+		// login is enabled, so the token resolves against the user store and
+		// picks up the stored roles.
+		seedUser(GinkgoT(), st.Users(), "bob", "s3cret", "user")
 		// Seed bob's token directly: creating one through the API needs the
 		// admin role, which is exactly the gate under test.
 		raw, _, err := st.Tokens().Create(context.Background(), "bob", "bob-ci", time.Hour)

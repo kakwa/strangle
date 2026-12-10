@@ -89,20 +89,17 @@ Strangle roles, in increasing privilege: `viewer`, `machine`, `user`,
 auth:
   roles:
     default: viewer # identities matching no mapping get this role
-    users:
-      alice: admin # optional per-user override
     groups:
       strangle-admins: admin
       strangle-ops: secret-manager
       strangle-users: user
 ```
 
-Resolution takes the **highest** of the default role, the role mapped for the
-username and the roles mapped for each of the user's groups; a lower mapping
-never downgrades. With `default: none`, identities that match no mapping are
-denied access entirely. If you omit the whole `auth.roles` block, every
-identity is an admin — set at least `default` before exposing Strangle beyond
-localhost.
+Resolution takes the **highest** of the default role and the roles mapped for
+each of the user's groups; a lower mapping never downgrades. With
+`default: none`, identities that match no mapping are denied access entirely.
+If you omit the whole `auth.roles` block, every identity is an admin — set at
+least `default` before exposing Strangle beyond localhost.
 
 ## 5. Restart and verify
 
@@ -118,5 +115,5 @@ calls answer `403 insufficient-role` when the role is too low (see the
 
 > [!TIP]
 > Keep `auth.local.enabled: true` as a break-glass login while setting this
-> up: local accounts created with `strangle-server user add` have no groups, so
-> for them only `roles.default` and `roles.users` apply.
+> up: local accounts carry their roles with them (set with `strangle-server
+> user add --role`), so `roles.default` is only their fallback.

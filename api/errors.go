@@ -135,7 +135,7 @@ func errAuthenticationDisabled() *problems.Problem {
 // errLocalLoginDisabled covers local login while the local backend is off.
 func errLocalLoginDisabled() *problems.Problem {
 	return problems.NewDetailedProblem(http.StatusUnauthorized,
-		"local login is not enabled: set auth.local.enabled to true and create the first account with strangle-server user add <name> --password <pw>").
+		"local login is not enabled: set auth.local.enabled to true and create an account with strangle-server user add").
 		WithType(problemType("local-login-disabled")).
 		WithTitle("Local login is disabled")
 }

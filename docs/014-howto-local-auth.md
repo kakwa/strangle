@@ -31,13 +31,16 @@ auth:
 ## 2. Create an account
 
 ```sh
-./bin/strangle-server user add <name> --password '<password>' -s server.yml
+./bin/strangle-server user add <name> -s server.yml
 ```
 
-To avoid putting the password on the command line, read it from stdin:
+The password is prompted for on the terminal (with confirmation). To script it,
+read the password from stdin or from the `STRANGLE_USER_ADD_PASSWORD`
+environment variable instead:
 
 ```sh
-./bin/strangle-server user add <name> --password-stdin -s server.yml
+printf '%s\n' "$PASSWORD" | ./bin/strangle-server user add <name> --password-stdin -s server.yml
+STRANGLE_USER_ADD_PASSWORD="$PASSWORD" ./bin/strangle-server user add admin42 -s server.yml
 ```
 
 The command opens the database configured in `server.yml` (so run it against the
@@ -45,11 +48,23 @@ same `server.yml` the server uses). Passwords are stored as hashes.
 
 ## 3. Manage accounts
 
-List accounts:
+List accounts (with their stored roles):
 
 ```sh
 ./bin/strangle-server user list -s server.yml
 ```
+
+Change an account's roles and/or password:
+
+```sh
+./bin/strangle-server user update <name> --role viewer -s server.yml
+printf '%s\n' "$NEW_PASSWORD" | ./bin/strangle-server user update admin42 --password-stdin -s server.yml
+```
+
+`--role` replaces the stored roles (`--role ""` clears them); without it the
+roles are left untouched. The password is changed from `--password-stdin`, or
+prompted for on the terminal (an empty answer keeps the current password). A
+role change takes effect at the account's next login.
 
 Remove an account:
 
@@ -59,8 +74,14 @@ Remove an account:
 
 ## 4. Assign roles (optional)
 
-Local accounts have no groups, so their role comes from `auth.roles.default`
-and per-user mappings in `auth.roles.users`:
+A local account's role is stored with the account itself, set with `--role` when
+you create it or `user update` afterwards. `auth.roles.default` is the role for
+accounts with no stored roles (and for LDAP/OAuth2 identities that match no
+group mapping):
+
+```sh
+./bin/strangle-server user add admin42 --role admin -s server.yml
+```
 
 ```yaml
 auth:
@@ -68,9 +89,6 @@ auth:
     enabled: true
   roles:
     default: viewer
-    users:
-      admin: admin
-      alice: user
 ```
 
 Roles, in increasing privilege: `viewer`, `machine`, `user`, `secret-manager`,

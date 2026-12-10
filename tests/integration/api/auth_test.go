@@ -28,13 +28,13 @@ func newAuthTestServer(t GinkgoTInterface, d *store.DB, serverCfg *cfg.ServerCon
 	return api.New(serverCfg, &controller.Controller{Applier: apr, Store: d}, &api.Authenticator{Users: d.Users(), Sessions: d.Sessions()}, zap.NewNop())
 }
 
-func seedUser(t GinkgoTInterface, users auth.UserStore, name, pw string) {
+func seedUser(t GinkgoTInterface, users auth.UserStore, name, pw string, roles ...string) {
 	t.Helper()
 	hash, err := auth.HashPassword(pw)
 	if err != nil {
 		t.Fatalf("HashPassword() error: %v", err)
 	}
-	if err := users.CreateUser(context.Background(), name, hash); err != nil {
+	if err := users.CreateUser(context.Background(), name, hash, roles...); err != nil {
 		t.Fatalf("CreateUser() error: %v", err)
 	}
 }
