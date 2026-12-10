@@ -185,7 +185,7 @@ Examples: `postgres://user:pwd@db.example:5432/strangle`, `sqlite://strangle-tes
 | ---------------- | ------- | -------------------------------------------- | --------------------------------------------------------------------------------------- |
 | `database.dsn`   | —       | `postgres://user:pwd@db.example:5432/strangle` | (Required) Database connection string; `postgres://` or `postgresql://` selects PostgreSQL, anything else SQLite. |
 
-See [Set up the database](./011-howto-database.md).
+See [Set up Base Strangle Server](./010-howto-server-setup.md) for a full worked example.
 
 ## Encryption
 
@@ -246,6 +246,8 @@ See [Set up LDAP authentication](./012-howto-ldap-auth.md).
 | `auth.oauth2.groups_claim`      | —                      | `groups`                                       | Userinfo claim carrying group names (list or comma string); empty disables group-role mapping.       |
 | `auth.oauth2.ca_file`           | —                      | `/etc/ssl/certs/idp-ca.pem`                   | PEM file of CA certificates trusted for the provider's TLS connection; system root CAs when empty.    |
 | `auth.oauth2.skip_tls_verify`   | `false`                | `true`                                         | Disable TLS certificate verification.                                                                 |
+
+See [Set up OIDC authentication](./011-howto-oidc-auth.md).
 
 ## Roles
 

@@ -133,7 +133,10 @@ exercised against PostgreSQL in tests and in the
 
 ## Next steps
 
-- [server.yml reference](./020-reference-server-yml.md) — all keys, including
-  LDAP and OAuth2/OIDC login
-- [Manage projects](./013-howto-manage-projects.md)
+- [Set up OIDC authentication](./011-howto-oidc-auth.md) — OAuth2/OIDC login
+  with group-to-role mapping
+- [Set up LDAP authentication](./012-howto-ldap-auth.md)
+- [server.yml reference](./020-reference-server-yml.md) — all keys
+- [project.yml reference](./021-reference-project-yml.md) — point Strangle at
+  your Ansible projects
 - [Manage secrets](./014-howto-secrets.md)

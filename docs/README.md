@@ -16,6 +16,8 @@ information, and an understanding of how Strangle works under the hood.
   server, one project and a playbook that pushes a file into `/tmp/`.
 - [Set up Base Strangle Server](./010-howto-server-setup.md) — the real
   `server.yml`: database (PostgreSQL or SQLite), auth, workers, retention, TLS.
+- [Set up OIDC authentication](./011-howto-oidc-auth.md) — OAuth2/OIDC login
+  with group-to-role mapping.
 - [Set up LDAP authentication](./012-howto-ldap-auth.md) — LDAP login with
   group-to-role mapping.
 - [Set up SSH](./013-howto-ssh.md) — deploy keys, host-key policies,

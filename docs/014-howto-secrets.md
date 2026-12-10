@@ -14,8 +14,8 @@ see [Secrets](./024-reference-secrets.md).
 ## 1. Store a secret
 
 Internal storage encrypts values at rest with the server's
-`encryption.key` (see [Set up key server
-server)](./010-ferver-server.md)). Create a secret in the UI under
+`encryption.key` (see
+[Set up Base Strangle Server](./010-howto-server-setup.md)). Create a secret in the UI under
 **Secrets**, or through the API:
 
 ```text
