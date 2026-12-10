@@ -161,4 +161,4 @@ the next run pick the change up — no restart needed.
 - [Set up the database](./011-howto-database.md) — move off SQLite to
   PostgreSQL.
 - [Set up SSH](./013-howto-ssh.md) — run playbooks against real hosts.
-- [server.yml reference](./020-reference-server.md) — every configuration key.
+- [server.yml reference](./020-reference-server-yml.md) — every configuration key.

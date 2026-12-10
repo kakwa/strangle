@@ -28,7 +28,7 @@ automation.
 - List endpoints return a cursor-paginated envelope; see
   [List responses and pagination](./internals/004-api-pagination.md).
 - The API serves the embedded web UI as well; see the
-  [server reference](./020-reference-server.md) for `listen_addr` and TLS.
+  [server reference](./020-reference-server-yml.md) for `listen_addr` and TLS.
 
 ## Regenerating the document
 

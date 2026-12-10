@@ -29,11 +29,13 @@ information, and an understanding of how Strangle works under the hood.
 
 ## Reference
 
-- [server.yml](./020-reference-server.md) — every server
+- [server.yml](./020-reference-server-yml.md) — every server
   configuration key: settings, database, encryption, auth, roles, sandbox,
   retention, vault.
-- [project.yml and strangle.yml](./021-reference-projects.md) —
-  project list, playbooks, schedules, run options, git, templating.
+- [project.yml](./021-reference-project-yml.md) — project list,
+  paths, template vars, git sync, retention, SSH keys.
+- [strangle.yml](./022-reference-strangle-yml.md) — playbooks,
+  schedules, run options, templating.
 - [SSH](./023-reference-ssh.md) — transport options, key sources,
   host-key policies, certificate backends.
 - [Secrets](./024-reference-secrets.md) — endpoints, storage,

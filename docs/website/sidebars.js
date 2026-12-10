@@ -23,8 +23,9 @@ const sidebars = {
       label: 'Reference',
       collapsed: false,
       items: [
-        'reference-server',
-        'reference-projects',
+        'reference-server-yml',
+        'reference-project-yml',
+        'reference-strangle-yml',
         'reference-ssh',
         'reference-secrets',
         'reference-facts',

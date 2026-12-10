@@ -8,7 +8,7 @@ title: 'Set up key server parameters'
 This guide sets up a working `server.yml` with the parameters every Strangle
 deployment needs, then points it at your Ansible projects and starts the
 server. For the exhaustive list of keys, see the
-[server.yml reference](./020-reference-server.md).
+[server.yml reference](./020-reference-server-yml.md).
 
 ## 1. Write the server configuration
 
@@ -60,11 +60,11 @@ must be enabled, or the server refuses to start:
 
 - **LDAP** — see [Set up LDAP authentication](./012-howto-ldap-auth.md).
 - **OAuth2/OIDC** — see the
-  [reference](./020-reference-server.md#oauth2--oidc).
+  [reference](./020-reference-server-yml.md#oauth2--oidc).
 
 Map identities to Strangle roles with the `auth.roles` block; without it every
 authenticated identity is an `admin`. See
-[Roles](./020-reference-server.md#roles).
+[Roles](./020-reference-server-yml.md#roles).
 
 ## 3. Declare your projects
 
@@ -92,7 +92,7 @@ playbooks:
 ```
 
 `project.yml` and `strangle.yml` are fully documented in the
-[projects reference](./021-reference-projects.md).
+[projects reference](./021-reference-project-yml.md).
 
 ## 4. Start the server
 
@@ -107,5 +107,5 @@ Open `http://localhost:8080` (or your `listen_addr`) and sign in.
 - [Create the PostgreSQL database](./011-howto-database.md)
 - [Set up LDAP authentication](./012-howto-ldap-auth.md)
 - [Set up SSH](./013-howto-ssh.md) for real hosts
-- [server.yml reference](./020-reference-server.md) for TLS, retention,
+- [server.yml reference](./020-reference-server-yml.md) for TLS, retention,
   sandboxing and every other key
