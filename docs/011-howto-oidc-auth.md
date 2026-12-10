@@ -31,7 +31,7 @@ substitute your provider's equivalents.
 
 `redirect_url` must point at this server's callback endpoint —
 `https://<your-strangle-host>/api/v1/login/oauth2/callback`. Register exactly
-that URI on the client (Keycloak: *Valid redirect URIs*).
+that URI on the client (Keycloak: _Valid redirect URIs_).
 
 ## 2. Register a confidential client
 

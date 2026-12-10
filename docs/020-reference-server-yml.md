@@ -163,27 +163,27 @@ vault:
 
 ## Server settings
 
-| Parameter                        | Default                              | Example                                | Description                                                                                           |
-| -------------------------------- | ------------------------------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `listen_addr`                    | `:8080`                              | `127.0.0.1:9090`                       | API and UI address.                                                                                   |
-| `tls.enabled`                    | `false`                              | `true`                                 | Serve the API and UI over HTTPS; both files below are then required.                                  |
-| `tls.cert_file` / `tls.key_file` | —                                    | `/etc/strangle/tls.crt`                | The TLS certificate and key (Required when `tls.enabled` is set); only used when `tls.enabled` is true. |
-| `log_level`                      | `info`                               | `debug`                                | `debug`, `info`, `warn`, `error` (`warning` is accepted as an alias for `warn`); JSON logs on stderr. |
-| `river_logs.level`               | `warn`                               | `error`                                | River client/migrator logs.                                                                           |
-| `database_logs.level`            | `warn`                               | `debug`                                | GORM SQL logs; `debug` logs every query.                                                              |
-| `schedule`                       | `@every 15m`                         | `'0 3 * * 1'`                          | Fallback cron schedule.                                                                               |
-| `workers`                        | `1`                                  | `2`                                    | Worker processes spawned per project.                                                                 |
-| `workdir`                        | `workdir` beside `server.yml`        | `/var/lib/strangle`                    | Base Strangle working direct. Relative paths resolve against the directory of `server.yml`.           |
-| `problem_docs_url`               | [API error types](./999-problems.md) | `https://problems.example.com`         | Base URL in the API's problem documentation.                                                          |
+| Parameter                        | Default                              | Example                        | Description                                                                                             |
+| -------------------------------- | ------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `listen_addr`                    | `:8080`                              | `127.0.0.1:9090`               | API and UI address.                                                                                     |
+| `tls.enabled`                    | `false`                              | `true`                         | Serve the API and UI over HTTPS; both files below are then required.                                    |
+| `tls.cert_file` / `tls.key_file` | —                                    | `/etc/strangle/tls.crt`        | The TLS certificate and key (Required when `tls.enabled` is set); only used when `tls.enabled` is true. |
+| `log_level`                      | `info`                               | `debug`                        | `debug`, `info`, `warn`, `error` (`warning` is accepted as an alias for `warn`); JSON logs on stderr.   |
+| `river_logs.level`               | `warn`                               | `error`                        | River client/migrator logs.                                                                             |
+| `database_logs.level`            | `warn`                               | `debug`                        | GORM SQL logs; `debug` logs every query.                                                                |
+| `schedule`                       | `@every 15m`                         | `'0 3 * * 1'`                  | Fallback cron schedule.                                                                                 |
+| `workers`                        | `1`                                  | `2`                            | Worker processes spawned per project.                                                                   |
+| `workdir`                        | `workdir` beside `server.yml`        | `/var/lib/strangle`            | Base Strangle working direct. Relative paths resolve against the directory of `server.yml`.             |
+| `problem_docs_url`               | [API error types](./999-problems.md) | `https://problems.example.com` | Base URL in the API's problem documentation.                                                            |
 
 ## Database
 
 Strangle supports either PostgreSQL or SQLite.
 Examples: `postgres://user:pwd@db.example:5432/strangle`, `sqlite://strangle-test.db`.
 
-| Parameter        | Default | Example                                      | Description                                                                             |
-| ---------------- | ------- | -------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `database.dsn`   | —       | `postgres://user:pwd@db.example:5432/strangle` | (Required) Database connection string; `postgres://` or `postgresql://` selects PostgreSQL, anything else SQLite. |
+| Parameter      | Default | Example                                        | Description                                                                                                       |
+| -------------- | ------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `database.dsn` | —       | `postgres://user:pwd@db.example:5432/strangle` | (Required) Database connection string; `postgres://` or `postgresql://` selects PostgreSQL, anything else SQLite. |
 
 See [Set up Base Strangle Server](./010-howto-server-setup.md) for a full worked example.
 
@@ -194,9 +194,9 @@ secret values (including the rotation `__old_values__` companions) and SSH priva
 
 This is always on, so `encryption.key` is required and the server refuses to start without it.
 
-| Parameter        | Default | Example                     | Description                                                                            |
-| ---------------- | ------- | --------------------------- | -------------------------------------------------------------------------------------- |
-| `encryption.key` | —       | `<openssl rand -base64 32>` | (Required) Base64 AES key (16/24/32 bytes) protecting secret and SSH private keys.    |
+| Parameter        | Default | Example                     | Description                                                                        |
+| ---------------- | ------- | --------------------------- | ---------------------------------------------------------------------------------- |
+| `encryption.key` | —       | `<openssl rand -base64 32>` | (Required) Base64 AES key (16/24/32 bytes) protecting secret and SSH private keys. |
 
 ## Authentication
 
@@ -205,47 +205,47 @@ At least one login backend must be enabled (unless `auth_disable` is set to `tru
 The authz backends supported **local** accounts, **LDAP** and **OAuth2/OIDC**.
 Groups can be mapped to Strangle roles.
 
-| Parameter              | Default  | Example                | Description                                                                                                     |
-| ---------------------- | -------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `auth_disable`         | `false`  | `true`                 | Run the API open (development only); unless set, at least one login backend must be enabled.                    |
-| `auth.local.enabled`   | `false`  | `true`                 | Enable local strangle user login (accounts created via `strangle-server user add`).                           |
-| `auth.roles.default`   | `viewer` | `admin`                | Role every identity gets unless a user or group mapping grants a higher one; `none` denies unmapped identities. |
-| `auth.roles.users`     | —        | `{ alice: admin }`     | User-to-role mapping, applied on top of the default.                                                            |
-| `auth.roles.groups`    | —        | `{ ops: secret-manager }` | `group: role` map applied to groups from the login backend.                                                  |
+| Parameter            | Default  | Example                   | Description                                                                                                     |
+| -------------------- | -------- | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `auth_disable`       | `false`  | `true`                    | Run the API open (development only); unless set, at least one login backend must be enabled.                    |
+| `auth.local.enabled` | `false`  | `true`                    | Enable local strangle user login (accounts created via `strangle-server user add`).                             |
+| `auth.roles.default` | `viewer` | `admin`                   | Role every identity gets unless a user or group mapping grants a higher one; `none` denies unmapped identities. |
+| `auth.roles.users`   | —        | `{ alice: admin }`        | User-to-role mapping, applied on top of the default.                                                            |
+| `auth.roles.groups`  | —        | `{ ops: secret-manager }` | `group: role` map applied to groups from the login backend.                                                     |
 
 ### LDAP
 
-| Parameter                     | Default    | Example                          | Description                                                                            |
-| ----------------------------- | ---------- | -------------------------------- | -------------------------------------------------------------------------------------- |
-| `auth.ldap.enabled`           | `false`    | `true`                           | Enable LDAP login.        |
-| `auth.ldap.url`               | —          | `ldaps://ldap.example.com`       | LDAP/LDAPS URL (Required when `auth.ldap.enabled`).                                    |
-| `auth.ldap.base_dn`           | —          | `ou=people,dc=example,dc=com`    | Base DN for user searches (Required with `url`).                                       |
-| `auth.ldap.user_filter`       | `(uid=%s)` | `(mail=%s)`                      | Search filter for user entries; `%s` is replaced with the escaped username.            |
-| `auth.ldap.bind_dn`           | —          | `cn=service,dc=example,dc=com`   | Service account used before searching (directories without anonymous reads).           |
-| `auth.ldap.bind_password`     | —          | `<password>`                     | Service account password.                                                              |
-| `auth.ldap.group_base_dn`     | —          | `ou=groups,dc=example,dc=com`    | Base DN for group searches; empty disables group (and group-role) resolution.          |
-| `auth.ldap.group_user_attr`   | `member`   | `uniqueMember`                   | Group attribute that lists member DNs.                                                 |
-| `auth.ldap.ca_file`           | —          | `/etc/ssl/certs/ldap-ca.pem`     | PEM file of CA certificates trusted for an `ldaps://` URL; system root CAs when empty. |
-| `auth.ldap.skip_tls_verify`   | `false`    | `true`                           | Disable TLS certificate verification.                                                  |
+| Parameter                   | Default    | Example                        | Description                                                                            |
+| --------------------------- | ---------- | ------------------------------ | -------------------------------------------------------------------------------------- |
+| `auth.ldap.enabled`         | `false`    | `true`                         | Enable LDAP login.                                                                     |
+| `auth.ldap.url`             | —          | `ldaps://ldap.example.com`     | LDAP/LDAPS URL (Required when `auth.ldap.enabled`).                                    |
+| `auth.ldap.base_dn`         | —          | `ou=people,dc=example,dc=com`  | Base DN for user searches (Required with `url`).                                       |
+| `auth.ldap.user_filter`     | `(uid=%s)` | `(mail=%s)`                    | Search filter for user entries; `%s` is replaced with the escaped username.            |
+| `auth.ldap.bind_dn`         | —          | `cn=service,dc=example,dc=com` | Service account used before searching (directories without anonymous reads).           |
+| `auth.ldap.bind_password`   | —          | `<password>`                   | Service account password.                                                              |
+| `auth.ldap.group_base_dn`   | —          | `ou=groups,dc=example,dc=com`  | Base DN for group searches; empty disables group (and group-role) resolution.          |
+| `auth.ldap.group_user_attr` | `member`   | `uniqueMember`                 | Group attribute that lists member DNs.                                                 |
+| `auth.ldap.ca_file`         | —          | `/etc/ssl/certs/ldap-ca.pem`   | PEM file of CA certificates trusted for an `ldaps://` URL; system root CAs when empty. |
+| `auth.ldap.skip_tls_verify` | `false`    | `true`                         | Disable TLS certificate verification.                                                  |
 
 See [Set up LDAP authentication](./012-howto-ldap-auth.md).
 
 ### OAuth2 / OIDC
 
-| Parameter                       | Default                | Example                                        | Description                                                                                        |
-| ------------------------------- | ---------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `auth.oauth2.enabled`           | `false`                | `true`                                         | Enable OAuth2/OIDC login.                                                                            |
-| `auth.oauth2.client_id`         | —                      | `strangle`                                     | Registered OAuth2 client ID (Required when enabled).                                                 |
-| `auth.oauth2.client_secret`     | —                      | `<client-secret>`                              | Registered OAuth2 client secret (Required when enabled).                                             |
-| `auth.oauth2.auth_url`          | —                      | `https://idp.example.com/.../auth`             | Provider authorization endpoint (Required when enabled).                                              |
-| `auth.oauth2.token_url`         | —                      | `https://idp.example.com/.../token`            | Provider token endpoint (Required when enabled).                                                      |
-| `auth.oauth2.user_info_url`     | —                      | `https://idp.example.com/.../userinfo`         | Provider userinfo endpoint (Required when enabled).                                                   |
-| `auth.oauth2.scopes`            | `openid profile email` | `[openid, profile, email]`                     | Requested scopes.                                                                                     |
-| `auth.oauth2.redirect_url`      | —                      | `https://strangle.example.com/api/v1/login/oauth2/callback` | Must point at this server's `/api/v1/login/oauth2/callback` (Required when enabled).     |
-| `auth.oauth2.username_claim`    | `preferred_username`   | `sub`                                          | Userinfo claim carrying the username (falls back to `sub`).                                           |
-| `auth.oauth2.groups_claim`      | —                      | `groups`                                       | Userinfo claim carrying group names (list or comma string); empty disables group-role mapping.       |
-| `auth.oauth2.ca_file`           | —                      | `/etc/ssl/certs/idp-ca.pem`                   | PEM file of CA certificates trusted for the provider's TLS connection; system root CAs when empty.    |
-| `auth.oauth2.skip_tls_verify`   | `false`                | `true`                                         | Disable TLS certificate verification.                                                                 |
+| Parameter                     | Default                | Example                                                     | Description                                                                                        |
+| ----------------------------- | ---------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `auth.oauth2.enabled`         | `false`                | `true`                                                      | Enable OAuth2/OIDC login.                                                                          |
+| `auth.oauth2.client_id`       | —                      | `strangle`                                                  | Registered OAuth2 client ID (Required when enabled).                                               |
+| `auth.oauth2.client_secret`   | —                      | `<client-secret>`                                           | Registered OAuth2 client secret (Required when enabled).                                           |
+| `auth.oauth2.auth_url`        | —                      | `https://idp.example.com/.../auth`                          | Provider authorization endpoint (Required when enabled).                                           |
+| `auth.oauth2.token_url`       | —                      | `https://idp.example.com/.../token`                         | Provider token endpoint (Required when enabled).                                                   |
+| `auth.oauth2.user_info_url`   | —                      | `https://idp.example.com/.../userinfo`                      | Provider userinfo endpoint (Required when enabled).                                                |
+| `auth.oauth2.scopes`          | `openid profile email` | `[openid, profile, email]`                                  | Requested scopes.                                                                                  |
+| `auth.oauth2.redirect_url`    | —                      | `https://strangle.example.com/api/v1/login/oauth2/callback` | Must point at this server's `/api/v1/login/oauth2/callback` (Required when enabled).               |
+| `auth.oauth2.username_claim`  | `preferred_username`   | `sub`                                                       | Userinfo claim carrying the username (falls back to `sub`).                                        |
+| `auth.oauth2.groups_claim`    | —                      | `groups`                                                    | Userinfo claim carrying group names (list or comma string); empty disables group-role mapping.     |
+| `auth.oauth2.ca_file`         | —                      | `/etc/ssl/certs/idp-ca.pem`                                 | PEM file of CA certificates trusted for the provider's TLS connection; system root CAs when empty. |
+| `auth.oauth2.skip_tls_verify` | `false`                | `true`                                                      | Disable TLS certificate verification.                                                              |
 
 See [Set up OIDC authentication](./011-howto-oidc-auth.md).
 
@@ -276,38 +276,38 @@ The base Landlock policy is applied per worker, and allows the following items:
 
 If you need to add files or directories in the allowlist, or disable the sandbox completely, you can do it with the following parameters:
 
-| Parameter               | Default | Example                    | Description                                                                |
-| ----------------------- | ------- | -------------------------- | -------------------------------------------------------------------------- |
-| `sandbox.enabled`       | `true`  | `false`                    | Enable Landlock worker isolation.                                          |
-| `sandbox.read_allow`    | —       | `[/opt/roles]`             | Extra readable paths, including any `/etc` entries beyond the default set. |
-| `sandbox.write_allow`   | —       | `[/var/cache/strangle]`    | Extra writable paths.                                                      |
-| `sandbox.exec_allow`    | —       | `[/usr/bin/pvesh]`         | Extra executable binaries.                                                 |
+| Parameter             | Default | Example                 | Description                                                                |
+| --------------------- | ------- | ----------------------- | -------------------------------------------------------------------------- |
+| `sandbox.enabled`     | `true`  | `false`                 | Enable Landlock worker isolation.                                          |
+| `sandbox.read_allow`  | —       | `[/opt/roles]`          | Extra readable paths, including any `/etc` entries beyond the default set. |
+| `sandbox.write_allow` | —       | `[/var/cache/strangle]` | Extra writable paths.                                                      |
+| `sandbox.exec_allow`  | —       | `[/usr/bin/pvesh]`      | Extra executable binaries.                                                 |
 
 > [!TIP]
 > Troubleshooting sandbox access issues can be tedious. To more easily analyze issues, install `auditd` and inspect `/var/log/audit/audit.log`
 
 ## Retention and host cleanup
 
-| Parameter                 | Default           | Example              | Description                                                                |
-| ------------------------- | ----------------- | -------------------- | -------------------------------------------------------------------------- |
-| `retention.interval`      | `1h` when enabled | `6h`                 | Prune old runs job cadence.                                                |
-| `retention.max_age`       | `180d`            | `720h`               | Delete finished runs older than this. `-1h` (any negative) to never clean. |
-| `retention.max_count`     | `10000`           | `1000`               | Keep the newest N finished runs per project. `-1` to never clean.          |
-| `host_cleanup.interval`   | `1h` when enabled | `6h`                 | Prun stale hosts cadence.                                                  |
-| `host_cleanup.delay`      | `30d`             | `720h`               | Remove hosts unseen for this long. `-1h` (any negative) to never clean.    |
+| Parameter               | Default           | Example | Description                                                                |
+| ----------------------- | ----------------- | ------- | -------------------------------------------------------------------------- |
+| `retention.interval`    | `1h` when enabled | `6h`    | Prune old runs job cadence.                                                |
+| `retention.max_age`     | `180d`            | `720h`  | Delete finished runs older than this. `-1h` (any negative) to never clean. |
+| `retention.max_count`   | `10000`           | `1000`  | Keep the newest N finished runs per project. `-1` to never clean.          |
+| `host_cleanup.interval` | `1h` when enabled | `6h`    | Prun stale hosts cadence.                                                  |
+| `host_cleanup.delay`    | `30d`             | `720h`  | Remove hosts unseen for this long. `-1h` (any negative) to never clean.    |
 
 Retention and host cleanup are off until their block is set; unset limits then take the defaults above. Only finished runs are pruned. A host is removed only after it disappears from the inventory snapshot and has not been seen for `host_cleanup.delay`. Projects can override retention limits and cleanup delay, not the interval.
 
 ## Vault
 
-| Parameter             | Default | Example                          | Description                                                                                          |
-| --------------------- | ------- | -------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `vault.addr`          | —       | `https://vault.example.com`      | Vault/OpenBao address; the block is active when set (Required to use vault-type secrets).             |
-| `vault.namespace`     | —       | `team-a`                         | Enterprise namespaces; empty for single-tenant.                                                       |
-| `vault.kv`            | `secret` | `secret`                         | KV v2 mount.                                                                                          |
-| `vault.auth_mount`    | `approle` | `approle`                        | AppRole auth mount.                                                                                  |
-| `vault.role_id_file`  | —       | `/run/secrets/vault_role_id`     | AppRole role id file (or inline `role_id`).                                                           |
-| `vault.secret_id_file`| —       | `/run/secrets/vault_secret_id`  | AppRole secret id file (or inline `secret_id`).                                                       |
-| `vault.ca_cert_file`  | —       | `/etc/ssl/vault-ca.pem`          | CA certificate for the Vault connection.                                                              |
+| Parameter              | Default   | Example                        | Description                                                                               |
+| ---------------------- | --------- | ------------------------------ | ----------------------------------------------------------------------------------------- |
+| `vault.addr`           | —         | `https://vault.example.com`    | Vault/OpenBao address; the block is active when set (Required to use vault-type secrets). |
+| `vault.namespace`      | —         | `team-a`                       | Enterprise namespaces; empty for single-tenant.                                           |
+| `vault.kv`             | `secret`  | `secret`                       | KV v2 mount.                                                                              |
+| `vault.auth_mount`     | `approle` | `approle`                      | AppRole auth mount.                                                                       |
+| `vault.role_id_file`   | —         | `/run/secrets/vault_role_id`   | AppRole role id file (or inline `role_id`).                                               |
+| `vault.secret_id_file` | —         | `/run/secrets/vault_secret_id` | AppRole secret id file (or inline `secret_id`).                                           |
+| `vault.ca_cert_file`   | —         | `/etc/ssl/vault-ca.pem`        | CA certificate for the Vault connection.                                                  |
 
 See [Set up Vault secrets](./015-howto-vault-secrets.md) for the block's fields.

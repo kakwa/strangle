@@ -57,19 +57,18 @@ options:
     certificate: null
 ```
 
-| Parameter                  | Default                              | Example                          | Description                                                                                           |
-| -------------------------- | ------------------------------------ | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `user`                     | `options.user`                       | `deploy`                         | Fallback user.                                                                                        |
-| `port`                     | `22`                                 | `2222`                           | Fallback port.                                                                                        |
-| `private_key_file`         | —                                    | `/run/secrets/ssh/id_ed25519`   | PEM/OpenSSH private key. An adjacent `-cert.pub` is used when certificates are not configured.        |
-| `private_key_passphrase`   | —                                    | `<passphrase>`                   | Key passphrase.                                                                                       |
-| `use_agent`                | `false`                              | `true`                           | Use `SSH_AUTH_SOCK` keys.                                                                             |
-| `password`                 | —                                    | `<password>`                     | Password authentication fallback (discouraged).                                                       |
-| `host_key_policy`          | `api`                                | `ca`                             | `api`, `known_hosts`, `ca`, `auto` or `insecure`.                                                     |
-| `known_hosts_file`         | `strangle.<name>.known_hosts` under the project | `/etc/strangle/known_hosts` | OpenSSH known-hosts file for the `known_hosts` policy.                                                |
-| `ca_files`                 | `[]`                                 | `[/run/secrets/host_ca.pub]`    | CA public keys (authorized_keys format) for the `ca` policy.                                          |
-| `certificate`              | `null`                               | see below                        | Short-lived user certificate configuration.                                                           |
-
+| Parameter                | Default                                         | Example                       | Description                                                                                    |
+| ------------------------ | ----------------------------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------- |
+| `user`                   | `options.user`                                  | `deploy`                      | Fallback user.                                                                                 |
+| `port`                   | `22`                                            | `2222`                        | Fallback port.                                                                                 |
+| `private_key_file`       | —                                               | `/run/secrets/ssh/id_ed25519` | PEM/OpenSSH private key. An adjacent `-cert.pub` is used when certificates are not configured. |
+| `private_key_passphrase` | —                                               | `<passphrase>`                | Key passphrase.                                                                                |
+| `use_agent`              | `false`                                         | `true`                        | Use `SSH_AUTH_SOCK` keys.                                                                      |
+| `password`               | —                                               | `<password>`                  | Password authentication fallback (discouraged).                                                |
+| `host_key_policy`        | `api`                                           | `ca`                          | `api`, `known_hosts`, `ca`, `auto` or `insecure`.                                              |
+| `known_hosts_file`       | `strangle.<name>.known_hosts` under the project | `/etc/strangle/known_hosts`   | OpenSSH known-hosts file for the `known_hosts` policy.                                         |
+| `ca_files`               | `[]`                                            | `[/run/secrets/host_ca.pub]`  | CA public keys (authorized_keys format) for the `ca` policy.                                   |
+| `certificate`            | `null`                                          | see below                     | Short-lived user certificate configuration.                                                    |
 
 `options.ssh` is frozen at worker start; changing it needs a master restart. Database-stored keys are the exception.
 
