@@ -6,7 +6,7 @@ title: 'server.yml'
 # server.yml
 
 Exhaustive reference for every `server.yml` key. For a goal-oriented walkthrough, see
-[Set up key server parameters](./010-howto-server-setup.md).
+[Set up Base Strangle Server](./010-howto-server-setup.md).
 
 ## Introduction
 

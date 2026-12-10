@@ -11,7 +11,6 @@ const sidebars = {
       items: [
         'demo-setup',
         'howto-server-setup',
-        'howto-database',
         'howto-ldap-auth',
         'howto-ssh',
         'howto-secrets',

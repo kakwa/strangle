@@ -106,7 +106,7 @@ schedule: '@every 1m'
 # SQLite keeps the demo self-contained: no database server to install.
 # The queue and the store share this DSN. SQLite is experimental (fine for
 # local demos); use PostgreSQL for anything serious — see
-# [Set up the database](./011-howto-database.md).
+# [Set up Base Strangle Server](./010-howto-server-setup.md).
 database:
   dsn: sqlite://strangle-demo.db
 
@@ -156,9 +156,8 @@ the next run pick the change up — no restart needed.
 
 ## What's next
 
-- [Set up key server parameters](./010-howto-server-setup.md) — the real
-  `server.yml`: database, auth, workers, retention, TLS.
-- [Set up the database](./011-howto-database.md) — move off SQLite to
-  PostgreSQL.
+- [Set up Base Strangle Server](./010-howto-server-setup.md) — the real
+  `server.yml`: database (move off SQLite to PostgreSQL), auth, workers,
+  retention, TLS.
 - [Set up SSH](./013-howto-ssh.md) — run playbooks against real hosts.
 - [server.yml reference](./020-reference-server-yml.md) — every configuration key.

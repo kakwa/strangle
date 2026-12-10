@@ -15,7 +15,7 @@ see [Secrets](./024-reference-secrets.md).
 
 Internal storage encrypts values at rest with the server's
 `encryption.key` (see [Set up key server
-parameters](./010-howto-server-setup.md)). Create a secret in the UI under
+server)](./010-ferver-server.md)). Create a secret in the UI under
 **Secrets**, or through the API:
 
 ```text

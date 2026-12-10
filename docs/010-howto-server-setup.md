@@ -1,16 +1,31 @@
 ---
 id: howto-server-setup
-title: 'Set up key server parameters'
+title: 'Set up Base Strangle Server'
 ---
 
-# Set up key server parameters
+# Set up Base Strangle Server
 
-This guide sets up a working `server.yml` with the parameters every Strangle
-deployment needs, then points it at your Ansible projects and starts the
-server. For the exhaustive list of keys, see the
+This guide creates the database, writes a working `server.yml` with the
+parameters every Strangle deployment needs, points it at your Ansible projects
+and starts the server. For the exhaustive list of keys, see the
 [server.yml reference](./020-reference-server-yml.md).
 
-## 1. Write the server configuration
+## 1. Create the database and role
+
+Strangle keeps everything stateful in one database: runs and their history,
+host records, users, tokens, secrets, SSH keys and the job queue that triggers
+playbook runs. On your PostgreSQL server (as a superuser):
+
+```sql
+CREATE ROLE strangle LOGIN PASSWORD '<change-me>';
+CREATE DATABASE strangle OWNER strangle;
+```
+
+The role needs `CREATE` on the database: Strangle migrates the schema at
+startup (GORM for the tables, River for its queue tables), so no manual
+migration step is needed.
+
+## 2. Write the server configuration
 
 Create `server.yml` with the key settings:
 
@@ -28,71 +43,51 @@ workers: 2
 # postgres:// or postgresql:// selects PostgreSQL; anything else selects
 # SQLite (experimental, local/demo use only).
 database:
-  dsn: postgres://strangle:change-me@127.0.0.1:5432/strangle
+  dsn: postgres://strangle:<change-me>@127.0.0.1:5432/strangle
+  # TLS example — verify the server certificate against a CA file:
+  # dsn: postgres://strangle:<change-me>@db.example.com:5432/strange?sslmode=verify-full&sslrootcert=/etc/strangle/pg-ca.pem
+  # Skip certificate verification (encryption only, not recommended):
+  # append ?sslmode=require to the DSN instead of sslmode=verify-full
 
 # Required: base64 AES key (16/24/32 bytes) protecting secret values and SSH
-# private keys at rest. The server refuses to start without it.
+# private keys at rest. Generate one with:
+#   openssl rand -base64 32
 encryption:
-  key: <openssl rand -base64 32>
+  key: <base64-key>
+
+# The server exposes a web UI and REST API on listen_addr. All write access
+# requires login; set up local accounts or an external identity provider
+# (LDAP/OAuth2) — see the reference for details.
+auth:
+  local:
+    enabled: true
 ```
 
-The parameters that matter most:
+The `database.dsn` value is what makes the server stateful — everything lives
+there. The same DSN feeds both the store and the job queue; there is only one
+database to configure. See the "Why it matters" table below if you need the
+long version.
 
-| Key              | Why it matters                                                                        |
-| ---------------- | ------------------------------------------------------------------------------------- |
-| `listen_addr`    | Where the API and UI listen; put a reverse proxy in front for TLS in production.      |
-| `database.dsn`   | Everything stateful lives here; see [Set up the database](./011-howto-database.md).   |
-| `encryption.key` | Generate with `openssl rand -base64 32`; losing it loses every stored secret.         |
-| `workers`        | One worker per project by default; raise it for more concurrent runs per project.     |
-| `schedule`       | Cron fallback (job → project → server precedence); cron uses the server's local time. |
+## 3. Point projects at it
 
-## 2. Choose how users log in
-
-Unless `auth_disable: true` (development only), at least one login backend
-must be enabled, or the server refuses to start:
-
-- **Local accounts** — enable `auth.local.enabled` and create the first
-  account:
-
-  ```sh
-  ./bin/strangle-server user add admin --password-stdin -s server.yml
-  ```
-
-- **LDAP** — see [Set up LDAP authentication](./012-howto-ldap-auth.md).
-- **OAuth2/OIDC** — see the
-  [reference](./020-reference-server-yml.md#oauth2--oidc).
-
-Map identities to Strangle roles with the `auth.roles` block; without it every
-authenticated identity is an `admin`. See
-[Roles](./020-reference-server-yml.md#roles).
-
-## 3. Declare your projects
-
-List the Ansible projects Strangle should manage in `project.yml`:
+Strangle does not contain Ansible itself. It runs the projects you point it at:
 
 ```yaml
 projects:
-  - name: site # globally unique
-    path: /opt/strangle/site # contains strangle.yml
+  - name: site
+    path: /opt/strangle/site # directory containing strangle.yml + inventory
+    vars:
+      environment: production
 ```
 
-Each project directory needs a `strangle.yml` declaring its playbooks,
-inventory and schedule:
+A minimal `strangle.yml` for that project:
 
 ```yaml
-# /opt/strangle/site/strangle.yml
 playbooks:
-  - name: base
-    playbook: ./site.yml
-    inventory: ./inventory.yml
-    schedule: '@every 30m'
-    options:
-      user: deploy
-      become: true
+  - name: hypervisors
+    playbook: site.yml
+    inventory: inventory/hosts.yml
 ```
-
-`project.yml` and `strangle.yml` are fully documented in the
-[projects reference](./021-reference-project-yml.md).
 
 ## 4. Start the server
 
@@ -100,12 +95,45 @@ playbooks:
 ./bin/strangle-server serve -s server.yml -p project.yml
 ```
 
-Open `http://localhost:8080` (or your `listen_addr`) and sign in.
+The schema is created and migrated automatically at startup. When Strangle
+starts for the first time against the database, the tables appear and the UI at
+`http://localhost:8080` becomes usable.
 
-## Where to go next
+## Why it matters
 
-- [Create the PostgreSQL database](./011-howto-database.md)
-- [Set up LDAP authentication](./012-howto-ldap-auth.md)
-- [Set up SSH](./013-howto-ssh.md) for real hosts
-- [server.yml reference](./020-reference-server-yml.md) for TLS, retention,
-  sandboxing and every other key
+| Key              | Why it matters                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------- |
+| `listen_addr`    | Where the API and UI listen; put a reverse proxy in front for TLS and authentication.  |
+| `schedule`       | Cron default for playbooks that declare none; per-project `schedule` overrides it.     |
+| `workers`        | Concurrent runs per project; each worker is a sandboxed process.                        |
+| `database.dsn`   | Everything stateful lives here; one DSN feeds store and job queue.                      |
+| `encryption.key` | Protects secret values and SSH private keys at rest; losing it means re-entering all secrets. |
+
+## SQLite alternative
+
+For local experiments and demos, a single file is enough — no server to
+install:
+
+```yaml
+database:
+  dsn: sqlite://strangle.db
+```
+
+The file is created on first start (relative paths resolve against the
+directory the server was started from). The SQLite job queue is **experimental**
+(River limitation): it works for local runs and demos, but use PostgreSQL for
+anything production-shaped — run triggering, concurrency and retention are all
+exercised against PostgreSQL in tests and in the
+[demo setup](./000-demo-setup.md)'s production path.
+
+> [!TIP]
+> The sandbox keeps each worker's access tight: a worker may only read/write
+> its project checkout, its private scratch and the SQLite database file
+> itself (and its directory). No extra configuration is needed for SQLite.
+
+## Next steps
+
+- [server.yml reference](./020-reference-server-yml.md) — all keys, including
+  LDAP and OAuth2/OIDC login
+- [Manage projects](./013-howto-manage-projects.md)
+- [Manage secrets](./014-howto-secrets.md)

@@ -14,10 +14,8 @@ information, and an understanding of how Strangle works under the hood.
 
 - [Demo setup](./000-demo-setup.md) — the smallest possible Strangle: one
   server, one project and a playbook that pushes a file into `/tmp/`.
-- [Set up key server parameters](./010-howto-server-setup.md) — the real
-  `server.yml`: database, auth, workers, retention, TLS.
-- [Set up the database](./011-howto-database.md) — PostgreSQL in production,
-  SQLite for experiments.
+- [Set up Base Strangle Server](./010-howto-server-setup.md) — the real
+  `server.yml`: database (PostgreSQL or SQLite), auth, workers, retention, TLS.
 - [Set up LDAP authentication](./012-howto-ldap-auth.md) — LDAP login with
   group-to-role mapping.
 - [Set up SSH](./013-howto-ssh.md) — deploy keys, host-key policies,
