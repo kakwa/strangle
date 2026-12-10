@@ -9,7 +9,7 @@ This guide enables OAuth2/OIDC login for Strangle — any provider that speaks
 the authorization-code flow with a userinfo endpoint (Keycloak, Authentik,
 Authelia, GitLab, ...) — and maps provider groups to Strangle roles, so group
 membership decides what each user may do. For every key of the `auth.oauth2`
-block, see the [server.yml reference](./020-reference-server-yml.md#oauth2).
+block, see the [server.yml reference](./020-reference-server-yml.md#oauth2--oidc).
 
 ## 1. Enable the OAuth2 backend
 

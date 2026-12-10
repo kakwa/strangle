@@ -64,7 +64,7 @@ Content-Type: application/json
   API needs no Vault connection at all.
 
 The worker resolves values at run time and injects them as
-`strangle_secrets.<name>`. See [Manage secrets](./014-howto-secrets.md) and
+`strangle_secrets.<name>`. See [Manage secrets](./016-howto-secrets.md) and
 the [secrets reference](./024-reference-secrets.md).
 
 For local development, the [docker-compose/](https://github.com/kakwa/strangle/tree/main/docker-compose) directory of the repository provides a dev Vault with a KV

@@ -16,16 +16,22 @@ information, and an understanding of how Strangle works under the hood.
   server, one project and a playbook that pushes a file into `/tmp/`.
 - [Set up Base Strangle Server](./010-howto-server-setup.md) — the real
   `server.yml`: database (PostgreSQL or SQLite), auth, workers, retention, TLS.
-- [Set up OIDC authentication](./011-howto-oidc-auth.md) — OAuth2/OIDC login
+- [Set up an Ansible project](./011-howto-project-setup.md) — register a
+  project and declare its playbooks.
+- [Set up local authentication](./014-howto-local-auth.md) — create and manage
+  local login accounts.
+- [Set up OIDC authentication](./012-howto-oidc-auth.md) — OAuth2/OIDC login
   with group-to-role mapping.
-- [Set up LDAP authentication](./012-howto-ldap-auth.md) — LDAP login with
+- [Set up LDAP authentication](./013-howto-ldap-auth.md) — LDAP login with
   group-to-role mapping.
-- [Set up SSH](./013-howto-ssh.md) — deploy keys, host-key policies,
+- [Set up SSH](./015-howto-ssh.md) — deploy keys, host-key policies,
   short-lived certificates, cloud-init bootstrap.
-- [Manage secrets](./014-howto-secrets.md) — store, rotate and consume
+- [Manage secrets](./016-howto-secrets.md) — store, rotate and consume
   secrets from playbooks.
-- [Set up Vault secrets](./015-howto-vault-secrets.md) — Vault/OpenBao KV v2
+- [Set up Vault secrets](./017-howto-vault-secrets.md) — Vault/OpenBao KV v2
   backend for secret values.
+- [Troubleshoot sandboxing](./018-howto-sandbox-troubleshooting.md) — Landlock
+  worker isolation and its allowlist parameters.
 
 ## Reference
 

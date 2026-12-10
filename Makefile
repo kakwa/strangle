@@ -133,7 +133,9 @@ public-doc: swag
 	cp api/docs/swagger.json docs/website/static/api/swagger.json
 	cd docs/website && npm install && npm run build
 
-# Serve the built public documentation site locally. --no-open keeps
-# docusaurus from popping a browser tab open on every run.
-serve-md-doc: public-doc
-	cd docs/website && npm run serve -- --no-open
+# Live-reloading Docusaurus dev server for the docs (watches docs/ markdown).
+# Regenerates/copies the OpenAPI spec once so the /api/swagger.json link resolves.
+serve-md-doc: swag
+	mkdir -p docs/website/static/api
+	cp api/docs/swagger.json docs/website/static/api/swagger.json
+	cd docs/website && npm install && npm run start -- --no-open

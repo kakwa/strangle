@@ -61,7 +61,7 @@ A JSON Patch body on the host-key decision endpoint is malformed, touches an uns
 
 A host key decision was requested while SSH is not configured, so there is no pending host key to decide.
 
-**Hint:** SSH is not configured on this server; set it up (see [SSH](./013-howto-ssh.md)) before deciding host keys.
+**Hint:** SSH is not configured on this server; set it up (see [SSH](./015-howto-ssh.md)) before deciding host keys.
 
 ### invalid-secret-name
 
@@ -79,13 +79,13 @@ The secret name is reserved for the store's internals (the `__old_values__` comp
 
 A secret was requested with a type other than `internal` or `vault`.
 
-**Hint:** set the secret's `type` to `internal` or `vault` (see [Secrets](./014-howto-secrets.md)).
+**Hint:** set the secret's `type` to `internal` or `vault` (see [Secrets](./016-howto-secrets.md)).
 
 ### invalid-vault-secret
 
 A vault-type secret request violates the rules of that type: storing a value, requesting version management, or a malformed KV path.
 
-**Hint:** for `vault` secrets, do not send a value or request version management, and give a well-formed KV path (see [Vault secrets](./015-howto-vault-secrets.md)).
+**Hint:** for `vault` secrets, do not send a value or request version management, and give a well-formed KV path (see [Vault secrets](./017-howto-vault-secrets.md)).
 
 ### vault-secret-externally-managed
 
@@ -97,7 +97,7 @@ An attempt to change the value of a vault-type secret. Its value lives in Vault 
 
 A generation-based rotation was requested for a secret that has no rotation setting, so no generator can produce a new value.
 
-**Hint:** give the secret a rotation setting first; generated rotation needs a generator configured (see [Secrets](./014-howto-secrets.md)).
+**Hint:** give the secret a rotation setting first; generated rotation needs a generator configured (see [Secrets](./016-howto-secrets.md)).
 
 ### invalid-ssh-key
 

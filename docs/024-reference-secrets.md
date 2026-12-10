@@ -7,7 +7,7 @@ title: 'Secrets reference'
 
 Exhaustive reference for the secret store: endpoints, storage, masking and
 rotation. For a goal-oriented walkthrough, see
-[Manage secrets](./014-howto-secrets.md).
+[Manage secrets](./016-howto-secrets.md).
 
 A playbook declares secret names; the worker resolves them at run time and
 injects one `strangle_secrets` variable.

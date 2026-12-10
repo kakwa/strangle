@@ -228,7 +228,7 @@ Groups can be mapped to Strangle roles.
 | `auth.ldap.ca_file`         | —          | `/etc/ssl/certs/ldap-ca.pem`   | PEM file of CA certificates trusted for an `ldaps://` URL; system root CAs when empty. |
 | `auth.ldap.skip_tls_verify` | `false`    | `true`                         | Disable TLS certificate verification.                                                  |
 
-See [Set up LDAP authentication](./012-howto-ldap-auth.md).
+See [Set up LDAP authentication](./013-howto-ldap-auth.md).
 
 ### OAuth2 / OIDC
 
@@ -247,7 +247,7 @@ See [Set up LDAP authentication](./012-howto-ldap-auth.md).
 | `auth.oauth2.ca_file`         | —                      | `/etc/ssl/certs/idp-ca.pem`                                 | PEM file of CA certificates trusted for the provider's TLS connection; system root CAs when empty. |
 | `auth.oauth2.skip_tls_verify` | `false`                | `true`                                                      | Disable TLS certificate verification.                                                              |
 
-See [Set up OIDC authentication](./011-howto-oidc-auth.md).
+See [Set up OIDC authentication](./012-howto-oidc-auth.md).
 
 ## Roles
 
@@ -266,25 +266,7 @@ Resolution takes the **highest** of the default role, the role mapped for the us
 
 ## Sandboxing
 
-Strangle sandboxes each project in its own space. To acheive this, it relies on [Landlock](https://landlock.io/) Linux Kernel sandboxing.
-
-The base Landlock policy is applied per worker, and allows the following items:
-
-- Reads: project checkout, `/usr`, `/proc`, a default `/etc` set (`passwd`, `group`, `hosts`, `resolv.conf`, `nsswitch.conf`, `services`, `protocols`, `localtime`, `ld.so.cache`, `ssl`), configured SSH/CA paths and `sandbox.read_allow`.
-- Writes: private scratch and runtime directories, `/tmp`, `/var/tmp` and `sandbox.write_allow`; the checkout stays read-only.
-- Exec: `/bin/sh`, `env`, the linker tools (`ldconfig`, `ld`), network setup tools (`ip`, `ifconfig`, `route`), local `python3` interpreters, plus `sandbox.exec_allow`.
-
-If you need to add files or directories in the allowlist, or disable the sandbox completely, you can do it with the following parameters:
-
-| Parameter             | Default | Example                 | Description                                                                |
-| --------------------- | ------- | ----------------------- | -------------------------------------------------------------------------- |
-| `sandbox.enabled`     | `true`  | `false`                 | Enable Landlock worker isolation.                                          |
-| `sandbox.read_allow`  | —       | `[/opt/roles]`          | Extra readable paths, including any `/etc` entries beyond the default set. |
-| `sandbox.write_allow` | —       | `[/var/cache/strangle]` | Extra writable paths.                                                      |
-| `sandbox.exec_allow`  | —       | `[/usr/bin/pvesh]`      | Extra executable binaries.                                                 |
-
-> [!TIP]
-> Troubleshooting sandbox access issues can be tedious. To more easily analyze issues, install `auditd` and inspect `/var/log/audit/audit.log`
+Strangle sandboxes each project in its own space, relying on [Landlock](https://landlock.io/) Linux Kernel sandboxing applied per worker. The `sandbox` parameters are documented in [Troubleshoot sandboxing](./018-howto-sandbox-troubleshooting.md).
 
 ## Retention and host cleanup
 
@@ -310,4 +292,4 @@ Retention and host cleanup are off until their block is set; unset limits then t
 | `vault.secret_id_file` | —         | `/run/secrets/vault_secret_id` | AppRole secret id file (or inline `secret_id`).                                           |
 | `vault.ca_cert_file`   | —         | `/etc/ssl/vault-ca.pem`        | CA certificate for the Vault connection.                                                  |
 
-See [Set up Vault secrets](./015-howto-vault-secrets.md) for the block's fields.
+See [Set up Vault secrets](./017-howto-vault-secrets.md) for the block's fields.

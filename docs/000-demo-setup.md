@@ -116,7 +116,7 @@ encryption:
 
 # Development only: open the API without any login. Every real setup enables
 # at least one login backend instead — see
-# [Set up LDAP authentication](./012-howto-ldap-auth.md).
+# [Set up LDAP authentication](./013-howto-ldap-auth.md).
 auth_disable: true
 ```
 
@@ -159,5 +159,5 @@ the next run pick the change up — no restart needed.
 - [Set up Base Strangle Server](./010-howto-server-setup.md) — the real
   `server.yml`: database (move off SQLite to PostgreSQL), auth, workers,
   retention, TLS.
-- [Set up SSH](./013-howto-ssh.md) — run playbooks against real hosts.
+- [Set up SSH](./015-howto-ssh.md) — run playbooks against real hosts.
 - [server.yml reference](./020-reference-server-yml.md) — every configuration key.

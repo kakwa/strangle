@@ -141,7 +141,7 @@ options:
 Inline `role_id`/`secret_id` work, but files are preferable. The subject key
 never leaves the process; the AppRole token is cached until shortly before
 expiry. The server-level `vault` block for secrets is separate; see
-[Vault secrets](./015-howto-vault-secrets.md).
+[Vault secrets](./017-howto-vault-secrets.md).
 
 ## 4. Bootstrap new hosts with cloud-init
 

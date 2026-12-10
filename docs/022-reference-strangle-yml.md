@@ -31,7 +31,7 @@ tick; there is no startup run.
 | `playbook`       | —                  | `site.yml`            | (Required) Playbook file, relative to `working_dir` (absolute allowed); templated.                                                                                          |
 | `inventory`      | —                  | `inventory/hosts.yml` | (Required) Inventory file or directory, relative to `working_dir`; templated.                                                                                               |
 | `schedule`       | project `schedule` | `'0 3 * * 1'`         | Job schedule; templated.                                                                                                                                                    |
-| `secrets`        | `[]`               | `[db_creds]`          | Named secrets injected at run time as `{{ strangle_secrets.<name> }}`; a missing secret fails the run before any task starts. See [Manage secrets](./014-howto-secrets.md). |
+| `secrets`        | `[]`               | `[db_creds]`          | Named secrets injected at run time as `{{ strangle_secrets.<name> }}`; a missing secret fails the run before any task starts. See [Manage secrets](./016-howto-secrets.md). |
 | `external_facts` | `false`            | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Facts](./025-reference-facts.md#cross-host-facts-external_facts).               |
 | `options`        | —                  | see below             | Per-job overrides merged over the project `options`.                                                                                                                        |
 

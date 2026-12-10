@@ -16,7 +16,7 @@ This section covers the base setup of a Strangle server:
 
 Strangle requires a database to run.
 
-For a production setup, PostgreSQL is the recommanded option:
+For a production setup, PostgreSQL is the recommended option:
 
 ```shell
 # install pg (Debian/Ubuntu)
@@ -60,7 +60,7 @@ workers: 2
 # SQLite (experimental, local/demo use only).
 database:
   dsn: postgres://strangle:<change-me>@127.0.0.1:5432/strangle
-  # TLS dsn: postgres://strangle:<change-me>@db.example.com:5432/strange?sslmode=verify-full&sslrootcert=/etc/strangle/pg-ca.pem
+  # TLS dsn: postgres://strangle:<change-me>@db.example.com:5432/strangle?sslmode=verify-full&sslrootcert=/etc/strangle/pg-ca.pem
   # Skip certificate verification: "?sslmode=require" to the DSN instead of "sslmode=verify-full"
 
 # Required: base64 AES key (16/24/32 bytes) protecting secrets and SSH private keys at rest.
@@ -96,10 +96,13 @@ playbooks:
 
 ## 4. Create admin user
 
+Create a local account (the password can also be read from stdin with `--password-stdin`):
+
 ```sh
-TODO fix creation
-./bin/strangle-server serve -s server.yml -p project.yml
+./bin/strangle-server user add admin --password '<change-me>' -s server.yml
 ```
+
+This stores the account in the configured database. Local login must be enabled in `server.yml` (`auth.local.enabled: true`).
 
 ## 5. Start the server
 
@@ -113,10 +116,8 @@ Once initialized, the server should become available at `http://localhost:8080`.
 
 ## Links & Next steps
 
-TODO create and point to actual doc page (and give them indexes)
-
-- [Set up Ansible Project](./0NN-howto-project-setup.md) - Configure Strangle to run your Ansible playbooks
-- [Set up local authentication](./0NN-howto-local-auth.md) - Local accounts login
-- [Set up OIDC authentication](./011-howto-oidc-auth.md) - OAuth2/OIDC login with group-to-role mapping
-- [Set up LDAP authentication](./012-howto-ldap-auth.md) - LDAP login with group-to-role mapping
+- [Set up an Ansible project](./011-howto-project-setup.md) - Register a project and declare its playbooks
+- [Set up local authentication](./014-howto-local-auth.md) - Create and manage local login accounts
+- [Set up OIDC authentication](./012-howto-oidc-auth.md) - OAuth2/OIDC login with group-to-role mapping
+- [Set up LDAP authentication](./013-howto-ldap-auth.md) - LDAP login with group-to-role mapping
 - [server.yml reference](./020-reference-server-yml.md) - Full configuration file parameters reference
