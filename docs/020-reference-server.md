@@ -251,14 +251,14 @@ See [Set up LDAP authentication](./012-howto-ldap-auth.md).
 
 Available Strangle roles, in increasing order of privilege:
 
-| Role             | Grants                                                                                                                                                                         |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `none`           | No access. Only valid as `auth.roles.default`, to deny identities that match no explicit mapping.                                                                              |
-| `viewer`         | Read projects, runs and hosts.                                                                                                                                                 |
+| Role             | Grants                                                                                                                                                                                   |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `none`           | No access. Only valid as `auth.roles.default`, to deny identities that match no explicit mapping.                                                                                        |
+| `viewer`         | Read projects, runs and hosts.                                                                                                                                                           |
 | `machine`        | A machine-to-machine identity: viewer reads plus the [secret version ticker](./024-reference-secrets.md#rotation) and the project sync hook; it cannot trigger runs or manage resources. |
-| `user`           | Trigger runs, accept host keys and manage run artifacts, on top of `viewer`.                                                                                                   |
-| `secret-manager` | Manage secrets and SSH keys, on top of `user`. API tokens, projects and users stay `admin` territory.                                                                          |
-| `admin`          | Manage projects, users and tokens, on top of `secret-manager`.                                                                                                                 |
+| `user`           | Trigger runs, accept host keys and manage run artifacts, on top of `viewer`.                                                                                                             |
+| `secret-manager` | Manage secrets and SSH keys, on top of `user`. API tokens, projects and users stay `admin` territory.                                                                                    |
+| `admin`          | Manage projects, users and tokens, on top of `secret-manager`.                                                                                                                           |
 
 Resolution takes the **highest** of the default role, the role mapped for the username and the roles mapped for each of the identity's groups; a lower mapping never downgrades. Local accounts have no groups, so for them only the default and user mappings apply. When the `auth.roles` block is absent entirely, every authenticated identity is an `admin` — set it to restrict access.
 

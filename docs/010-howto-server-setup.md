@@ -38,13 +38,13 @@ encryption:
 
 The parameters that matter most:
 
-| Key            | Why it matters                                                                   |
-| -------------- | ------------------------------------------------------------------------------- |
-| `listen_addr`  | Where the API and UI listen; put a reverse proxy in front for TLS in production. |
-| `database.dsn` | Everything stateful lives here; see [Set up the database](./011-howto-database.md). |
-| `encryption.key` | Generate with `openssl rand -base64 32`; losing it loses every stored secret. |
-| `workers`      | One worker per project by default; raise it for more concurrent runs per project. |
-| `schedule`     | Cron fallback (job → project → server precedence); cron uses the server's local time. |
+| Key              | Why it matters                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------- |
+| `listen_addr`    | Where the API and UI listen; put a reverse proxy in front for TLS in production.      |
+| `database.dsn`   | Everything stateful lives here; see [Set up the database](./011-howto-database.md).   |
+| `encryption.key` | Generate with `openssl rand -base64 32`; losing it loses every stored secret.         |
+| `workers`        | One worker per project by default; raise it for more concurrent runs per project.     |
+| `schedule`       | Cron fallback (job → project → server precedence); cron uses the server's local time. |
 
 ## 2. Choose how users log in
 

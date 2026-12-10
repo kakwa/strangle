@@ -15,6 +15,7 @@ Full documentation is available on [kakwa.github.io/strangle/](https://kakwa.git
 ## Build
 
 Install build dependencies
+
 ```sh
 # Debian/Ubuntu
 # note: (ansible and python3 are needed at runtime).
@@ -30,12 +31,13 @@ make build
 ## Run Strangle
 
 1. **Configure the server and projects.**
+
 ```sh
 # Tweak to your liking the listen address, database DSN, auth, encryption key, ...
 vim config/server.yml
 
 # Create a local user (if you keep auth enabled)
-./bin/strangle-server user add admin --password-stdin -s config/server.yml 
+./bin/strangle-server user add admin --password-stdin -s config/server.yml
 
 # Add your Ansible projects dir/git Strangle should manage
 vim config/project.yml

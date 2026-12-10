@@ -68,7 +68,7 @@ localhost ansible_connection=local
       ansible.builtin.copy:
         dest: /tmp/strangle-demo.txt
         content: "Hello from Strangle!\n"
-        mode: "0644"
+        mode: '0644'
 ```
 
 ```yaml
@@ -142,7 +142,7 @@ From inside `strangle-demo/`:
 
 Open `http://localhost:8080` in your browser. After the first cron tick (up to
 a minute), the `demo` playbook shows up in the project's run history: the first
-run reports *changed* (the file is created), later runs report *ok*.
+run reports _changed_ (the file is created), later runs report _ok_.
 
 Verify the playbook did its job:
 

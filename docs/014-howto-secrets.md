@@ -43,8 +43,8 @@ For this to work the server needs a `vault` block in `server.yml`:
 ```yaml
 vault:
   addr: https://vault.example.com
-  kv: secret                        # KV v2 mount (default "secret")
-  auth_mount: approle               # AppRole mount (default "approle")
+  kv: secret # KV v2 mount (default "secret")
+  auth_mount: approle # AppRole mount (default "approle")
   role_id_file: /run/secrets/vault_role_id
   secret_id_file: /run/secrets/vault_secret_id
 ```
