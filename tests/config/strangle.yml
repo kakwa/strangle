@@ -76,7 +76,7 @@ playbooks:
 #     host_key_policy: api
 #
 # Short-lived SSH user certificates (requires private_key_file, ignores
-# use_agent and an adjacent -cert.pub). See docs/003-ssh.md:
+# use_agent and an adjacent -cert.pub). See docs/013-howto-ssh.md:
 #   certificate:
 #     backend: internal        # or vault
 #     ttl: 10m

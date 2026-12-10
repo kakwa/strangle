@@ -43,6 +43,21 @@ jobs:
           cache: npm
           cache-dependency-path: docs/website/package-lock.json
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Generate OpenAPI document
+        # The site publishes the generated spec as a static file (linked from
+        # docs/025-reference-api.md); `make public-doc` does the same for
+        # local builds.
+        run: |
+          make swag
+          mkdir -p docs/website/static/api
+          cp api/docs/swagger.json docs/website/static/api/swagger.json
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

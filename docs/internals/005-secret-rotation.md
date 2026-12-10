@@ -1,7 +1,7 @@
 ---
-id: dev-secret-rotation
+id: int-secret-rotation
 title: 'Secret rotation'
-slug: /development/secret-rotation
+slug: /internals/secret-rotation
 ---
 
 # 005. Secret rotation design

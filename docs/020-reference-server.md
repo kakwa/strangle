@@ -1,21 +1,25 @@
 ---
-id: server-configuration
-title: 'Server Configuration'
+id: reference-server
+title: 'server.yml reference'
 ---
 
-# 001. Server Configuration
+# server.yml reference
+
+Exhaustive reference for every `server.yml` key. For a goal-oriented walkthrough, see
+[Set up key server parameters](./010-howto-server-setup.md).
 
 ## Introduction
 
 Strangle configuration uses yaml. It's composed of three types of configurations files:
 
-- `server.yml`: General Strangle configuration, detailed in the present page.
-- `project.yml`: Listing of projects (directory, git checkout, etc) containing Ansible playbooks.
-- `strangle.yml`: Placed in each ansible projects, list the playbooks run commands and associated parameters.
+- `server.yml`: general Strangle configuration, this page.
+- `project.yml`: listing of projects (directory, git checkout, etc) containing Ansible playbooks.
+- `strangle.yml`: placed in each ansible project, lists the playbooks run commands and associated parameters.
 
-The `project.yml` and `strangle.yml` files are described in [Projects and Playbooks](./002-projects.md).
+The `project.yml` and `strangle.yml` files are described in the
+[projects reference](./021-reference-projects.md).
 
-## Command Line
+## Command line
 
 Help:
 
@@ -37,9 +41,7 @@ strangle-server user list
 strangle-server user remove admin42
 ```
 
-## `server.yml`
-
-### Minimal example
+## Minimal example
 
 ```yaml
 listen_addr: ':8080'
@@ -52,7 +54,7 @@ encryption:
   key: <openssl rand -base64 32>
 ```
 
-### Sample configuration
+## Sample configuration
 
 A fully commented `server.yml` with every key set. Values in angle brackets are placeholders.
 
@@ -159,7 +161,7 @@ vault:
   ca_cert_file: /etc/ssl/vault-ca.pem
 ```
 
-### Server settings
+## Server settings
 
 | Key                              | Default                              | Description                                                                                           |
 | -------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------- |
@@ -174,7 +176,7 @@ vault:
 | `workdir`                        | `workdir` beside `server.yml`        | Base Strangle working direct. Relative paths resolve against the directory of `server.yml`.           |
 | `problem_docs_url`               | [API error types](./999-problems.md) | Base URL in the API's problem documentation.                                                          |
 
-### Database
+## Database
 
 Strangle supports either PostgreSQL or SQLite.
 Examples: `postgres://user:pwd@db.example:5432/strangle`, `sqlite://strangle-test.db`.
@@ -183,7 +185,9 @@ Examples: `postgres://user:pwd@db.example:5432/strangle`, `sqlite://strangle-tes
 | -------------- | ------- | -------------------------------------------------------------------------------------- |
 | `database.dsn` | —       | Examples: `postgres://user:pwd@db.example:5432/strangle`, `sqlite://strangle-test.db`. |
 
-### Encryption
+See [Set up the database](./011-howto-database.md).
+
+## Encryption
 
 Strangle encrypts the sensitive material it stores in the database:
 secret values (including the rotation `__old_values__` companions) and SSH private keys with their passphrases.
@@ -194,7 +198,7 @@ This is always on, so `encryption.key` is required and the server refuses to sta
 | ---------------- | ------- | ------------------------------------------------------------------------------------- |
 | `encryption.key` | —       | **Required.** Base64 AES key (16/24/32 bytes) protecting secret and SSH private keys. |
 
-### Authentication
+## Authentication
 
 At least one login backend must be enabled (unless `auth_disable` is set to `true`).
 
@@ -209,7 +213,7 @@ Groups can be mapped to Strangle roles.
 | `auth.roles.users`   | —        | User-to-role mapping, applied on top of the default.                                                            |
 | `auth.roles.groups`  | —        | `group: role` map applied to groups from the login backend.                                                     |
 
-#### LDAP
+### LDAP
 
 | Key                         | Default    | Description                                                                            |
 | --------------------------- | ---------- | -------------------------------------------------------------------------------------- |
@@ -224,7 +228,9 @@ Groups can be mapped to Strangle roles.
 | `auth.ldap.ca_file`         | —          | PEM file of CA certificates trusted for an `ldaps://` URL; system root CAs when empty. |
 | `auth.ldap.skip_tls_verify` | `false`    | Disable TLS certificate verification.                                                  |
 
-#### OAuth2 / OIDC
+See [Set up LDAP authentication](./012-howto-ldap-auth.md).
+
+### OAuth2 / OIDC
 
 | Key                           | Default                | Description                                                                                        |
 | ----------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------- |
@@ -241,7 +247,7 @@ Groups can be mapped to Strangle roles.
 | `auth.oauth2.ca_file`         | —                      | PEM file of CA certificates trusted for the provider's TLS connection; system root CAs when empty. |
 | `auth.oauth2.skip_tls_verify` | `false`                | Disable TLS certificate verification.                                                              |
 
-### Roles
+## Roles
 
 Available Strangle roles, in increasing order of privilege:
 
@@ -249,21 +255,21 @@ Available Strangle roles, in increasing order of privilege:
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `none`           | No access. Only valid as `auth.roles.default`, to deny identities that match no explicit mapping.                                                                              |
 | `viewer`         | Read projects, runs and hosts.                                                                                                                                                 |
-| `machine`        | A machine-to-machine identity: viewer reads plus the [secret version ticker](./004-secrets.md#rotation) and the project sync hook; it cannot trigger runs or manage resources. |
+| `machine`        | A machine-to-machine identity: viewer reads plus the [secret version ticker](./024-reference-secrets.md#rotation) and the project sync hook; it cannot trigger runs or manage resources. |
 | `user`           | Trigger runs, accept host keys and manage run artifacts, on top of `viewer`.                                                                                                   |
 | `secret-manager` | Manage secrets and SSH keys, on top of `user`. API tokens, projects and users stay `admin` territory.                                                                          |
 | `admin`          | Manage projects, users and tokens, on top of `secret-manager`.                                                                                                                 |
 
 Resolution takes the **highest** of the default role, the role mapped for the username and the roles mapped for each of the identity's groups; a lower mapping never downgrades. Local accounts have no groups, so for them only the default and user mappings apply. When the `auth.roles` block is absent entirely, every authenticated identity is an `admin` — set it to restrict access.
 
-### Sandboxing
+## Sandboxing
 
 Strangle sandboxes each project in its own space. To acheive this, it relies on [Landlock](https://landlock.io/) Linux Kernel sandboxing.
 
 The base Landlock policy is applied per worker, and allows the following items:
 
 - Reads: project checkout, `/usr`, `/proc`, a default `/etc` set (`passwd`, `group`, `hosts`, `resolv.conf`, `nsswitch.conf`, `services`, `protocols`, `localtime`, `ld.so.cache`, `ssl`), configured SSH/CA paths and `sandbox.read_allow`.
-- Writes: private scratch and runtime directories plus `sandbox.write_allow`; the checkout stays read-only.
+- Writes: private scratch and runtime directories, `/tmp`, `/var/tmp` and `sandbox.write_allow`; the checkout stays read-only.
 - Exec: `/bin/sh`, `env`, the linker tools (`ldconfig`, `ld`), network setup tools (`ip`, `ifconfig`, `route`), local `python3` interpreters, plus `sandbox.exec_allow`.
 
 If you need to add files or directories in the allowlist, or disable the sandbox completely, you can do it with the following parameters:
@@ -278,7 +284,7 @@ If you need to add files or directories in the allowlist, or disable the sandbox
 > [!TIP]
 > Troubleshooting sandbox access issues can be tedious. To more easily analyze issues, install `auditd` and inspect `/var/log/audit/audit.log`
 
-### Retention and host cleanup
+## Retention and host cleanup
 
 | Key                     | Default           | Description                                                                |
 | ----------------------- | ----------------- | -------------------------------------------------------------------------- |
@@ -290,10 +296,10 @@ If you need to add files or directories in the allowlist, or disable the sandbox
 
 Retention and host cleanup are off until their block is set; unset limits then take the defaults above. Only finished runs are pruned. A host is removed only after it disappears from the inventory snapshot and has not been seen for `host_cleanup.delay`. Projects can override retention limits and cleanup delay, not the interval.
 
-### Vault
+## Vault
 
 | Key     | Default | Description                                                                                          |
 | ------- | ------- | ---------------------------------------------------------------------------------------------------- |
 | `vault` | —       | Optional Vault/OpenBao block for vault-type secrets; active when `addr` is set. Strangle only reads. |
 
-See [Vault secrets](./005-secrets-vault.md) for the block's fields.
+See [Set up Vault secrets](./015-howto-vault-secrets.md) for the block's fields.

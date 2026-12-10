@@ -125,7 +125,12 @@ ui-dev:
 # Build the public documentation site (Docusaurus) into docs/website/build.
 # Versioned docs are managed by `cd docs/website && npm run version -- <tag>`
 # (run by the docs workflow on tag publish) and committed under docs/website/versioned_*.
-public-doc:
+# Build the documentation site. Regenerate the OpenAPI document first and
+# publish it as a static file served next to the docs (linked from
+# docs/025-reference-api.md); the docs CI workflow does the same.
+public-doc: swag
+	mkdir -p docs/website/static/api
+	cp api/docs/swagger.json docs/website/static/api/swagger.json
 	cd docs/website && npm install && npm run build
 
 # Serve the built public documentation site locally. --no-open keeps

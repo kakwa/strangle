@@ -1,7 +1,7 @@
 ---
-id: dev-architecture
+id: int-architecture
 title: 'Architecture'
-slug: /development/architecture
+slug: /internals/architecture
 ---
 
 # 001. Architecture

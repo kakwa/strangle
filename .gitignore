@@ -92,3 +92,6 @@ website/.cache-loader/
 docs/website/node_modules/
 docs/website/build/
 docs/website/.docusaurus/
+
+# Generated OpenAPI copy published with the docs site (make public-doc)
+docs/website/static/api/swagger.json

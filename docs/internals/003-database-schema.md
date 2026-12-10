@@ -1,7 +1,7 @@
 ---
-id: dev-database-schema
+id: int-database-schema
 title: 'Database schema'
-slug: /development/database-schema
+slug: /internals/database-schema
 ---
 
 # 003. Database schema

@@ -1,7 +1,7 @@
 ---
-id: dev-code-layout
+id: int-code-layout
 title: 'Code layout'
-slug: /development/code-layout
+slug: /internals/code-layout
 ---
 
 # 002. Code layout

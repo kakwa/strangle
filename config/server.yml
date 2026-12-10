@@ -79,7 +79,7 @@ auth_disable: true
 # when addr is set; without it, vault-type secrets can be created and listed
 # but resolving them fails. The AppRole needs read access to the used KV
 # paths, e.g. `path "secret/data/projects/*" { capabilities = ["read"] }`.
-# See docs/005-secrets-vault.md.
+# See docs/015-howto-vault-secrets.md.
 # vault:
 #   addr: https://vault.example.com   # required
 #   namespace: ""                     # optional
@@ -94,7 +94,7 @@ auth_disable: true
 # private scratch directory, reads are limited to the project, /usr and a
 # small /etc set, and only allow-listed binaries may be executed. Set
 # enabled: false to run without isolation.
-# See docs/001-server-configuration.md.
+# See docs/020-reference-server.md.
 sandbox:
   enabled: true
   # Extra paths every sandboxed worker may read, including /etc entries

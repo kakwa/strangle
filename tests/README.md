@@ -126,7 +126,7 @@ though SSH itself works.
   localhost. Add it to `project.yml` as a project pointing at
   `tests/demo` to run it.
 - [`ssh/`](ssh) — inventory and playbook for the Go-managed SSH transport;
-  see [`../docs/003-ssh.md`](../docs/003-ssh.md).
+  see [`../docs/013-howto-ssh.md`](../docs/013-howto-ssh.md).
 - [`sandbox/validate/`](sandbox/validate) — project and playbook that
   verify Landlock isolation; see its [README](sandbox/validate/README.md).
 

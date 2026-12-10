@@ -95,6 +95,13 @@ jobs:
       - name: Vulnerability check
         run: make vulncheck
 
+      - name: Generate OpenAPI document
+        # make swag regenerates api/docs/{docs.go,swagger.json,swagger.yaml}
+        # from the swag annotations in the source; running it here verifies
+        # the annotations still parse and the document builds cleanly. The
+        # docs site publishes the same file (see docs/025-reference-api.md).
+        run: make swag
+
       - name: Test
         run: make test
 

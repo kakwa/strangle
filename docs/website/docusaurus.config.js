@@ -91,8 +91,8 @@ const config = {
       footer: {
         style: 'dark',
         links: [
-          { label: 'User guides', to: '/docs/' },
-          { label: 'Development', to: '/docs/development/architecture' },
+          { label: 'Documentation', to: '/docs/' },
+          { label: 'Internals', to: '/docs/internals/architecture' },
           { label: 'GitHub', href: 'https://github.com/kakwa/strangle' },
         ],
         // The theme injects this string as raw HTML, so angle brackets must

@@ -1,7 +1,7 @@
 ---
-id: dev-api-pagination
+id: int-api-pagination
 title: 'List responses and pagination'
-slug: /development/api-pagination
+slug: /internals/api-pagination
 ---
 
 # 004. List responses and pagination
