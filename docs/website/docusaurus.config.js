@@ -50,6 +50,7 @@ const config = {
 
   // Build-time, fully static full-text search (no server / third-party index).
   plugins: [
+    './plugins/mermaid-standalone',
     [
       'docusaurus-plugin-pagefind',
       {
@@ -103,6 +104,19 @@ const config = {
           },
         ],
         copyright: `Copyright © ${new Date().getFullYear()} Strangle contributors. GPL-3.0-or-later.`,
+      },
+      mermaid: {
+        // Render diagrams at their intrinsic size instead of squeezing them
+        // into the content column; wide diagrams (e.g. the database schema)
+        // then scroll horizontally and can be opened at full scale.
+        // Note: mermaid's ER renderer reads useMaxWidth from its own `er`
+        // section, so it has to be set there as well.
+        //options: {
+        //  useMaxWidth: false,
+        //  er: {
+        //    useMaxWidth: false,
+        //  },
+        //},
       },
       prism: {
         theme: themes.github,

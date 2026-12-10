@@ -34,3 +34,36 @@
   max-width: 720px;
   margin: 0 auto 1.5rem;
 }
+
+/* Mermaid diagrams are rendered at their intrinsic size (useMaxWidth:
+   false); keep them in a scrollable frame at full scale instead of
+   letting them shrink to the content column. */
+.docusaurus-mermaid-container {
+  overflow-x: auto;
+}
+
+div.docusaurus-mermaid-container > svg {
+  max-width: none;
+}
+
+.mermaid-standalone-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.25rem;
+}
+
+.mermaid-standalone-button {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--ifm-color-emphasis-300);
+  border-radius: 0.25rem;
+  background: var(--ifm-background-color);
+  color: var(--ifm-color-emphasis-700);
+  cursor: pointer;
+}
+
+.mermaid-standalone-button:hover {
+  border-color: var(--ifm-color-primary);
+  color: var(--ifm-color-primary);
+}

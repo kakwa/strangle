@@ -26,7 +26,7 @@ Generators: `{ "kind": "random", "length": 32, "charset": "alnum" }`; kinds are 
 
 `__metadata__<KEY>` holds `created`, `updated`, `last_read`, `next_rotation`, `deferred_since`, `current` and `versions[]`. Each version has `uuid`, `created`, `status` (`current`/`previous`), `last_used` and `clients` (identity → last tick). Clients unseen for 30 days are dropped.
 
-`__old_values__<KEY>` is an ordered list of `{uuid, value}` for previous versions, newest first, at most `coexisting - 1`. Manual secrets keep at most 10 previous values for masking. Values are always encrypted at rest (see [Encryption at rest](../007-encryption-at-rest.md)).
+`__old_values__<KEY>` is an ordered list of `{uuid, value}` for previous versions, newest first, at most `coexisting - 1`. Manual secrets keep at most 10 previous values for masking. Values are always encrypted at rest.
 
 ## Reading and ticker
 
