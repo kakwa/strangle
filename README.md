@@ -16,7 +16,7 @@ Full documentation is available on [kakwa.github.io/strangle/](https://kakwa.git
 
 Install build dependencies
 
-```sh
+```bash
 # Debian/Ubuntu
 # note: (ansible and python3 are needed at runtime).
 sudo apt install ansible build-essential golang-go nodejs npm pkg-config python3 python3-dev
@@ -24,7 +24,7 @@ sudo apt install ansible build-essential golang-go nodejs npm pkg-config python3
 
 Compile `./bin/strangle-server`:
 
-```sh
+```bash
 make build
 ```
 
@@ -32,7 +32,7 @@ make build
 
 1. **Configure the server and projects.**
 
-```sh
+```bash
 # Tweak to your liking the listen address, database DSN, auth, encryption key, ...
 vim config/server.yml
 
@@ -63,7 +63,7 @@ playbooks:
 
 3. **Start the server.**
 
-```sh
+```bash
 ./bin/strangle-server serve -s config/server.yml -p config/project.yml
 ```
 
@@ -75,7 +75,7 @@ For a more prod-like setup, you can use the podman stack used for testing
 
 ### 1. Start the dependencies
 
-```sh
+```bash
 apt install podman
 make start-deps
 
@@ -84,7 +84,7 @@ make start-deps
 
 ### 2. Build, load test data, and run
 
-```sh
+```bash
 # Build
 make build
 
