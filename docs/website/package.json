@@ -25,6 +25,7 @@
     "node": ">=20"
   },
   "devDependencies": {
-    "pagefind": "^1.6.0"
+    "pagefind": "^1.6.0",
+    "remark-github-admonitions-to-directives": "^2.1.0"
   }
 }

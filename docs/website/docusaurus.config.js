@@ -1,6 +1,9 @@
 // @ts-check
 const { themes } = require('prism-react-renderer');
 
+// Filled in by the async config function below.
+const beforeDefaultRemarkPlugins = [];
+
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: 'Strangle',
@@ -39,6 +42,7 @@ const config = {
           showLastUpdateTime: false,
           // "next" is published from main; tagged releases become versioned docs.
           includeCurrentVersion: true,
+          beforeDefaultRemarkPlugins,
         },
         blog: false,
         theme: {
@@ -115,4 +119,13 @@ const config = {
     }),
 };
 
-module.exports = config;
+// remark-github-admonitions-to-directives is ESM-only, while this config is
+// CommonJS, so load it dynamically. Docusaurus supports async config functions.
+module.exports = async () => {
+  const { default: remarkGithubAdmonitionsToDirectives } = await import(
+    'remark-github-admonitions-to-directives'
+  );
+  beforeDefaultRemarkPlugins.push(remarkGithubAdmonitionsToDirectives);
+
+  return config;
+};
