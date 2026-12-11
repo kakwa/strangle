@@ -21,21 +21,25 @@ strangle-server serve -s path/to/server.yml -p path/to/project.yml
 # Managing local users
 
 Create:
+
 ```sh
 strangle-server user -s path/to/server.yml add <USER_NAME> --role <ROLE> [--password-stdin]
 ```
 
 Update:
+
 ```sh
 strangle-server user update <USER_NAME> --role <ROLE> [--password-stdin]
 ```
 
 List:
+
 ```sh
 strangle-server user list
 ```
 
 Remove:
+
 ```sh
 strangle-server user remove <USER_NAME>
 ```

@@ -38,8 +38,11 @@ type Manager struct {
 }
 
 // New builds a Manager from the resolved projects. Git-backed projects get a
-// checkout pinned to their configured ref (branch shorthand honored).
-func New(projects []cfg.ProjectConfig, logger *zap.Logger) *Manager {
+// checkout pinned to their configured ref (branch shorthand honored). keys is
+// the database store SSH remotes read client keys and host key decisions
+// from; managers that never sync git (workers) pass nil, and an SSH sync
+// without a store fails with a clear error instead of falling back.
+func New(projects []cfg.ProjectConfig, logger *zap.Logger, keys git.KeyStore) *Manager {
 	m := &Manager{
 		projects: map[string]cfg.ProjectConfig{},
 		repos:    map[string]*git.Repo{},
@@ -51,7 +54,11 @@ func New(projects []cfg.ProjectConfig, logger *zap.Logger) *Manager {
 		if t.Git.IsSet() {
 			ref := t.Git.EffectiveRef()
 			m.refs[t.Name] = ref
-			m.repos[t.Name] = git.New(t.Git.URL, ref, t.Path, t.Git.Token, logger)
+			if t.Git.IsSSH() {
+				m.repos[t.Name] = git.NewSSH(t.Git.URL, ref, t.Path, git.NewSSHAuth(t.Name, t.Git, keys), logger)
+			} else {
+				m.repos[t.Name] = git.New(t.Git.URL, ref, t.Path, t.Git.Token, logger)
+			}
 		}
 	}
 	return m

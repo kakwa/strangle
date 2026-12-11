@@ -130,7 +130,7 @@ func newFixture(t GinkgoTInterface) (*Manager, string, map[string]string) {
 		WorkingDir: checkoutDir,
 		Vars:       map[string]string{"Environment": "prod"},
 	}}
-	m := New(projects, zap.NewNop())
+	m := New(projects, zap.NewNop(), nil)
 	return m, origin, revs
 }
 
@@ -139,7 +139,7 @@ var _ = Describe("New", func() {
 		m := New([]cfg.ProjectConfig{
 			{Name: "b", Path: "/b"},
 			{Name: "a", Path: "/a", Git: cfg.GitConfig{URL: "https://example.com/a.git"}},
-		}, zap.NewNop())
+		}, zap.NewNop(), nil)
 
 		Expect(m.HasGit()).To(BeTrue())
 		got := m.Projects()
@@ -153,7 +153,7 @@ var _ = Describe("New", func() {
 	})
 
 	It("reports HasGit as false when no project has a git upstream", func() {
-		plain := New([]cfg.ProjectConfig{{Name: "a", Path: "/a"}}, zap.NewNop())
+		plain := New([]cfg.ProjectConfig{{Name: "a", Path: "/a"}}, zap.NewNop(), nil)
 		Expect(plain.HasGit()).To(BeFalse())
 	})
 })
@@ -165,7 +165,7 @@ var _ = Describe("InitialSync", func() {
 		extra := []cfg.ProjectConfig{
 			{Name: "bad", Path: filepath.Join(GinkgoT().TempDir(), "checkout"), Git: cfg.GitConfig{URL: filepath.Join(GinkgoT().TempDir(), "missing.git"), Branch: "main"}, WorkingDir: GinkgoT().TempDir()},
 		}
-		m = New(append(m.Projects(), extra...), zap.NewNop())
+		m = New(append(m.Projects(), extra...), zap.NewNop(), nil)
 
 		err := m.InitialSync(context.Background())
 		Expect(err).To(HaveOccurred())
@@ -189,7 +189,7 @@ var _ = Describe("InitialSync", func() {
 var _ = Describe("Sync", func() {
 	It("returns ErrUnknownTarget for an unknown project", func() {
 		m, _, _ := newFixture(GinkgoT())
-		plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: GinkgoT().TempDir()}), zap.NewNop())
+		plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: GinkgoT().TempDir()}), zap.NewNop(), nil)
 
 		_, _, err := plain.Sync(context.Background(), "ghost", "")
 		Expect(errors.Is(err, ErrUnknownTarget)).To(BeTrue())
@@ -197,7 +197,7 @@ var _ = Describe("Sync", func() {
 
 	It("returns ErrNotGit for a project without git", func() {
 		m, _, _ := newFixture(GinkgoT())
-		plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: GinkgoT().TempDir()}), zap.NewNop())
+		plain := New(append(m.Projects(), cfg.ProjectConfig{Name: "local", Path: GinkgoT().TempDir()}), zap.NewNop(), nil)
 
 		_, _, err := plain.Sync(context.Background(), "local", "")
 		Expect(errors.Is(err, ErrNotGit)).To(BeTrue())

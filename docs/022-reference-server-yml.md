@@ -65,12 +65,12 @@ At least one login backend must be enabled (unless `auth_disable` is set to `tru
 The authz backends supported **local** accounts, **LDAP** and **OAuth2/OIDC**.
 Groups can be mapped to Strangle roles.
 
-| Parameter            | Default  | Example                   | Description                                                                                                     |
-| -------------------- | -------- | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `auth_disable`       | `false`  | `true`                    | Run the API open (development only); unless set, at least one login backend must be enabled.                    |
-| `auth.local.enabled` | `false`  | `true`                    | Enable local strangle user login (accounts created via `strangle-server user add`).                             |
+| Parameter            | Default  | Example                   | Description                                                                                                                                        |
+| -------------------- | -------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth_disable`       | `false`  | `true`                    | Run the API open (development only); unless set, at least one login backend must be enabled.                                                       |
+| `auth.local.enabled` | `false`  | `true`                    | Enable local strangle user login (accounts created via `strangle-server user add`).                                                                |
 | `auth.roles.default` | `viewer` | `admin`                   | Role every identity gets unless a group mapping (or, for a local account, its stored role) grants a higher one; `none` denies unmapped identities. |
-| `auth.roles.groups`  | —        | `{ ops: secret-manager }` | `group: role` map applied to groups from the login backend.                                                     |
+| `auth.roles.groups`  | —        | `{ ops: secret-manager }` | `group: role` map applied to groups from the login backend.                                                                                        |
 
 ### LDAP
 

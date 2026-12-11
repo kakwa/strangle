@@ -100,4 +100,4 @@ answer `403 insufficient-role` when the role is too low (see the
 
 > [!TIP]
 > Local accounts carry their roles with them (set with `strangle-server user
-> add --role`), so `roles.default` is only their fallback.
+add --role`), so `roles.default` is only their fallback.

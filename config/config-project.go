@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 	"gopkg.in/yaml.v3"
@@ -116,10 +117,50 @@ type GitConfig struct {
 	Branch string `yaml:"branch,omitempty"`
 	// Token is an optional credential embedded in https clone/fetch URLs.
 	Token string `yaml:"token,omitempty"`
+	// SSHKey names a key of the project's ssh_keys pool that authenticates
+	// SSH clone/fetch. The key material is read from the database on every
+	// sync, so keys added or rotated through the API take effect without a
+	// restart, and nothing is written to disk.
+	SSHKey string `yaml:"ssh_key,omitempty"`
+	// HostKeyPolicy is how the git server's host key is verified: the same
+	// policies as for hosts (see the server's ssh.host_key_policy). It
+	// defaults to api, so an unknown git server key waits for approval over
+	// the project's host-keys API.
+	HostKeyPolicy HostKeyPolicy `yaml:"host_key_policy,omitempty"`
+	// KnownHostsFile is the known_hosts file of the known_hosts policy.
+	// Relative paths resolve against project.yml.
+	KnownHostsFile string `yaml:"known_hosts_file,omitempty"`
+	// CAFiles are the host-certificate CA files of the ca policy. Relative
+	// paths resolve against project.yml.
+	CAFiles []string `yaml:"ca_files,omitempty"`
+	// HostKeys are host keys of the git server trusted up front: they are
+	// stored as approved records at startup, like ssh_keys. Well-known keys
+	// for GitHub, GitLab and Codeberg are listed in the docs.
+	HostKeys []GitHostKeySpec `yaml:"host_keys,omitempty"`
+}
+
+// GitHostKeySpec is one host key of a project's git server, declared trusted
+// in project.yml.
+type GitHostKeySpec struct {
+	// Host is the git server's hostname, without port.
+	Host string `yaml:"host"`
+	// PublicKey is the server's public host key, in authorized_keys form.
+	PublicKey string `yaml:"public_key"`
 }
 
 // IsSet reports whether the project has an upstream repository configured.
 func (g GitConfig) IsSet() bool { return g.URL != "" }
+
+// IsSSH reports whether the repository URL uses the SSH transport: an ssh://
+// URL or the scp-like [user@]host:path form.
+func (g GitConfig) IsSSH() bool {
+	if strings.HasPrefix(g.URL, "ssh://") {
+		return true
+	}
+	// The scp-like form has no scheme separator; every other scheme
+	// (https, http, file, ...) carries "://" somewhere in the URL.
+	return !strings.Contains(g.URL, "://") && strings.Contains(g.URL, ":")
+}
 
 // EffectiveRef returns the ref the checkout is pinned to: Ref when set,
 // otherwise Branch.
@@ -227,6 +268,65 @@ func resolveSSHKeys(specs []SSHKeySpec, dir, label string) ([]SSHKeySpec, error)
 	return out, nil
 }
 
+// validateGit checks one project's git block and resolves its file paths
+// against the project file's directory. It is only called for projects with
+// an upstream repository configured.
+func validateGit(label string, spec *ProjectSpec, dir string) error {
+	git := &spec.Git
+	policy := git.HostKeyPolicy
+	if policy == "" {
+		policy = PolicyAPI
+	}
+	if !policy.Valid() {
+		return fmt.Errorf("%s: git: unknown host_key_policy %q", label, git.HostKeyPolicy)
+	}
+	switch policy {
+	case PolicyKnownHosts:
+		if git.KnownHostsFile == "" {
+			return fmt.Errorf("%s: git: host_key_policy known_hosts requires known_hosts_file", label)
+		}
+	case PolicyCA:
+		if len(git.CAFiles) == 0 {
+			return fmt.Errorf("%s: git: host_key_policy ca requires at least one ca_files entry", label)
+		}
+	}
+	if git.KnownHostsFile != "" && !filepath.IsAbs(git.KnownHostsFile) {
+		git.KnownHostsFile = filepath.Join(dir, git.KnownHostsFile)
+	}
+	for i := range git.CAFiles {
+		if !filepath.IsAbs(git.CAFiles[i]) {
+			git.CAFiles[i] = filepath.Join(dir, git.CAFiles[i])
+		}
+	}
+	if git.SSHKey != "" {
+		found := false
+		for _, key := range spec.SSHKeys {
+			if key.Name == git.SSHKey {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("%s: git: ssh_key %q is not one of the project's ssh_keys", label, git.SSHKey)
+		}
+	}
+	seen := map[string]struct{}{}
+	for i, key := range git.HostKeys {
+		where := fmt.Sprintf("%s: git.host_keys[%d]", label, i)
+		if key.Host == "" {
+			return errors.New(where + " needs a host")
+		}
+		if _, dup := seen[key.Host]; dup {
+			return fmt.Errorf("%s: duplicate git host key %q", where, key.Host)
+		}
+		seen[key.Host] = struct{}{}
+		if _, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key.PublicKey)); err != nil {
+			return fmt.Errorf("%s: parse public key: %w", where, err)
+		}
+	}
+	return nil
+}
+
 // Load reads the server.yml and project.yml files and resolves each
 // project's strangle.yml, applying defaults.
 func Load(serverPath, projectPath string) (Config, error) {
@@ -274,6 +374,11 @@ func Load(serverPath, projectPath string) (Config, error) {
 			return Config{}, err
 		}
 		spec.SSHKeys = keys
+		if spec.Git.IsSet() {
+			if err := validateGit(label, spec, projectDir); err != nil {
+				return Config{}, err
+			}
+		}
 		if spec.Git.IsSet() {
 			// A git-backed project's strangle.yml lives inside the repository
 			// and may not exist before the first clone; the project

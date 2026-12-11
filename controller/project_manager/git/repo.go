@@ -27,11 +27,12 @@ const remoteName = "origin"
 
 // Repo is a local checkout of a remote repository, pinned to a tracked ref.
 type Repo struct {
-	url    string
-	ref    string
-	dir    string
-	token  string
-	logger *zap.SugaredLogger
+	url     string
+	ref     string
+	dir     string
+	token   string
+	sshAuth gitclient.SSHAuth
+	logger  *zap.SugaredLogger
 }
 
 // New returns a Repo for the given remote. dir is the directory the checkout
@@ -39,6 +40,14 @@ type Repo struct {
 // credential for https remotes.
 func New(u, ref, dir, token string, logger *zap.Logger) *Repo {
 	return &Repo{url: u, ref: ref, dir: dir, token: token, logger: logging.Sugar(logger)}
+}
+
+// NewSSH returns a Repo that authenticates over SSH: auth produces the
+// client configuration (client key and host key verification) for every
+// connection, so no credential is embedded in the URL and no key material is
+// written to disk.
+func NewSSH(u, ref, dir string, auth gitclient.SSHAuth, logger *zap.Logger) *Repo {
+	return &Repo{url: u, ref: ref, dir: dir, sshAuth: auth, logger: logging.Sugar(logger)}
 }
 
 // URL is the remote repository URL, without credentials.
@@ -324,9 +333,13 @@ func headRev(repo *git.Repository) (string, error) {
 	return head.Hash().String(), nil
 }
 
-// clientOptions returns the go-git client options for the remote's transport:
-// for https remotes the token is sent as HTTP basic-auth credentials.
+// clientOptions returns the go-git client options for the remote's transport.
+// SSH remotes authenticate with the stored-key configuration built by SSHAuth;
+// https remotes send the token as HTTP basic-auth credentials.
 func (r *Repo) clientOptions() []gitclient.Option {
+	if r.sshAuth != nil {
+		return []gitclient.Option{gitclient.WithSSHAuth(r.sshAuth)}
+	}
 	if r.token == "" || !strings.HasPrefix(r.url, "https://") {
 		return nil
 	}

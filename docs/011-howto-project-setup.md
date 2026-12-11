@@ -26,6 +26,9 @@ projects:
 
 Each entry points at a directory that must contain a `strangle.yml`.
 
+`project.yml` is authoritative: at startup, projects no longer listed are
+removed with their hosts, runs, secrets and keys.
+
 ## 2. Declare the playbooks
 
 Create `strangle.yml` at the root of the Ansible project directory:
@@ -83,9 +86,84 @@ projects:
       # token: <token>   # optional, for private HTTPS repos
 ```
 
-`POST /api/v1/projects/{project}/hook` re-syncs one project (and can switch the
-tracked branch with a `branch` field). See the
-[project.yml reference](./023-reference-project-yml.md#authority-and-syncing) for details.
+### Authenticate over SSH
+
+For an SSH repository, set `git.ssh_key` to the name of a key in the project's
+`ssh_keys` block; the key material is read from the database on every sync.
+Create the key pair as described in
+[Set up SSH static deploy keys](./016-howto-ssh-static-deploy-keys.md):
+
+```yaml
+projects:
+  - name: site
+    path: /opt/strangle/site
+    git: # SSH upstream instead of HTTPS
+      url: git@git.example.com:infra/site.git # or ssh://git@git.example.com/infra/site.git
+      branch: main
+      ssh_key: deploy # name from this project's ssh_keys
+      host_key_policy: api # default: approve the server key in the UI
+      # host_keys: # trusted up front instead of manual approval
+      #   - host: git.example.com
+      #     public_key: ssh-ed25519 AAAAC3Nza...
+    ssh_keys:
+      - name: deploy
+        private_key_file: /run/secrets/ssh/id_ed25519
+```
+
+### Trust the git server's host key
+
+`git.host_key_policy` selects how the git server's host key is verified:
+`api`, `known_hosts`, `ca`, `auto` or `insecure` — the same policies as for
+hosts. Without `git.host_keys`, the default `api` policy turns an unknown
+git server key into a pending request that blocks the sync until it is
+approved in the UI (see [Set up SSH host keys](./015-howto-ssh-host-keys.md)).
+
+To trust the server from the start, declare its host keys under
+`git.host_keys`; they are stored as approved records at startup, like
+`ssh_keys`. Well-known ed25519 host keys (fingerprints as of December 2026;
+verify against the provider's official documentation before pinning):
+
+| Host           | SHA256 fingerprint                            | Public key                                                                         |
+| -------------- | --------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `github.com`   | `+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl` |
+| `gitlab.com`   | `eUXGGm1YGsMAS7vkcx6JOJdOGHPem5gQp4taiCfCLB8` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAfuCHKVTjquxvt6CM6tdG4SLp1Btn/nOeHHE5UOzRdf` |
+| `codeberg.org` | `mIlxA9k46MmM6qdJOdMnAQpzGxF4WIVVL+fj+wZbw0g` | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIVIC02vnjFyL+I4RHfvIGNtOgJMe769VTF1VR4EB3ZB` |
+
+```yaml
+git:
+  url: git@github.com:acme/site.git
+  ssh_key: deploy
+  host_keys:
+    - host: github.com
+      public_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+```
+
+The `host` must match the hostname in the repository URL (without port).
+Providers rotate host keys rarely but do rotate them; if a key changes, the
+sync fails with a "changed" error and the new key waits for approval under
+the `api` policy.
+
+### Re-sync on demand
+
+With a `git` block, `POST /api/v1/projects/{project}/hook` re-syncs the
+checkout and optionally switches ref; the hook admits the `machine` role, so
+a dedicated service account can trigger re-syncs from a CI system:
+
+```sh
+curl -X POST localhost:8080/api/v1/projects/site/hook \
+  -H "Authorization: Bearer <token>" -d '{"branch": "release-1.4"}'
+```
+
+Create the service account with the `machine` role stored on it (then mint an
+API token for it):
+
+```sh
+strangle-server user add sync-bot --role machine -s server.yml
+```
+
+A bad `strangle.yml` in the checkout keeps the previous playbook list and
+reports the error; the checkout is not rolled back. The scheduler applies
+changes within about 10 seconds.
 
 ## 5. Start (or restart) the server
 

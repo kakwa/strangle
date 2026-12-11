@@ -133,13 +133,71 @@ func run(cmd *cobra.Command, args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
+	var (
+		d        *store.DB
+		mgr      *jobmanager.Manager
+		jobQueue *jobqueue.Client
+	)
+	// fail stops everything started so far, in reverse order, before
+	// returning err.
+	fail := func(format string, err error) error {
+		if jobQueue != nil {
+			jobQueue.Close()
+		}
+		if d != nil {
+			warnOn(dbLG, "failed to close store", d.Close())
+		}
+		if mgr != nil {
+			warnOn(managerLG, "failed to stop workers", mgr.Stop())
+		}
+		return fmt.Errorf(format, err)
+	}
+
+	storeOpts := []store.OpenOption{store.WithLogger(lg), store.WithQueryLogger(dbQueryLG)}
+	// Secret values and SSH private keys are always encrypted at rest; the
+	// key is required in server.yml and validated at config load.
+	c, cerr := cipher.NewFromBase64(conf.Server.Encryption.Key)
+	if cerr != nil {
+		return fail("failed to parse encryption key: %w", cerr)
+	}
+	storeOpts = append(storeOpts, store.WithCipher(c))
+	// The database opens before the project sync: SSH git remotes read
+	// their client keys and host key decisions from the stored pool, and
+	// the project rows below must exist before a sync resolves them.
+	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	d, err = store.Open(dctx, conf.Server.Database.DSN, storeOpts...)
+	cancel()
+	if err != nil {
+		return fail("failed to open database: %w", err)
+	}
+
 	// Git-backed projects are cloned into their configured path and pinned
 	// to their tracked ref. A failure is reported, not fatal: the project
 	// can be synced later through the project hook endpoint.
-	projectMgr := project_manager.New(conf.Projects, apiLG.Desugar())
+	projectMgr := project_manager.New(conf.Projects, apiLG.Desugar(), d)
+
+	// project.yml is the source of truth for projects. Replace their
+	// database rows first so IDs, options and the stored key pool match
+	// the live configuration before the initial sync reads them.
+	dctx, cancel = context.WithTimeout(ctx, 15*time.Second)
+	err = d.SyncProjects(dctx, projectMgr.Projects())
+	cancel()
+	if err != nil {
+		return fail("failed to load projects into database: %w", err)
+	}
+
 	if projectMgr.HasGit() {
 		if err := projectMgr.InitialSync(ctx); err != nil {
 			apiLG.Errorw("project sync failed at startup", "error", err)
+		}
+		// The checkouts may have refreshed each project's strangle.yml;
+		// replace the rows again so playbooks match the live
+		// configuration.
+		dctx, cancel = context.WithTimeout(ctx, 15*time.Second)
+		err = d.SyncProjects(dctx, projectMgr.Projects())
+		cancel()
+		if err != nil {
+			return fail("failed to refresh projects in database: %w", err)
 		}
 	}
 
@@ -156,7 +214,7 @@ func run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("resolve workdir: %w", err)
 	}
-	mgr, err := jobmanager.NewManager(ctx, binPath, serverConfigPath, projectConfigPath, conf.Server.Workers, lg, append(workerOpts, jobmanager.WithWorkdir(workdir))...)
+	mgr, err = jobmanager.NewManager(ctx, binPath, serverConfigPath, projectConfigPath, conf.Server.Workers, lg, append(workerOpts, jobmanager.WithWorkdir(workdir))...)
 	if err != nil {
 		return fmt.Errorf("failed to start workers: %w", err)
 	}
@@ -167,48 +225,6 @@ func run(cmd *cobra.Command, args []string) error {
 		<-mgr.Down()
 		managerLG.Errorw("a worker slot is permanently down; playbook runs will fail until the master is restarted")
 	}()
-
-	var (
-		d        *store.DB
-		jobQueue *jobqueue.Client
-	)
-	// fail stops everything started so far, in reverse order, before
-	// returning err.
-	fail := func(format string, err error) error {
-		if jobQueue != nil {
-			jobQueue.Close()
-		}
-		if d != nil {
-			warnOn(dbLG, "failed to close store", d.Close())
-		}
-		warnOn(managerLG, "failed to stop workers", mgr.Stop())
-		return fmt.Errorf(format, err)
-	}
-
-	storeOpts := []store.OpenOption{store.WithLogger(lg), store.WithQueryLogger(dbQueryLG)}
-	// Secret values and SSH private keys are always encrypted at rest; the
-	// key is required in server.yml and validated at config load.
-	c, cerr := cipher.NewFromBase64(conf.Server.Encryption.Key)
-	if cerr != nil {
-		return fail("failed to parse encryption key: %w", cerr)
-	}
-	storeOpts = append(storeOpts, store.WithCipher(c))
-	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	d, err = store.Open(dctx, conf.Server.Database.DSN, storeOpts...)
-	cancel()
-	if err != nil {
-		return fail("failed to open database: %w", err)
-	}
-
-	// project.yml (including any git checkout refreshed above) is the
-	// source of truth for projects. Replace their database rows at startup
-	// so IDs, options and playbooks match the live configuration.
-	dctx, cancel = context.WithTimeout(ctx, 15*time.Second)
-	err = d.SyncProjects(dctx, projectMgr.Projects())
-	cancel()
-	if err != nil {
-		return fail("failed to load projects into database: %w", err)
-	}
 
 	// The master keeps its own SSH multi for the host-key approval API. It
 	// needs the store because trust decisions now live in the database, so it
@@ -486,7 +502,9 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// The worker shares the master's checkouts: resolve the playbooks of
 	// git-backed projects from disk so its SSH managers match what the
 	// master will dispatch. Reload does not touch git.
-	projectMgr := project_manager.New(conf.Projects, workerBase)
+	// Workers never sync git, so they need no key store; SSH repos built
+	// here fail with a clear error if anything ever tries to sync them.
+	projectMgr := project_manager.New(conf.Projects, workerBase, nil)
 	if err := projectMgr.Reload(); err != nil {
 		workerLG.Errorw("failed to fully resolve project for worker", "error", err)
 	}
