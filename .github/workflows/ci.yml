@@ -20,7 +20,7 @@ jobs:
       STRANGLE_TEST_LDAP_URL: ldap://127.0.0.1:1389
       STRANGLE_TEST_LDAP_CA_FILE: ${{ github.workspace }}/docker-compose/ldap/certs/ca.crt
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Start integration stack
         # One test stack for everything: the same compose file the local
@@ -30,12 +30,12 @@ jobs:
         # script has configured the KV mount and the strangle AppRole.
         run: docker compose -f docker-compose/docker-compose.yml up -d --wait postgres vault ldap
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -93,14 +93,14 @@ jobs:
     name: Vulncheck
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -135,9 +135,9 @@ jobs:
       run:
         working-directory: ui
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
