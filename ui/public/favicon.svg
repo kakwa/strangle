@@ -50,8 +50,8 @@
       <ellipse
          cx="12.842"
          cy="11.308"
-         rx="14.927"
-         ry="14.841"
+         rx="14.0"
+         ry="14.0"
          fill="#ffffff"
          id="circle-bg" />
       <path
