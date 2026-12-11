@@ -92,14 +92,13 @@ describe('Playbooks', () => {
 
     cy.contains('h5', 'playbooks/web.yml').should('be.visible')
     cy.get('.code-view').should('contain.text', 'name: Install nginx')
-    // A trailing newline must not produce an extra, empty numbered line.
-    cy.get('.react-syntax-highlighter-line-number')
-      .should('have.length', 8)
-      .first()
-      .should('contain.text', '1')
-    cy.get('.react-syntax-highlighter-line-number')
-      .last()
-      .should('contain.text', '8')
+    // A trailing newline must not produce an extra, empty numbered line:
+    // the Code component numbers each rendered row via a
+    // [data-sh-code-line-number] span.
+    const gutter = '.code-view [data-sh-code-line-number]'
+    cy.get(gutter).should('have.length', 8)
+    cy.get(gutter).first().should('contain.text', '1')
+    cy.get(gutter).last().should('contain.text', '8')
     cy.contains('h4', 'Recent playbook runs').should('not.exist')
   })
 
@@ -116,7 +115,7 @@ describe('Playbooks', () => {
     cy.get('.code-view')
       .should('contain.text', '[webservers]')
       .and('contain.text', 'web-02 ansible_host=10.0.1.11')
-    cy.get('.react-syntax-highlighter-line-number').should(
+    cy.get('.code-view [data-sh-code-line-number]').should(
       'have.length.at.least',
       3,
     )

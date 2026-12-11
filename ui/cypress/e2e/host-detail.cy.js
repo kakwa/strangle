@@ -33,13 +33,10 @@ describe('Host detail', () => {
       .should('contain.text', '"ansible_hostname": "web-01"')
       .and('contain.text', '"address": "10.0.1.10"')
     // Facts are rendered as pretty JSON with real source line numbers.
-    cy.get('.react-syntax-highlighter-line-number')
-      .should('have.length', 7)
-      .first()
-      .should('contain.text', '1')
-    cy.get('.react-syntax-highlighter-line-number')
-      .last()
-      .should('contain.text', '7')
+    const gutter = '.code-view [data-sh-code-line-number]'
+    cy.get(gutter).should('have.length', 7)
+    cy.get(gutter).first().should('contain.text', '1')
+    cy.get(gutter).last().should('contain.text', '7')
 
     cy.contains('[role="tab"]', 'Playbook Runs').click()
     cy.contains('h4', 'Task changes').should('not.exist')

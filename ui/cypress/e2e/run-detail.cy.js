@@ -48,6 +48,19 @@ describe('Run detail', () => {
     cy.get('main table')
       .should('contain.text', 'Diff')
       .and('contain.text', '+present')
+
+    // Added and removed diff rows carry distinct, visible tints.
+    // Regression guard: a CSS minifier once rewrote the light-dark()
+    // tints into an invalid var() fallback pair and dropped both
+    // backgrounds, leaving added and removed rows looking identical.
+    // The unannotated diff-meta row supplies the untinted reference.
+    cy.get('.code-view').then(($root) => {
+      const bg = (s) =>
+        window.getComputedStyle($root[0].querySelector(s)).backgroundColor
+      const meta = bg('.sh__line--diff-meta')
+      expect(bg('.sh__line--diff-add')).to.not.equal(meta)
+      expect(bg('.sh__line--diff-remove')).to.not.equal(meta)
+    })
     cy.get('main table').contains('button', 'Hide').should('be.visible')
     cy.contains('p', '← back to playbooks')
   })

@@ -9,13 +9,19 @@ body {
   scroll-margin-top: 72px;
 }
 
-/* react-code-blocks renders line numbers inline with each code line. Give
-   them a subtle gutter separator that follows the active color scheme. */
-.code-view .react-syntax-highlighter-line-number {
-  padding-right: 0.75em !important;
-  margin-right: 0.75em;
-  border-right: 1px solid
-    light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4));
+/* @sugar-high/react's Code component brings its own layout, scoped styles
+   and line numbers; the app only contributes the monospace font. */
+.code-view {
+  font-family: var(--mantine-font-family-monospace);
+}
+
+/* sugar-high annotates unified-diff rows; tint added/removed lines so task
+   diffs read like a patch. */
+.code-view .sh__line--diff-add {
+  background: light-dark(rgba(34, 139, 34, 0.1), rgba(86, 182, 60, 0.14));
+}
+.code-view .sh__line--diff-remove {
+  background: light-dark(rgba(205, 45, 45, 0.08), rgba(249, 38, 114, 0.12));
 }
 
 /* Slightly larger code font in the API reference (14 → 15, 12 → 13). */

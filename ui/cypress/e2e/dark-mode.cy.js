@@ -32,24 +32,26 @@ describe('Dark mode', () => {
   it('switches the code view theme with the color scheme', () => {
     cy.visit('/playbooks?project=alpha')
     cy.contains('button', 'playbooks/web.yml').click()
+    // Monokai light surface (#f7f7f5).
     cy.get('.code-view').should(
       'have.css',
       'background-color',
-      'rgb(253, 246, 227)',
+      'rgb(247, 247, 245)',
+    )
+
+    cy.get('[aria-label="Toggle dark mode"]').click()
+    // Monokai dark surface (#272822).
+    cy.get('.code-view').should(
+      'have.css',
+      'background-color',
+      'rgb(39, 40, 34)',
     )
 
     cy.get('[aria-label="Toggle dark mode"]').click()
     cy.get('.code-view').should(
       'have.css',
       'background-color',
-      'rgb(0, 43, 54)',
-    )
-
-    cy.get('[aria-label="Toggle dark mode"]').click()
-    cy.get('.code-view').should(
-      'have.css',
-      'background-color',
-      'rgb(253, 246, 227)',
+      'rgb(247, 247, 245)',
     )
   })
 })

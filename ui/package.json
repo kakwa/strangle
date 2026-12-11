@@ -16,9 +16,9 @@
     "@mantine/core": "^9.8.3",
     "@mantine/hooks": "^9.8.3",
     "@stoplight/elements": "^9.0.30",
+    "@sugar-high/react": "^2.5.1",
     "@tabler/icons-react": "^3.53.0",
     "react": "^19.3.1",
-    "react-code-blocks": "^0.1.6",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
     "sugar-high": "^2.7.1"
