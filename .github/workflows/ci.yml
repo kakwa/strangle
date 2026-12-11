@@ -92,9 +92,6 @@ jobs:
       - name: Lint
         run: make lint
 
-      - name: Vulnerability check
-        run: make vulncheck
-
       - name: Generate OpenAPI document
         # make swag regenerates api/docs/{docs.go,swagger.json,swagger.yaml}
         # from the swag annotations in the source; running it here verifies
@@ -119,7 +116,43 @@ jobs:
           fail_ci_if_error: false
           verbose: true
 
+  build:
+    name: Build & vulncheck
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Update and upgrade OS packages
+        # The runner VM is ephemeral and created from a frequently rebuilt
+        # image, but this keeps the host's packages current regardless of how
+        # stale the image happens to be by the time the job runs.
+        run: sudo apt-get update && sudo apt-get upgrade -y
+
+      - name: Install Python development headers and pkg-config
+        # The cgo build of the CPython bindings (go.nhat.io/cpy, used by the
+        # Ansible playbook wrapper) needs the development headers;
+        # scripts/pkg-config-cpy maps the pkg-config name it asks for onto them.
+        run: sudo apt-get install -y python3-dev pkg-config
+
+      - name: Vulnerability check
+        # govulncheck (pinned in go.mod) scans direct and indirect dependencies
+        # against the Go vulnerability database; needs network access.
+        run: make vulncheck
+
       - name: Build
+        # make build regenerates the OpenAPI document and the UI bundle first,
+        # then compiles bin/strangle-server with the UI embedded.
         run: make build
 
   ui:
