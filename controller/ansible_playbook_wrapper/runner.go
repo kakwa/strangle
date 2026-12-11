@@ -233,6 +233,23 @@ func NewRunner(multi *ssh.Multi, workdir string) (*Runner, error) {
 		}
 	}
 
+	// Captured output (task diffs, log tails) is stored and displayed
+	// verbatim, so force plain text regardless of ansible.cfg or the
+	// inherited environment: NOCOLOR disables ANSI coloring and
+	// FORCE_COLOR=0 overrides a config that would re-enable it, and
+	// NOCOWS skips the cow banner even when ansible.cfg enables it.
+	// Environment variables take precedence over ansible.cfg, and these
+	// are set before the embedded interpreter imports ansible.
+	for _, setting := range [][2]string{
+		{"ANSIBLE_NOCOLOR", "1"},
+		{"ANSIBLE_FORCE_COLOR", "0"},
+		{"ANSIBLE_NOCOWS", "1"},
+	} {
+		if err := os.Setenv(setting[0], setting[1]); err != nil {
+			return fail(err)
+		}
+	}
+
 	if multi != nil {
 		if err := os.Setenv("ANSIBLE_CONNECTION_PLUGINS", filepath.Join(dir, "connection")); err != nil {
 			return fail(err)

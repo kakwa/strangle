@@ -24,23 +24,6 @@ const CODE_PANEL_STYLE = {
 
 const CODE_LINE_HEIGHT = 1.6
 
-// Inline task diff/error block. Preserves Ansible's formatting, scrolls long
-// output independently, and does not stretch the tasks table.
-export const TASK_LOG_STYLE = {
-  margin: 0,
-  maxHeight: 220,
-  overflow: 'auto',
-  padding: 'var(--mantine-spacing-xs)',
-  background: 'var(--mantine-color-default)',
-  border:
-    '1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))',
-  borderRadius: 'var(--mantine-radius-xs)',
-  whiteSpace: 'pre-wrap',
-  wordBreak: 'break-word',
-  fontFamily: 'var(--mantine-font-family-monospace)',
-  fontSize: 'var(--mantine-font-size-xs)',
-}
-
 // Prefer the file extension when one is available; otherwise guess from the
 // content so raw fact strings and pasted snippets still get highlighted.
 function detectCodeLanguage(code, path) {
@@ -66,10 +49,12 @@ function detectCodeLanguage(code, path) {
   return 'text'
 }
 
-// CodeView renders raw files (playbooks, inventories) and JSON facts with
-// Prism line numbers. The same component covers both so facts get stable
-// source line numbers rather than row numbers from a collapsible tree.
-export function CodeView({ code, language, path }) {
+// CodeView renders raw files (playbooks, inventories), JSON facts and
+// captured task output (diffs, errors) with Prism line numbers, so every
+// code-like surface shares one look. The optional style prop lets inline
+// callers cap the panel height (e.g. inside a table row) without
+// duplicating the theme plumbing.
+export function CodeView({ code, language, path, style }) {
   const { colorScheme } = useMantineColorScheme()
   const theme = CODE_THEMES[colorScheme] ?? solarizedLight
   // Ignore a trailing newline: it would otherwise render as an extra,
@@ -80,7 +65,11 @@ export function CodeView({ code, language, path }) {
   return (
     <div
       className="code-view"
-      style={{ ...CODE_PANEL_STYLE, background: theme.backgroundColor }}
+      style={{
+        ...CODE_PANEL_STYLE,
+        background: theme.backgroundColor,
+        ...style,
+      }}
     >
       <CodeBlock
         text={text}

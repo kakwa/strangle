@@ -14,7 +14,7 @@ import {
 } from '@mantine/core'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { asArray, readJSON, requestError, runApiPath } from './api'
-import { TASK_LOG_STYLE } from './CodeView'
+import { CodeView } from './CodeView'
 import { fmtDuration, fmtTime } from './format'
 import {
   STATUS_COLORS,
@@ -305,7 +305,11 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
                                 <Text size="xs" fw={600} mb={4}>
                                   Diff
                                 </Text>
-                                <pre style={TASK_LOG_STYLE}>{task.diff}</pre>
+                                <CodeView
+                                  code={task.diff}
+                                  language="diff"
+                                  style={{ maxHeight: 260 }}
+                                />
                               </div>
                             )}
                             {task.error && (
@@ -313,7 +317,11 @@ export function RunDetail({ runID, project, playbook, host, loading, onBack }) {
                                 <Text size="xs" fw={600} mb={4} c="red">
                                   Error
                                 </Text>
-                                <pre style={TASK_LOG_STYLE}>{task.error}</pre>
+                                <CodeView
+                                  code={task.error}
+                                  language="text"
+                                  style={{ maxHeight: 260 }}
+                                />
                               </div>
                             )}
                             {!task.diff && !task.error && (

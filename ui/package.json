@@ -20,7 +20,8 @@
     "react": "^19.3.1",
     "react-code-blocks": "^0.1.6",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.7"
+    "react-router-dom": "^7.18.7",
+    "sugar-high": "^2.7.1"
   },
   "devDependencies": {
     "@cypress/code-coverage": "^4.1.3",
