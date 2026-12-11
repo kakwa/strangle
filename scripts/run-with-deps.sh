@@ -8,8 +8,8 @@
 #
 # Behaviour:
 #   * If STRANGLE_TEST_DSN and STRANGLE_TEST_VAULT_ADDR are already set (for
-#     example by CI services), the command is run as-is and nothing is
-#     started or stopped.
+#     example by CI, which starts the same compose stack itself), the command
+#     is run as-is and nothing is started or stopped.
 #   * Otherwise the environment is derived locally:
 #       - PostgreSQL: a server reachable with trust auth as user "postgres"
 #         on 127.0.0.1:5432 (for example the system postgres, or the compose
@@ -40,7 +40,7 @@ if [ $# -eq 0 ]; then
 fi
 
 if [ -n "${STRANGLE_TEST_DSN:-}" ] && [ -n "${STRANGLE_TEST_VAULT_ADDR:-}" ]; then
-    # Environment provided externally (e.g. CI services); leave everything alone.
+    # Environment provided externally (e.g. CI); leave everything alone.
     exec "$@"
 fi
 

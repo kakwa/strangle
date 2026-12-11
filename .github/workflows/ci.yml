@@ -9,54 +9,26 @@ jobs:
   go:
     name: Go
     runs-on: ubuntu-26.04
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-      vault:
-        # Dev mode (root token "root", in-memory) configured for the same
-        # surface as docker-compose/docker-compose.yml: a KV v2 mount at "secret", the
-        # "strangle" AppRole and the policy that grants it projects/*. The
-        # health check reads the role ID, so it only passes once the
-        # configuration below has finished.
-        image: hashicorp/vault:1.17
-        env:
-          VAULT_ADDR: http://127.0.0.1:8200
-          VAULT_TOKEN: root
-        command: >-
-          sh -c "vault server -dev -dev-root-token-id=root
-          -dev-listen-address=0.0.0.0:8200 &
-          until vault status >/dev/null 2>&1; do sleep 1; done;
-          vault secrets disable secret >/dev/null 2>&1 || true;
-          vault secrets enable -path=secret kv-v2;
-          printf 'path \"secret/data/projects/*\" { capabilities = [\"create\", \"read\", \"update\"] }'
-          > /tmp/strangle.hcl;
-          vault policy write strangle /tmp/strangle.hcl;
-          vault auth enable approle;
-          vault write -f auth/approle/role/strangle
-          token_ttl=1h token_max_ttl=2h token_policies=strangle;
-          wait"
-        ports:
-          - 8200:8200
-        options: >-
-          --health-cmd "vault read -field=role_id auth/approle/role/strangle/role-id"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 30
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
       STRANGLE_TEST_DSN: postgres://postgres@127.0.0.1:5432/postgres
+      # The live LDAP suites (auth package, api login/ldap) run against the
+      # compose stack's directory: plain LDAP on 1389, LDAPS on 1636 with the
+      # repo's test CA. Absolute path because ginkgo -r runs each package
+      # from its own directory (same reasoning as scripts/run-with-deps.sh).
+      STRANGLE_TEST_LDAP_URL: ldap://127.0.0.1:1389
+      STRANGLE_TEST_LDAP_CA_FILE: ${{ github.workspace }}/docker-compose/ldap/certs/ca.crt
     steps:
       - uses: actions/checkout@v4
+
+      - name: Start integration stack
+        # One test stack for everything: the same compose file the local
+        # suites use (make start-deps / scripts/run-with-deps.sh), so CI and
+        # local runs cannot drift apart. --wait blocks until each service's
+        # health check passes; the Vault check only passes once its init
+        # script has configured the KV mount and the strangle AppRole.
+        run: docker compose -f docker-compose/docker-compose.yml up -d --wait postgres vault ldap
 
       - uses: actions/setup-go@v5
         with:
@@ -73,8 +45,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y python3-dev pkg-config ansible
 
       - name: Export Vault AppRole credentials
-        # The live-Vault integration tests skip unless these are set; the
-        # service container above is a dev Vault with the root token "root".
+        # The live-Vault integration tests and the API suites skip unless
+        # these are set; the compose stack's Vault is a dev server with the
+        # root token "root", and its init script created the strangle AppRole.
         run: |
           VAULT=http://127.0.0.1:8200
           ROLE_ID=$(curl -sf "$VAULT/v1/auth/approle/role/strangle/role-id" | jq -r .data.role_id)

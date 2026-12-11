@@ -578,6 +578,33 @@ function resetSSHKeys() {
 }
 resetSSHKeys()
 
+// --- secrets ---------------------------------------------------------------
+//
+// The API never returns secret values, so the mock stores names and metadata
+// only. alpha is seeded with two secrets; beta starts empty for the
+// empty-state spec.
+const SECRET_FIXTURES = [
+  { project: 'alpha', name: 'db_creds' },
+  { project: 'alpha', name: 'api_token' },
+]
+
+let secrets = new Map() // "project" -> [{ name, type, path, updated_at }]
+
+function resetSecrets() {
+  secrets = new Map()
+  for (const f of SECRET_FIXTURES) {
+    const bucket = f.project
+    if (!secrets.has(bucket)) secrets.set(bucket, [])
+    secrets.get(bucket).push({
+      name: f.name,
+      type: 'internal',
+      path: `secret/data/projects/${f.project}/${f.name}`,
+      updated_at: new Date(Date.now() - HOUR).toISOString(),
+    })
+  }
+}
+resetSecrets()
+
 function projectExists(project) {
   return PROJECTS.some((c) => c.name === project)
 }
@@ -1458,6 +1485,10 @@ function handleApi(req, res, url) {
       resetRuns()
       return json(res, 200, { status: 'reset' })
     }
+    if (req.method === 'POST' && p === `${V1}/_mock/reset-secrets`) {
+      resetSecrets()
+      return json(res, 200, { status: 'reset' })
+    }
     return json(res, 404, { error: `unknown mock hook ${p}` })
   }
 
@@ -1472,6 +1503,77 @@ function handleApi(req, res, url) {
     const detail = projectDetail(project)
     if (!detail) return json(res, 404, { error: `unknown project ${project}` })
     return json(res, 200, detail)
+  }
+
+  // Project secrets: list, create, detail, update (rotate) and delete. The
+  // API never returns values, so the mock keeps names and metadata only;
+  // POST .../rotate exists too but the UI rotates through PUT.
+  const secretResource = p.match(
+    /^\/api\/v1\/projects\/([^/]+)\/secrets(?:\/([^/]+)(?:\/(rotate))?)?$/,
+  )
+  if (secretResource) {
+    const project = decodeURIComponent(secretResource[1])
+    if (!projectExists(project)) {
+      return json(res, 404, { error: `unknown project ${project}` })
+    }
+    const name = secretResource[2]
+      ? decodeURIComponent(secretResource[2])
+      : null
+    const rotate = secretResource[3] === 'rotate'
+    if (!name && req.method === 'GET') {
+      return json(res, 200, paged(url, secrets.get(project) || []))
+    }
+    if (!name) {
+      // Create: reject empty or invalid names and duplicates like the API.
+      return readJSON(req, res, (body) => {
+        const secretName = typeof body.name === 'string' ? body.name.trim() : ''
+        if (!secretName || !/^[A-Za-z0-9._-]+$/.test(secretName)) {
+          return json(res, 400, { error: 'invalid secret name' })
+        }
+        const bucket = secrets.get(project) || []
+        if (bucket.some((s) => s.name === secretName)) {
+          return json(res, 409, { error: 'secret name already exists' })
+        }
+        const secret = {
+          name: secretName,
+          type: 'internal',
+          path: `secret/data/projects/${project}/${secretName}`,
+          updated_at: new Date().toISOString(),
+        }
+        if (!secrets.has(project)) secrets.set(project, [])
+        secrets.get(project).push(secret)
+        return json(res, 201, secret)
+      })
+    }
+    const bucket = secrets.get(project) || []
+    const index = bucket.findIndex((s) => s.name === name)
+    if (rotate && req.method === 'POST') {
+      // Rotate: the value is generated server-side; only the timestamp moves.
+      if (index === -1) return json(res, 404, { error: 'unknown secret' })
+      bucket[index] = { ...bucket[index], updated_at: new Date().toISOString() }
+      return json(res, 200, bucket[index])
+    }
+    if (req.method === 'PUT') {
+      if (index === -1) return json(res, 404, { error: 'unknown secret' })
+      return readJSON(req, res, () => {
+        bucket[index] = {
+          ...bucket[index],
+          updated_at: new Date().toISOString(),
+        }
+        return json(res, 200, bucket[index])
+      })
+    }
+    if (req.method === 'DELETE') {
+      if (index === -1) return json(res, 404, { error: 'unknown secret' })
+      bucket.splice(index, 1)
+      res.writeHead(204)
+      return res.end()
+    }
+    if (req.method === 'GET') {
+      if (index === -1) return json(res, 404, { error: 'unknown secret' })
+      return json(res, 200, bucket[index])
+    }
+    return json(res, 405, { error: 'method not allowed' })
   }
 
   // Raw playbook/inventory sources. Only configured paths are exposed; the

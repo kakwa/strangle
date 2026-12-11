@@ -24,7 +24,10 @@ services:
     ports:
       - "8200:8200"
     healthcheck:
-      test: ["CMD-SHELL", "vault status"]
+      # Reading the AppRole role ID fails until init.sh has finished, so
+      # `--wait` (and CI) only proceed once the KV mount, the policy and the
+      # role are configured — not merely once the dev server is listening.
+      test: ["CMD-SHELL", "vault read -field=role_id auth/approle/role/strangle/role-id >/dev/null 2>&1"]
       interval: 5s
       timeout: 3s
       retries: 30

@@ -37,8 +37,14 @@ export function SecretsView({ project }) {
 
   useEffect(() => {
     setSecrets(null)
-    setCreated(null)
-    if (!base) return undefined
+    // `created` survives refreshes: create/rotate/delete bump `refresh`, and
+    // clearing it here would wipe the confirmation alert in the same tick it
+    // was set. It is only reset when the project changes (or the secret is
+    // deleted, see `remove`).
+    if (!base) {
+      setCreated(null)
+      return undefined
+    }
     let active = true
     const load = async () => {
       try {
