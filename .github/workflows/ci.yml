@@ -7,7 +7,7 @@ on:
 
 jobs:
   go:
-    name: Go
+    name: Backend - Go Coverage
     runs-on: ubuntu-26.04
     env:
       LANG: C.UTF-8
@@ -89,8 +89,8 @@ jobs:
           fail_ci_if_error: false
           verbose: true
 
-  build:
-    name: Build & vulncheck
+  vulncheck:
+    name: Vulncheck
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
@@ -118,18 +118,18 @@ jobs:
         # scripts/pkg-config-cpy maps the pkg-config name it asks for onto them.
         run: sudo apt-get install -y python3-dev pkg-config
 
-      - name: Vulnerability check
-        # govulncheck (pinned in go.mod) scans direct and indirect dependencies
-        # against the Go vulnerability database; needs network access.
-        run: make vulncheck
-
       - name: Build
         # make build regenerates the OpenAPI document and the UI bundle first,
         # then compiles bin/strangle-server with the UI embedded.
         run: make build
 
+      - name: Vulnerability check
+        # govulncheck (pinned in go.mod) scans direct and indirect dependencies
+        # against the Go vulnerability database; needs network access.
+        run: make vulncheck
+
   ui:
-    name: Web UI
+    name: Frontend - Node/Cypress tests
     runs-on: ubuntu-26.04
     defaults:
       run:
