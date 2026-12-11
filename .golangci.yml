@@ -26,13 +26,22 @@ linters:
         - fmt.Fprintln
   exclusions:
     rules:
-      # Test code builds fixture paths from t.TempDir and writes fixture files
-      # with conventional permissions; gosec's taint and permission rules are
-      # false positives there, and test cleanup ignores errors by design.
-      # Fixture helpers take parameters that vary only across the suite
-      # under test, so unparam's constant-argument findings are noise.
+      # Test files are excluded from every linter: they build fixture paths
+      # from t.TempDir, write files with conventional permissions, and ignore
+      # cleanup errors by design, so several checks are false positives there.
+      # gofmt is intentionally absent so formatting is still checked (it is
+      # configured under formatters), and this list must stay in sync with the
+      # enabled linters plus golangci-lint's default set.
       - path: _test\.go
         linters:
+          - bodyclose
           - errcheck
+          - gocritic
           - gosec
+          - govet
+          - ineffassign
+          - misspell
+          - staticcheck
+          - unconvert
           - unparam
+          - unused

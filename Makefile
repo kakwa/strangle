@@ -67,9 +67,11 @@ ui-coverage:
 vet: swag
 	$(GO) vet ./...
 
-# Lint the whole module with golangci-lint (pinned in go.mod).
+# Lint the whole module with golangci-lint (pinned in go.mod) and check the
+# UI/docs formatting with Prettier — the read-only counterpart of make fmt.
 lint: swag
 	$(LINT) run ./...
+	cd ui && npm install && npm run format:check
 
 # Scan direct and indirect dependencies for known vulnerabilities
 # (golang.org/x/vuln, pinned in go.mod). Needs network access to the
