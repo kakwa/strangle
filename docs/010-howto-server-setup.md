@@ -18,8 +18,10 @@ Strangle requires a database to run.
 
 For a production setup, PostgreSQL is the recommended option:
 
+Install and connect to the database:
+
 ```shell
-# install pg (Debian/Ubuntu)
+# Install PostgreSQL (Debian/Ubuntu)
 sudo apt install postgresql
 
 # Connect to postgres
@@ -60,8 +62,9 @@ workers: 2
 # SQLite (experimental, local/demo use only).
 database:
   dsn: postgres://strangle:<change-me>@127.0.0.1:5432/strangle
-  # TLS dsn: postgres://strangle:<change-me>@db.example.com:5432/strangle?sslmode=verify-full&sslrootcert=/etc/strangle/pg-ca.pem
-  # Skip certificate verification: "?sslmode=require" to the DSN instead of "sslmode=verify-full"
+  # TLS DSN: postgres://strangle:<change-me>@db.example.com:5432/strangle?sslmode=verify-full
+  # Skip certificate verification: use "?sslmode=require" in the DSN instead of "sslmode=verify-full"
+  # Custom CA: add "&sslrootcert=/etc/strangle/pg-ca.pem" to the DSN
 
 # Required: base64 AES key (16/24/32 bytes) protecting secrets and SSH private keys at rest.
 # Generate it with:
@@ -69,13 +72,45 @@ database:
 encryption:
   key: <base64-key>
 
-# Local auth backend for API & UI, ldap and oauth also available
+# Local auth backend for API & UI; LDAP and OAuth2 are also available
 auth:
   local:
     enabled: true
 ```
 
-## 3. Point project at it
+Optional: serve the API and UI over HTTPS. Both files become required when
+`tls.enabled` is set:
+
+```yaml
+tls:
+  enabled: true
+  cert_file: /etc/strangle/tls.crt
+  key_file: /etc/strangle/tls.key
+```
+
+Optional: tune the logs of the River job queue and the GORM SQL queries
+independently of `log_level`. Both default to `warn`; `debug` logs every
+query:
+
+```yaml
+river_logs:
+  level: warn
+database_logs:
+  level: warn
+```
+
+Optional: prune the run history. The block is off until it is set; unset
+limits default to 180 days and 10000 runs, and a negative value (`-1h` /
+`-1`) means never clean:
+
+```yaml
+retention:
+  interval: 1h # pruning job cadence
+  max_age: 720h # delete finished runs older than this
+  max_count: 1000 # keep the newest N finished runs per project
+```
+
+## 3. Point to an Ansible project
 
 Strangle requires a `project.yml` file to know the location of your playbooks:
 
@@ -85,7 +120,10 @@ projects:
     path: ./mysite/
 ```
 
-Inside the project directory, you need to add a `strangle.yml` telling Strangle how to run the playbook(s):
+> [!TIP]
+> For more complex configuration (git in particular), check [Set up an Ansible project](./011-howto-project-setup.md).
+
+Inside the project itself, you also need a `strangle.yml` file telling Strangle how to run the playbook(s):
 
 ```yaml
 playbooks:
@@ -94,18 +132,19 @@ playbooks:
     inventory: inventory/hypervisors.yml
 ```
 
-## 4. Create admin user
+## 4. Create an admin user
 
-Create a local account with the `admin` role. The password is prompted for on
-the terminal, or read from stdin with `--password-stdin` / the
-`STRANGLE_USER_ADD_PASSWORD` environment variable:
+With local auth enabled, you need to create at least one account in the Strangle DB:
 
 ```sh
 ./bin/strangle-server user add admin --role admin -s server.yml
 ```
 
-This stores the account and its roles in the configured database. Local login
-must be enabled in `server.yml` (`auth.local.enabled: true`).
+> [!TIP]
+> The `STRANGLE_USER_ADD_PASSWORD` environment variable can be used to script user creation and avoid the password prompt.
+
+> [!TIP]
+> [LDAP](./013-howto-ldap-auth.md) and [OIDC](./012-howto-oidc-auth.md) authentication are also available.
 
 ## 5. Start the server
 
