@@ -109,7 +109,7 @@ A JSON Patch body on the host-key decision endpoint is malformed, touches an uns
 
 A host key decision was requested while SSH is not configured, so there is no pending host key to decide.
 
-**Hint:** SSH is not configured on this server; set it up (see [SSH](./015-howto-ssh-host-keys.md)) before deciding host keys.
+**Hint:** SSH is not configured on this server; set it up (see [SSH](./106-howto-ssh-host-keys.md)) before deciding host keys.
 
 **Example:**
 
@@ -163,7 +163,7 @@ The secret name is reserved for the store's internals (the `__old_values__` comp
 
 A secret was requested with a type other than `internal` or `vault`.
 
-**Hint:** set the secret's `type` to `internal` or `vault` (see [Secrets](./018-howto-secrets.md)).
+**Hint:** set the secret's `type` to `internal` or `vault` (see [Secrets](./109-howto-secrets.md)).
 
 **Example:**
 
@@ -181,7 +181,7 @@ A secret was requested with a type other than `internal` or `vault`.
 
 A vault-type secret request violates the rules of that type: storing a value, requesting version management, or a malformed KV path.
 
-**Hint:** for `vault` secrets, do not send a value or request version management, and give a well-formed KV path (see [Vault secrets](./019-howto-vault-secrets.md)).
+**Hint:** for `vault` secrets, do not send a value or request version management, and give a well-formed KV path (see [Vault secrets](./110-howto-vault-secrets.md)).
 
 **Example:**
 
@@ -217,7 +217,7 @@ An attempt to change the value of a vault-type secret. Its value lives in Vault 
 
 A generation-based rotation was requested for a secret that has no rotation setting, so no generator can produce a new value.
 
-**Hint:** give the secret a rotation setting first; generated rotation needs a generator configured (see [Secrets](./018-howto-secrets.md)).
+**Hint:** give the secret a rotation setting first; generated rotation needs a generator configured (see [Secrets](./109-howto-secrets.md)).
 
 **Example:**
 
@@ -291,7 +291,7 @@ A login attempt with an unknown user or a wrong password. Deliberately identical
 
 A login attempt while authentication is turned off with `auth_disable`.
 
-**Hint:** the server runs with `auth_disable: true`, so login endpoints are intentionally unavailable; remove that setting in `server.yml` (see [Server configuration](./022-reference-server-yml.md)) to log in.
+**Hint:** the server runs with `auth_disable: true`, so login endpoints are intentionally unavailable; remove that setting in `server.yml` (see [Server configuration](./202-reference-server-yml.md)) to log in.
 
 **Example:**
 
@@ -327,7 +327,7 @@ A local login attempt while the local backend is not enabled (`auth.local.enable
 
 A login attempt on the LDAP backend without a configured LDAP client.
 
-**Hint:** configure the LDAP block (`auth.ldap.enabled`, `url`, `base_dn`) in `server.yml` (see [Server configuration](./022-reference-server-yml.md)).
+**Hint:** configure the LDAP block (`auth.ldap.enabled`, `url`, `base_dn`) in `server.yml` (see [Server configuration](./202-reference-server-yml.md)).
 
 **Example:**
 
@@ -345,7 +345,7 @@ A login attempt on the LDAP backend without a configured LDAP client.
 
 A login attempt on the OAuth2/OIDC backend without a configured client.
 
-**Hint:** configure the OAuth2/OIDC block in `server.yml` (see [Server configuration](./022-reference-server-yml.md)).
+**Hint:** configure the OAuth2/OIDC block in `server.yml` (see [Server configuration](./202-reference-server-yml.md)).
 
 ## 403 Forbidden
 
@@ -365,7 +365,7 @@ A login attempt on the OAuth2/OIDC backend without a configured client.
 
 The request's identity does not carry the role the route requires (for example, an admin-only action by a non-admin user).
 
-**Hint:** `detail` names the required role; raise the identity's role through the `auth.roles` mappings (see [Roles](./022-reference-server-yml.md#roles)) or act with a more privileged identity.
+**Hint:** `detail` names the required role; raise the identity's role through the `auth.roles` mappings (see [Roles](./202-reference-server-yml.md#roles)) or act with a more privileged identity.
 
 ## 404 Not Found
 
@@ -385,7 +385,7 @@ The request's identity does not carry the role the route requires (for example, 
 
 The project named in the URL is not configured (or has no database row yet).
 
-**Hint:** check the name against the projects in `project.yml` (see [Projects](./023-reference-project-yml.md)); names are matched exactly.
+**Hint:** check the name against the projects in `project.yml` (see [Projects](./203-reference-project-yml.md)); names are matched exactly.
 
 **Example:**
 
@@ -403,7 +403,7 @@ The project named in the URL is not configured (or has no database row yet).
 
 The playbook named in the URL is not configured for its project.
 
-**Hint:** check the playbook names configured for that project (see [Projects](./023-reference-project-yml.md)).
+**Hint:** check the playbook names configured for that project (see [Projects](./203-reference-project-yml.md)).
 
 **Example:**
 
@@ -493,7 +493,7 @@ A playbook file was requested for a kind the playbook has no configured path for
 
 The project hook was called while the server has no git syncer configured, so no project can be synchronized.
 
-**Hint:** configure git sync for the server before calling the project hook (see [Projects](./023-reference-project-yml.md)).
+**Hint:** configure git sync for the server before calling the project hook (see [Projects](./203-reference-project-yml.md)).
 
 **Example:**
 

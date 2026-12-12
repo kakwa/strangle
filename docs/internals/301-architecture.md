@@ -4,7 +4,7 @@ title: 'Architecture'
 slug: /internals/architecture
 ---
 
-# 001. Architecture
+# Architecture
 
 ## Process model
 

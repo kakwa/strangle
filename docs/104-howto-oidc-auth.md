@@ -7,7 +7,7 @@ title: 'Set up OIDC authentication'
 
 This guide presents how to enable OAuth2/OIDC login for Strangle.
 
-Check [server.yml reference](./022-reference-server-yml.md#oauth2--oidc) for a complete list of available setting
+Check [server.yml reference](./202-reference-server-yml.md#oauth2--oidc) for a complete list of available setting
 
 ## 1. Enable the OAuth2 backend
 
@@ -80,7 +80,7 @@ auth:
 ## 4. Map groups to roles
 
 Strangle roles, in increasing privilege: `viewer`, `machine`, `user`,
-`secret-manager`, `admin` (see [Roles](./022-reference-server-yml.md#roles)).
+`secret-manager`, `admin` (see [Roles](./202-reference-server-yml.md#roles)).
 
 Map the groups from the claim to roles:
 

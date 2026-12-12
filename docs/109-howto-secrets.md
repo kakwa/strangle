@@ -10,12 +10,12 @@ runs as variables, so playbooks never carry credentials in their files. This
 guide covers the two ways to provide secret values — internal storage and
 Vault/OpenBao — and how playbooks consume, rotate and mask them. For the
 endpoint list and setting fields, see
-[Secrets reference](./026-reference-secrets.md).
+[Secrets reference](./206-reference-secrets.md).
 
 ## 1. Store a secret
 
 Internal storage encrypts values at rest with the server's `encryption.key`
-(see [Set up Base Strangle Server](./010-howto-server-setup.md)). Create a
+(see [Set up Base Strangle Server](./101-howto-server-setup.md)). Create a
 secret in the UI under **Secrets**, or through the API:
 
 ```text
@@ -67,7 +67,7 @@ vault:
 The AppRole needs read access to the used KV paths, e.g.
 `path "secret/data/projects/*" { capabilities = ["read"] }`. Without the
 server block, vault-type secrets can be created and listed but resolving them
-fails. Full details are in [Vault-backed secrets](./019-howto-vault-secrets.md).
+fails. Full details are in [Vault-backed secrets](./110-howto-vault-secrets.md).
 
 ## 3. Consume the secret in a playbook
 
@@ -168,10 +168,10 @@ optional. It has no role gate: any authenticated identity may tick, including
 the `machine` role that exists for exactly these service accounts. The UUID
 must belong to the named project.
 
-See the [rotation design](./internals/005-secret-rotation.md) for companion
+See the [rotation design](./internals/305-secret-rotation.md) for companion
 records and lifecycle details.
 
 ## Where to go next
 
-- [Vault-backed secrets](./019-howto-vault-secrets.md) — the full Vault integration.
-- [Secrets reference](./026-reference-secrets.md) — endpoints, request fields and rotation settings.
+- [Vault-backed secrets](./110-howto-vault-secrets.md) — the full Vault integration.
+- [Secrets reference](./206-reference-secrets.md) — endpoints, request fields and rotation settings.

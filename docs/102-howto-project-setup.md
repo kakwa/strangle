@@ -8,8 +8,8 @@ title: 'Set up an Ansible project'
 This guide wires an Ansible project into Strangle: register it in `project.yml`,
 then describe how its playbooks run in a `strangle.yml` inside the project.
 
-For the exhaustive key list, see the [project.yml](./023-reference-project-yml.md)
-and [strangle.yml](./024-reference-strangle-yml.md) references.
+For the exhaustive key list, see the [project.yml](./203-reference-project-yml.md)
+and [strangle.yml](./204-reference-strangle-yml.md) references.
 
 ## 1. Register the project
 
@@ -67,7 +67,7 @@ playbooks:
 
 Common `options` fields: `user`, `become`, `extra_vars`, `limit`, `tags`,
 `skip_tags`, `check`, `diff`. See the
-[strangle.yml reference](./024-reference-strangle-yml.md#options) for the
+[strangle.yml reference](./204-reference-strangle-yml.md#options) for the
 full list.
 
 ## 4. Sync a git-backed project (optional)
@@ -91,7 +91,7 @@ projects:
 For an SSH repository, set `git.ssh_key` to the name of a key in the project's
 `ssh_keys` block; the key material is read from the database on every sync.
 Create the key pair as described in
-[Set up SSH static deploy keys](./016-howto-ssh-static-deploy-keys.md):
+[Set up SSH static deploy keys](./107-howto-ssh-static-deploy-keys.md):
 
 ```yaml
 projects:
@@ -116,7 +116,7 @@ projects:
 `api`, `known_hosts`, `ca`, `auto` or `insecure` — the same policies as for
 hosts. Without `git.host_keys`, the default `api` policy turns an unknown
 git server key into a pending request that blocks the sync until it is
-approved in the UI (see [Set up SSH host keys](./015-howto-ssh-host-keys.md)).
+approved in the UI (see [Set up SSH host keys](./106-howto-ssh-host-keys.md)).
 
 To trust the server from the start, declare its host keys under
 `git.host_keys`; they are stored as approved records at startup, like

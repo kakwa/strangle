@@ -6,8 +6,8 @@ title: 'Set up SSH short-lived certificates'
 # Set up SSH short-lived certificates
 
 Short-lived user certificates instead of a static key, the third of three SSH
-guides: [host keys](./015-howto-ssh-host-keys.md) and
-[static deploy keys](./016-howto-ssh-static-deploy-keys.md).
+guides: [host keys](./106-howto-ssh-host-keys.md) and
+[static deploy keys](./107-howto-ssh-static-deploy-keys.md).
 
 `options.ssh.certificate` issues a user certificate instead of using a static
 `-cert.pub`:
@@ -70,7 +70,7 @@ options:
 Inline `role_id`/`secret_id` work, but files are preferable. The subject key
 never leaves the process; the AppRole token is cached until shortly before
 expiry. The server-level `vault` block for secrets is separate; see
-[Vault secrets](./019-howto-vault-secrets.md).
+[Vault secrets](./110-howto-vault-secrets.md).
 
 ## cloud-init: trust the user CA
 

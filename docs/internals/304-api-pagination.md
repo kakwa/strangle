@@ -4,7 +4,7 @@ title: 'List responses and pagination'
 slug: /internals/api-pagination
 ---
 
-# 004. List responses and pagination
+# List responses and pagination
 
 All list endpoints use one envelope:
 

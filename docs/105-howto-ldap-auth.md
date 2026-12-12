@@ -8,7 +8,7 @@ title: 'Set up LDAP authentication'
 This guide enables LDAP login for Strangle and maps directory groups to
 Strangle roles.
 
-For full list of ldap parameters, check [server.yml reference](./022-reference-server-yml.md#ldap).
+For full list of ldap parameters, check [server.yml reference](./202-reference-server-yml.md#ldap).
 
 ## 1. Enable the LDAP backend
 
@@ -75,7 +75,7 @@ auth:
 ## 3. Map groups to roles
 
 Strangle roles, in increasing privilege: `viewer`, `machine`, `user`,
-`secret-manager`, `admin` (see [Roles](./022-reference-server-yml.md#roles)).
+`secret-manager`, `admin` (see [Roles](./202-reference-server-yml.md#roles)).
 
 Map the groups Strangle resolved in ldap to roles:
 

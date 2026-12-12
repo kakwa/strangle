@@ -6,7 +6,7 @@ title: 'SSH reference'
 # SSH reference
 
 The `strangle_ssh` transport options and host-key policies; for the setups,
-see [Set up SSH](./015-howto-ssh-host-keys.md).
+see [Set up SSH](./106-howto-ssh-host-keys.md).
 
 ## SSH options
 

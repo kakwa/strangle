@@ -4,7 +4,7 @@ title: 'Database schema'
 slug: /internals/database-schema
 ---
 
-# 003. Database schema
+# Database schema
 
 GORM creates and migrates the schema at startup (see `model/db.go`). PostgreSQL and SQLite are supported. River owns its queue and migration tables (`river_job` etc.); they are not listed here. The diagram below mirrors the live PostgreSQL schema produced by `scripts/gen-dbschema`.
 
@@ -200,7 +200,7 @@ Solid lines are foreign keys; dashed lines are logical references without a fore
 | `sessions`             | PK `id`; unique `idx_sessions_token_hash` (`token_hash`); indexes `idx_sessions_username` and `idx_sessions_expires_at`                                  | One row per authenticated UI login; `token_hash` is the SHA-256 of the raw session token, which is never stored.                                                               |
 | `api_tokens`           | PK `id`; unique `idx_api_tokens_token_hash` (`token_hash`); unique `idx_api_tokens_owner_name` (`owner`, `name`)                                         | `owner` is a username (no foreign key); `token_hash` is the SHA-256 of the raw token value.                                                                                    |
 
-Reserved secret companions (`__setting__`, `__metadata__`, `__old_values__`) live in `secrets` and are hidden from the normal API. See [secret rotation](./005-secret-rotation.md).
+Reserved secret companions (`__setting__`, `__metadata__`, `__old_values__`) live in `secrets` and are hidden from the normal API. See [secret rotation](./305-secret-rotation.md).
 
 ## Notes
 

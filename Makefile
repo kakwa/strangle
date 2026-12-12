@@ -23,7 +23,7 @@ LINT := $(GO) tool golangci-lint
 VULN := $(GO) tool govulncheck
 GINKGO := $(GO) tool ginkgo
 
-.PHONY: all build run test coverage ui-coverage tidy vet lint vulncheck fmt ui ui-dev swag swag-check generate start-deps stop-deps public-doc serve-md-doc
+.PHONY: all build run test coverage ui-coverage tidy vet lint vulncheck fmt ui ui-dev swag swag-check generate start-deps stop-deps docs-api-assets public-doc serve-md-doc
 
 all: build
 
@@ -127,17 +127,19 @@ ui-dev:
 # Build the public documentation site (Docusaurus) into docs/website/build.
 # Versioned docs are managed by `cd docs/website && npm run version -- <tag>`
 # (run by the docs workflow on tag publish) and committed under docs/website/versioned_*.
-# Build the documentation site. Regenerate the OpenAPI document first and
-# publish it as a static file served next to the docs (linked from
-# docs/025-reference-api.md); the docs CI workflow does the same.
-public-doc: swag
+# Publish the generated OpenAPI document and the Stoplight Elements assets
+# used by the iframe in docs/207-reference-api.md.
+docs-api-assets: swag
 	mkdir -p docs/website/static/api
-	cp api/docs/swagger.json docs/website/static/api/swagger.json
-	cd docs/website && npm install && npm run build
+	cp api/docs/swagger.json docs/website/static/api/openapi.json
+	cd docs/website && npm install
+	cp docs/website/node_modules/@stoplight/elements/styles.min.css docs/website/static/api/styles.min.css
+	cp docs/website/node_modules/@stoplight/elements/web-components.min.js docs/website/static/api/web-components.min.js
+
+# Build the documentation site into docs/website/build.
+public-doc: docs-api-assets
+	cd docs/website && npm run build
 
 # Live-reloading Docusaurus dev server for the docs (watches docs/ markdown).
-# Regenerates/copies the OpenAPI spec once so the /api/swagger.json link resolves.
-serve-md-doc: swag
-	mkdir -p docs/website/static/api
-	cp api/docs/swagger.json docs/website/static/api/swagger.json
-	cd docs/website && npm install && npm run start -- --no-open
+serve-md-doc: docs-api-assets
+	cd docs/website && npm run start -- --no-open

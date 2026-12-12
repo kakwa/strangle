@@ -6,9 +6,9 @@ title: 'server.yml'
 # server.yml
 
 Exhaustive reference for every `server.yml` key. For a goal-oriented walkthrough, see
-[Set up Base Strangle Server](./010-howto-server-setup.md).
+[Set up Base Strangle Server](./101-howto-server-setup.md).
 
-The `strangle-server` command line is documented in [Command line](./021-reference-cli.md).
+The `strangle-server` command line is documented in [Command line](./201-reference-cli.md).
 
 ## Introduction
 
@@ -19,7 +19,7 @@ Strangle configuration uses yaml. It's composed of three types of configurations
 - `strangle.yml`: placed in each ansible project, lists the playbooks run commands and associated parameters.
 
 The `project.yml` and `strangle.yml` files are described in the
-[projects reference](./023-reference-project-yml.md).
+[projects reference](./203-reference-project-yml.md).
 
 ## Server settings
 
@@ -45,7 +45,7 @@ Examples: `postgres://user:pwd@db.example:5432/strangle`, `sqlite://strangle-tes
 | -------------- | ------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `database.dsn` | —       | `postgres://user:pwd@db.example:5432/strangle` | (Required) Database connection string; `postgres://` or `postgresql://` selects PostgreSQL, anything else SQLite. |
 
-See [Set up Base Strangle Server](./010-howto-server-setup.md) for a full worked example.
+See [Set up Base Strangle Server](./101-howto-server-setup.md) for a full worked example.
 
 ## Encryption
 
@@ -87,7 +87,7 @@ Groups can be mapped to Strangle roles.
 | `auth.ldap.ca_file`         | —          | `/etc/ssl/certs/ldap-ca.pem`   | PEM file of CA certificates trusted for an `ldaps://` URL; system root CAs when empty. |
 | `auth.ldap.skip_tls_verify` | `false`    | `true`                         | Disable TLS certificate verification.                                                  |
 
-See [Set up LDAP authentication](./013-howto-ldap-auth.md).
+See [Set up LDAP authentication](./105-howto-ldap-auth.md).
 
 ### OAuth2 / OIDC
 
@@ -106,7 +106,7 @@ See [Set up LDAP authentication](./013-howto-ldap-auth.md).
 | `auth.oauth2.ca_file`         | —                      | `/etc/ssl/certs/idp-ca.pem`                                 | PEM file of CA certificates trusted for the provider's TLS connection; system root CAs when empty. |
 | `auth.oauth2.skip_tls_verify` | `false`                | `true`                                                      | Disable TLS certificate verification.                                                              |
 
-See [Set up OIDC authentication](./012-howto-oidc-auth.md).
+See [Set up OIDC authentication](./104-howto-oidc-auth.md).
 
 ## Roles
 
@@ -116,7 +116,7 @@ Available Strangle roles, in increasing order of privilege:
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `none`           | No access. Only valid as `auth.roles.default`, to deny identities that match no explicit mapping.                                                                                        |
 | `viewer`         | Read projects, runs and hosts.                                                                                                                                                           |
-| `machine`        | A machine-to-machine identity: viewer reads plus the [secret version ticker](./026-reference-secrets.md#rotation) and the project sync hook; it cannot trigger runs or manage resources. |
+| `machine`        | A machine-to-machine identity: viewer reads plus the [secret version ticker](./206-reference-secrets.md#rotation) and the project sync hook; it cannot trigger runs or manage resources. |
 | `user`           | Trigger runs, accept host keys and manage run artifacts, on top of `viewer`.                                                                                                             |
 | `secret-manager` | Manage secrets and SSH keys, on top of `user`. API tokens, projects and users stay `admin` territory.                                                                                    |
 | `admin`          | Manage projects, users and tokens, on top of `secret-manager`.                                                                                                                           |
@@ -125,7 +125,7 @@ Resolution takes the **highest** of the default role, the roles mapped for each 
 
 ## Sandboxing
 
-Strangle sandboxes each project in its own space, relying on [Landlock](https://landlock.io/) Linux Kernel sandboxing applied per worker. The `sandbox` parameters are documented in [Troubleshoot sandboxing](./020-howto-sandbox-troubleshooting.md).
+Strangle sandboxes each project in its own space, relying on [Landlock](https://landlock.io/) Linux Kernel sandboxing applied per worker. The `sandbox` parameters are documented in [Troubleshoot sandboxing](./112-howto-sandbox-troubleshooting.md).
 
 ## Retention and host cleanup
 
@@ -151,7 +151,7 @@ Retention and host cleanup are off until their block is set; unset limits then t
 | `vault.secret_id_file` | —         | `/run/secrets/vault_secret_id` | AppRole secret id file (or inline `secret_id`).                                           |
 | `vault.ca_cert_file`   | —         | `/etc/ssl/vault-ca.pem`        | CA certificate for the Vault connection.                                                  |
 
-See [Set up Vault secrets](./019-howto-vault-secrets.md) for the block's fields.
+See [Set up Vault secrets](./110-howto-vault-secrets.md) for the block's fields.
 
 ## Sample configuration
 

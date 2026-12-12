@@ -6,8 +6,8 @@ title: 'Set up SSH static deploy keys'
 # Set up SSH static deploy keys
 
 The keys strangle authenticates with, the second of three SSH guides:
-[host keys](./015-howto-ssh-host-keys.md) and
-[short-lived certificates](./017-howto-ssh-shortlived-certificates.md).
+[host keys](./106-howto-ssh-host-keys.md) and
+[short-lived certificates](./108-howto-ssh-short-lived-certificates.md).
 
 A playbook combines static options (`private_key_file`, `use_agent`,
 `password`) and private keys stored for the project in the database. Static

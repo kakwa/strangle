@@ -124,7 +124,7 @@ schedule: '@every 1m'
 # SQLite keeps the demo self-contained: no database server to install.
 # The queue and the store share this DSN. SQLite is experimental (fine for
 # local demos); use PostgreSQL for anything serious — see
-# [Set up Base Strangle Server](./010-howto-server-setup.md).
+# [Set up Base Strangle Server](./101-howto-server-setup.md).
 database:
   dsn: sqlite://strangle-demo.db
 
@@ -139,7 +139,7 @@ sandbox:
 
 # Development only: open the API without any login. Every real setup enables
 # at least one login backend instead — see
-# [Set up LDAP authentication](./013-howto-ldap-auth.md).
+# [Set up LDAP authentication](./105-howto-ldap-auth.md).
 auth_disable: true
 ```
 
@@ -178,7 +178,7 @@ Generated on 2026-12-11T20:10:31Z
 ## What's next
 
 - [Ansible Documention](https://docs.ansible.com/) — If you are not familiar with Ansible, checkout their `Getting Started` section.
-- [Set up Base Strangle Server](./010-howto-server-setup.md) — toward a more production-ready setup:
+- [Set up Base Strangle Server](./101-howto-server-setup.md) — toward a more production-ready setup:
   database (move off SQLite to PostgreSQL), auth, workers, retention, TLS, etc.
-- [Set up SSH](./015-howto-ssh-host-keys.md) — configure ssh keys and run playbooks against real hosts.
-- [server.yml reference](./022-reference-server-yml.md) — every configuration parameters.
+- [Set up SSH](./106-howto-ssh-host-keys.md) — configure ssh keys and run playbooks against real hosts.
+- [server.yml reference](./202-reference-server-yml.md) — every configuration parameters.

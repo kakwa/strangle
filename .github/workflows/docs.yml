@@ -50,13 +50,13 @@ jobs:
           cache: true
 
       - name: Generate OpenAPI document
-        # The site publishes the generated spec as a static file (linked from
-        # docs/025-reference-api.md); `make public-doc` does the same for
+        # The site publishes the generated spec as a static file (embedded by
+        # docs/207-reference-api.md); `make public-doc` does the same for
         # local builds.
         run: |
           make swag
           mkdir -p docs/website/static/api
-          cp api/docs/swagger.json docs/website/static/api/swagger.json
+          cp api/docs/swagger.json docs/website/static/api/openapi.json
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
@@ -64,6 +64,11 @@ jobs:
       - name: Install
         working-directory: docs/website
         run: npm ci
+
+      - name: Copy Stoplight assets
+        run: |
+          cp docs/website/node_modules/@stoplight/elements/styles.min.css docs/website/static/api/styles.min.css
+          cp docs/website/node_modules/@stoplight/elements/web-components.min.js docs/website/static/api/web-components.min.js
 
       - name: Build
         working-directory: docs/website

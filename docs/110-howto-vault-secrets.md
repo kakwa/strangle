@@ -8,7 +8,7 @@ title: 'Set up Vault secrets'
 Vault-type secrets store only a KV v2 path in Strangle; the values stay in
 Vault/OpenBao and are read on demand — Strangle never writes to the store.
 This is separate from the Vault backend used to sign
-[SSH certificates](./017-howto-ssh-shortlived-certificates.md#vault).
+[SSH certificates](./108-howto-ssh-short-lived-certificates.md#vault).
 
 ## 1. Configure the server
 
@@ -64,8 +64,8 @@ Content-Type: application/json
   API needs no Vault connection at all.
 
 The worker resolves values at run time and injects them as
-`strangle_secrets.<name>`. See [Manage secrets](./018-howto-secrets.md) and
-the [secrets reference](./026-reference-secrets.md).
+`strangle_secrets.<name>`. See [Manage secrets](./109-howto-secrets.md) and
+the [secrets reference](./206-reference-secrets.md).
 
 For local development, the [docker-compose/](https://github.com/kakwa/strangle/tree/main/docker-compose) directory of the repository provides a dev Vault with a KV
 v2 mount, SSH engine and seeded `strangle` AppRole. `make start-deps` prints

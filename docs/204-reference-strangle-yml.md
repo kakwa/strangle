@@ -6,7 +6,7 @@ title: 'strangle.yml'
 # strangle.yml
 
 The named playbooks of one project. It lives in the project directory that
-[project.yml](./023-reference-project-yml.md) points at. Misspelled keys are
+[project.yml](./203-reference-project-yml.md) points at. Misspelled keys are
 rejected (strict decoding).
 
 ## Top-level parameters
@@ -31,8 +31,8 @@ tick; there is no startup run.
 | `playbook`       | —                  | `site.yml`            | (Required) Playbook file, relative to `working_dir` (absolute allowed); templated.                                                                                          |
 | `inventory`      | —                  | `inventory/hosts.yml` | (Required) Inventory file or directory, relative to `working_dir`; templated.                                                                                               |
 | `schedule`       | project `schedule` | `'0 3 * * 1'`         | Job schedule; templated.                                                                                                                                                    |
-| `secrets`        | `[]`               | `[db_creds]`          | Named secrets injected at run time as `{{ strangle_secrets.<name> }}`; a missing secret fails the run before any task starts. See [Manage secrets](./018-howto-secrets.md). |
-| `external_facts` | `false`            | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Facts](./027-reference-facts.md#cross-host-facts-external_facts).               |
+| `secrets`        | `[]`               | `[db_creds]`          | Named secrets injected at run time as `{{ strangle_secrets.<name> }}`; a missing secret fails the run before any task starts. See [Manage secrets](./109-howto-secrets.md). |
+| `external_facts` | `false`            | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Leverage playbook facts](./111-howto-facts.md#2-share-facts-across-runs-external_facts).               |
 | `options`        | —                  | see below             | Per-job overrides merged over the project `options`.                                                                                                                        |
 
 ## `options`
@@ -48,7 +48,7 @@ the fields it names.
 | `become_method`                                                           | Ansible default | `sudo`                   | Escalation method.                                                                                                                                                |
 | `become_user`                                                             | remote user     | `root`                   | Account to escalate to.                                                                                                                                           |
 | `become_password_file`, `connection_password_file`, `vault_password_file` | —               | `/run/secrets/become_pw` | Password files; the embedded interpreter cannot answer interactive prompts, so passwords must come from files.                                                    |
-| `ssh`                                                                     | see below       |                          | SSH transport options: user, port (`22`), key sources, agent, host-key policy (`api`), short-lived certificates. See the [SSH reference](./025-reference-ssh.md). |
+| `ssh`                                                                     | see below       |                          | SSH transport options: user, port (`22`), key sources, agent, host-key policy (`api`), short-lived certificates. See the [SSH reference](./205-reference-ssh.md). |
 
 `--diff` is always passed to Ansible.
 

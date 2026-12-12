@@ -121,7 +121,7 @@ projects:
 ```
 
 > [!TIP]
-> For more complex configuration (git in particular), check [Set up an Ansible project](./011-howto-project-setup.md).
+> For more complex configuration (git in particular), check [Set up an Ansible project](./102-howto-project-setup.md).
 
 Inside the project itself, you also need a `strangle.yml` file telling Strangle how to run the playbook(s):
 
@@ -144,7 +144,7 @@ With local auth enabled, you need to create at least one account in the Strangle
 > The `STRANGLE_USER_ADD_PASSWORD` environment variable can be used to script user creation and avoid the password prompt.
 
 > [!TIP]
-> [LDAP](./013-howto-ldap-auth.md) and [OIDC](./012-howto-oidc-auth.md) authentication are also available.
+> [LDAP](./105-howto-ldap-auth.md) and [OIDC](./104-howto-oidc-auth.md) authentication are also available.
 
 ## 5. Start the server
 
@@ -158,8 +158,8 @@ Once initialized, the server should become available at `http://localhost:8080`.
 
 ## Links & Next steps
 
-- [Set up an Ansible project](./011-howto-project-setup.md) - Register a project and declare its playbooks
-- [Set up local authentication](./014-howto-local-auth.md) - Create and manage local login accounts
-- [Set up OIDC authentication](./012-howto-oidc-auth.md) - OAuth2/OIDC login with group-to-role mapping
-- [Set up LDAP authentication](./013-howto-ldap-auth.md) - LDAP login with group-to-role mapping
-- [server.yml reference](./022-reference-server-yml.md) - Full configuration file parameters reference
+- [Set up an Ansible project](./102-howto-project-setup.md) - Register a project and declare its playbooks
+- [Set up local authentication](./103-howto-local-auth.md) - Create and manage local login accounts
+- [Set up OIDC authentication](./104-howto-oidc-auth.md) - OAuth2/OIDC login with group-to-role mapping
+- [Set up LDAP authentication](./105-howto-ldap-auth.md) - LDAP login with group-to-role mapping
+- [server.yml reference](./202-reference-server-yml.md) - Full configuration file parameters reference

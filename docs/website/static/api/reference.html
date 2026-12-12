@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Strangle HTTP API reference</title>
+    <link rel="stylesheet" href="./styles.min.css" />
+    <style>
+      html,
+      body,
+      #api {
+        height: 100%;
+        margin: 0;
+      }
+
+      #api {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <elements-api
+      id="api"
+      apiDescriptionUrl="./openapi.json"
+      layout="sidebar"
+      router="hash"
+    ></elements-api>
+    <script src="./web-components.min.js"></script>
+  </body>
+</html>

@@ -20,6 +20,7 @@ const sidebars = {
         'howto-ssh-shortlived-certificates',
         'howto-secrets',
         'howto-vault-secrets',
+        'howto-facts',
         'howto-sandbox-troubleshooting',
       ],
     },
@@ -34,7 +35,6 @@ const sidebars = {
         'reference-strangle-yml',
         'reference-ssh',
         'reference-secrets',
-        'reference-facts',
         'reference-api',
         'problems',
       ],
@@ -42,7 +42,7 @@ const sidebars = {
     {
       type: 'category',
       label: 'Internals',
-      collapsed: true,
+      collapsed: false,
       items: [
         'internals/int-architecture',
         'internals/int-code-layout',

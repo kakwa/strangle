@@ -14,68 +14,68 @@ information, and an understanding of how Strangle works under the hood.
 
 - [Demo setup](./000-demo-setup.md) — the smallest possible Strangle: one
   server, one project and a playbook that pushes a file into `/tmp/`.
-- [Set up Base Strangle Server](./010-howto-server-setup.md) — the real
+- [Set up Base Strangle Server](./101-howto-server-setup.md) — the real
   `server.yml`: database (PostgreSQL or SQLite), auth, workers, retention, TLS.
-- [Set up an Ansible project](./011-howto-project-setup.md) — register a
+- [Set up an Ansible project](./102-howto-project-setup.md) — register a
   project and declare its playbooks.
-- [Set up local authentication](./014-howto-local-auth.md) — create and manage
+- [Set up local authentication](./103-howto-local-auth.md) — create and manage
   local login accounts.
-- [Set up OIDC authentication](./012-howto-oidc-auth.md) — OAuth2/OIDC login
+- [Set up OIDC authentication](./104-howto-oidc-auth.md) — OAuth2/OIDC login
   with group-to-role mapping.
-- [Set up LDAP authentication](./013-howto-ldap-auth.md) — LDAP login with
+- [Set up LDAP authentication](./105-howto-ldap-auth.md) — LDAP login with
   group-to-role mapping.
-- [Set up SSH host keys](015-howto-ssh-host-keys.md) - pre-signed certificates, manual
+- [Set up SSH host keys](106-howto-ssh-host-keys.md) - pre-signed certificates, manual
   approval, acceptance policies.
-- [Set up SSH static deploy keys](016-howto-ssh-static-deploy-keys.md) - project keys, agent and
+- [Set up SSH static deploy keys](107-howto-ssh-static-deploy-keys.md) - project keys, agent and
   password auth.
-- [Set up SSH short-lived certificates](017-howto-ssh-shortlived-certificates.md) - user certificates
+- [Set up SSH short-lived certificates](108-howto-ssh-short-lived-certificates.md) - user certificates
   from an internal CA or Vault.
-- [Manage secrets](./018-howto-secrets.md) — store, rotate and consume
+- [Manage secrets](./109-howto-secrets.md) — store, rotate and consume
   secrets from playbooks.
-- [Set up Vault secrets](./019-howto-vault-secrets.md) — Vault/OpenBao KV v2
+- [Set up Vault secrets](./110-howto-vault-secrets.md) — Vault/OpenBao KV v2
   backend for secret values.
-- [Troubleshoot sandboxing](./020-howto-sandbox-troubleshooting.md) — Landlock
+- [Leverage playbook facts](./111-howto-facts.md) — share stored per-host
+  facts across runs with `external_facts`, with worked examples.
+- [Troubleshoot sandboxing](./112-howto-sandbox-troubleshooting.md) — Landlock
   worker isolation and its allowlist parameters.
 
 ## Reference
 
-- [Command line](./021-reference-cli.md) — `strangle-server` help, serve and
+- [Command line](./201-reference-cli.md) — `strangle-server` help, serve and
   local user management.
-- [server.yml](./022-reference-server-yml.md) — every server
+- [server.yml](./202-reference-server-yml.md) — every server
   configuration key: settings, database, encryption, auth, roles, sandbox,
   retention, vault.
-- [project.yml](./023-reference-project-yml.md) — project list,
+- [project.yml](./203-reference-project-yml.md) — project list,
   paths, template vars, git sync, retention, SSH keys.
-- [strangle.yml](./024-reference-strangle-yml.md) — playbooks,
+- [strangle.yml](./204-reference-strangle-yml.md) — playbooks,
   schedules, run options, templating.
-- [SSH](./025-reference-ssh.md) — transport options and
+- [SSH](./205-reference-ssh.md) — transport options and
   host-key policies.
-- [Secrets](./026-reference-secrets.md) — endpoints, request fields and
+- [Secrets](./206-reference-secrets.md) — endpoints, request fields and
   rotation settings.
-- [Facts](./027-reference-facts.md) — stored per-host facts and
-  cross-host `external_facts`.
-- [HTTP API](./028-reference-api.md) — Swagger UI and the OpenAPI
-  document.
+- [HTTP API](./207-reference-api.md) — interactive Stoplight reference
+  rendered from the OpenAPI document.
 - [API error model](./999-problems.md) — RFC 9457 problem documents and their
   type URLs.
 
 ## Internals
 
-- [Architecture](./internals/001-architecture.md) — processes, jobs, secrets,
+- [Architecture](./internals/301-architecture.md) — processes, jobs, secrets,
   shutdown.
-- [Code layout](./internals/002-code-layout.md) — package map.
-- [Database schema](./internals/003-database-schema.md) — tables and
+- [Code layout](./internals/302-code-layout.md) — package map.
+- [Database schema](./internals/303-database-schema.md) — tables and
   relationships.
-- [List responses and pagination](./internals/004-api-pagination.md) — list
+- [List responses and pagination](./internals/304-api-pagination.md) — list
   envelope and cursors.
-- [Secret rotation](./internals/005-secret-rotation.md) — companions and
+- [Secret rotation](./internals/305-secret-rotation.md) — companions and
   lifecycle.
 
 ## HTTP API
 
 The versioned API lives under `/api/v1` and powers both the web UI and
-external integrations. Its interactive reference is the Swagger UI served by
-the server at `/api/docs`, backed by the OpenAPI document generated with
-`make swag` — see the [HTTP API reference](./028-reference-api.md).
+external integrations. Its interactive reference is rendered with Stoplight
+Elements from the OpenAPI document generated with `make swag` — see the
+[HTTP API reference](./207-reference-api.md).
 
 Strangle is GPL-3.0-or-later; see [LICENSE](https://github.com/kakwa/strangle/blob/main/LICENSE).

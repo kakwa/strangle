@@ -4,7 +4,7 @@ title: 'Secret rotation'
 slug: /internals/secret-rotation
 ---
 
-# 005. Secret rotation design
+# Secret rotation design
 
 Versioned secrets use reserved companions named `__name__<KEY>`. They are system-managed: never listed or editable through the normal API. Deleting a secret deletes its companions.
 

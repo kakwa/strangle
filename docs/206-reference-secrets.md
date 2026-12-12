@@ -6,7 +6,7 @@ title: 'Secrets reference'
 # Secrets reference
 
 Endpoints and setting fields of the secret store. For a goal-oriented
-walkthrough, see [Manage secrets](./018-howto-secrets.md).
+walkthrough, see [Manage secrets](./109-howto-secrets.md).
 
 ## Management endpoints
 
