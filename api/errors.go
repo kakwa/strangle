@@ -11,7 +11,7 @@ import (
 )
 
 // defaultProblemDocsBase is the fallback base for problem type URLs.
-const defaultProblemDocsBase = "https://github.com/kakwa/strangle/blob/main/docs/999-problems.md"
+const defaultProblemDocsBase = "https://kakwa.github.io/strangle/docs/problems"
 
 // problemDocsBase is the effective base, overridable via problem_docs_url.
 var problemDocsBase = defaultProblemDocsBase
@@ -280,7 +280,7 @@ func errInternal(err error) *problems.Problem {
 // apiError mirrors the problem JSON shape for the OpenAPI description; the
 // runtime body is a problems.Problem serialized by the error handler.
 type apiError struct {
-	Type     string `json:"type" example:"https://github.com/kakwa/strangle/blob/main/docs/999-problems.md#unknown-project"`
+	Type     string `json:"type" example:"https://kakwa.github.io/strangle/docs/problems#unknown-project"`
 	Title    string `json:"title" example:"Unknown project"`
 	Status   int    `json:"status" example:"404"`
 	Detail   string `json:"detail" example:"unknown project \"acme\""`
