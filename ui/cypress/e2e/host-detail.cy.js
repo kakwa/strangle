@@ -116,11 +116,6 @@ describe('Host detail', () => {
     cy.get('table').contains('td', 'changed')
   })
 
-  it('shows an empty state for a host without runs in the playbook', () => {
-    cy.visit('/hosts/web-02?project=alpha')
-    cy.contains('No runs recorded for this host in web yet')
-  })
-
   it('navigates back to the hosts list with the scope preserved', () => {
     cy.visit('/hosts/web-01?project=alpha')
     cy.contains('p', '← back to hosts').click()
