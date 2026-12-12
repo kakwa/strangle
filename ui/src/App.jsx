@@ -43,6 +43,7 @@ import { ColorSchemeToggle } from './ColorSchemeToggle'
 import { Dashboard } from './Dashboard'
 import { HostsTable } from './HostsTable'
 import { HostDetailRoute } from './HostDetail'
+import { NotificationTray } from './NotificationTray'
 import { PlaybooksView } from './PlaybooksView'
 import { RunDetailRoute } from './RunDetail'
 import { SSHView } from './SSHView'
@@ -160,6 +161,38 @@ function AppInner({ me, onLogout }) {
     }
     return [...set].sort()
   }, [current])
+  // Notification tray entries, one per project: SSH host keys awaiting a
+  // decision (linking to the SSH host key management page), and hosts whose
+  // last run failed or was unreachable.
+  const notifications = useMemo(() => {
+    const list = []
+    for (const entry of Object.values(projectData)) {
+      const pendingKeys = (entry.hostkeys || []).length
+      if (pendingKeys > 0) {
+        list.push({
+          id: `ssh-hostkeys-${entry.project}`,
+          kind: 'hostkeys',
+          title: 'SSH host keys to validate',
+          text: `${pendingKeys} host key${pendingKeys === 1 ? '' : 's'} awaiting a decision in ${entry.project}`,
+          href: `/ssh?project=${encodeURIComponent(entry.project)}`,
+        })
+      }
+      const failing = (entry.hosts || []).filter(
+        (host) =>
+          host.last_status === 'failed' || host.last_status === 'unreachable',
+      )
+      if (failing.length > 0) {
+        list.push({
+          id: `failing-hosts-${entry.project}`,
+          kind: 'failingHosts',
+          title: 'Failing hosts',
+          text: `${failing.length} host${failing.length === 1 ? '' : 's'} failing in ${entry.project}`,
+          href: `/hosts?project=${encodeURIComponent(entry.project)}`,
+        })
+      }
+    }
+    return list
+  }, [projectData])
   // The search input is the URL's `match` parameter. Keep it scoped to the
   // list page so selectors on other screens still see the whole project.
   const hostsPage = usePagedList(
@@ -211,8 +244,9 @@ function AppInner({ me, onLogout }) {
     setParams(next, { replace: true })
   }, [projects, params, selectedProject, setParams])
 
-  // Per-project data: detail, hosts and playbooks. These are also the source
-  // of every dashboard count; there is no stats endpoint at all.
+  // Per-project data: detail, hosts, playbooks and host keys. The first
+  // three are also the source of every dashboard count; there is no stats
+  // endpoint at all. Host keys only feed the notification tray.
   useEffect(() => {
     if (!projects) return undefined
     let active = true
@@ -220,11 +254,13 @@ function AppInner({ me, onLogout }) {
       try {
         const entries = await Promise.all(
           projects.map(async (project) => {
-            const [detailRes, hostsRes, playbooksRes] = await Promise.all([
-              fetch(projectPath(project.name)),
-              fetch(projectPath(project.name, 'hosts')),
-              fetch(projectPath(project.name, 'playbooks')),
-            ])
+            const [detailRes, hostsRes, playbooksRes, hostkeysRes] =
+              await Promise.all([
+                fetch(projectPath(project.name)),
+                fetch(projectPath(project.name, 'hosts')),
+                fetch(projectPath(project.name, 'playbooks')),
+                fetch(projectPath(project.name, 'hostkeys')),
+              ])
             if (!detailRes.ok || !hostsRes.ok || !playbooksRes.ok) {
               throw new Error(
                 `HTTP ${detailRes.status}/${hostsRes.status}/${playbooksRes.status}`,
@@ -237,6 +273,12 @@ function AppInner({ me, onLogout }) {
                 detail: asObject(await detailRes.json()),
                 hosts: normalizeHosts(await hostsRes.json()),
                 playbooks: normalizePlaybooks(await playbooksRes.json()),
+                // Host keys only feed the notification tray: a failure here
+                // must not take the whole UI down, so an unusable answer is
+                // an empty list.
+                hostkeys: hostkeysRes.ok
+                  ? asArray(await readJSON(hostkeysRes))
+                  : [],
               },
             ]
           }),
@@ -391,6 +433,7 @@ function AppInner({ me, onLogout }) {
             <Title order={4}>{headerTitle}</Title>
           </Group>
           <Group gap="sm">
+            <NotificationTray notifications={notifications} />
             <ColorSchemeToggle />
           </Group>
         </Group>
