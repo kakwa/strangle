@@ -36,6 +36,7 @@ auth:
 ```
 
 For an `ldaps://` URL with a private CA:
+
 ```yaml
 auth:
   ldap:
@@ -47,9 +48,10 @@ auth:
 
 ## 2. Resolve groups
 
-Group resolution is what makes group <-> role mapping possible.
+Group resolution is what makes group-to-role mapping possible.
 
 Set the base DN of the group entries and the attribute that lists their members:
+
 ```yaml
 auth:
   ldap:
@@ -76,6 +78,7 @@ Strangle roles, in increasing privilege: `viewer`, `machine`, `user`,
 `secret-manager`, `admin` (see [Roles](./022-reference-server-yml.md#roles)).
 
 Map the groups Strangle resolved in ldap to roles:
+
 ```yaml
 auth:
   roles:
