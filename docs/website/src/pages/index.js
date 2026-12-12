@@ -2,6 +2,7 @@ import React from 'react';
 import Link from '@docusaurus/Link';
 import Layout from '@theme/Layout';
 import useBaseUrl from '@docusaurus/useBaseUrl';
+import ScreenshotCarousel from '@site/src/components/ScreenshotCarousel';
 
 export default function Home() {
   return (
@@ -10,15 +11,21 @@ export default function Home() {
       description="An Ansible control server that keeps your infrastructure in sync with your playbooks.">
       <header className="hero hero--primary heroBanner">
         <div className="container">
-          <img className="heroLogo" src={useBaseUrl('/img/strangle_logo.svg')} alt="Strangle logo" />
-          <h1 className="hero__title">Strangle</h1>
-          <p className="heroSubtitle">
-            An Ansible Control Server to run your Playbooks.
-          </p>
-          <div>
-            <Link className="button button--secondary button--lg" to="/docs/">
-              Read the documentation
-            </Link>
+          <div className="heroSplit">
+            <div className="heroCarousel">
+              <ScreenshotCarousel />
+            </div>
+            <div className="heroCopy">
+              <h1 className="hero__title">Strangle</h1>
+              <p className="heroSubtitle">
+                An Ansible Control Server to run your Playbooks.
+              </p>
+              <div>
+                <Link className="button button--secondary button--lg" to="/docs/">
+                  Read the documentation
+                </Link>
+              </div>
+            </div>
           </div>
         </div>
       </header>
