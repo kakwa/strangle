@@ -1,0 +1,23 @@
+# Codecov configuration
+# https://docs.codecov.com/docs/codecov-yaml
+
+coverage:
+  status:
+    project:
+      default:
+        # Minimum overall coverage target
+        target: 75%
+    patch:
+      default:
+        # Require new/changed code to meet the same target
+        target: 75%
+
+comment:
+  # Post coverage report comments on pull requests
+  layout: "reach,diff,flags,files"
+  behavior: default
+  require_changes: false
+
+ignore:
+  # Exclude integration/e2e test suites from coverage reports.
+  - "tests/**/*"
