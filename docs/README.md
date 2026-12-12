@@ -50,8 +50,8 @@ information, and an understanding of how Strangle works under the hood.
   schedules, run options, templating.
 - [SSH](./025-reference-ssh.md) — transport options and
   host-key policies.
-- [Secrets](./026-reference-secrets.md) — endpoints, storage,
-  masking, rotation, tickers.
+- [Secrets](./026-reference-secrets.md) — endpoints, request fields and
+  rotation settings.
 - [Facts](./027-reference-facts.md) — stored per-host facts and
   cross-host `external_facts`.
 - [HTTP API](./028-reference-api.md) — Swagger UI and the OpenAPI

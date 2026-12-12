@@ -5,123 +5,79 @@ title: 'Secrets reference'
 
 # Secrets reference
 
-Exhaustive reference for the secret store: endpoints, storage, masking and
-rotation. For a goal-oriented walkthrough, see
-[Manage secrets](./018-howto-secrets.md).
+Endpoints and setting fields of the secret store. For a goal-oriented
+walkthrough, see [Manage secrets](./018-howto-secrets.md).
 
-A playbook declares secret names; the worker resolves them at run time and
-injects one `strangle_secrets` variable.
+## Management endpoints
 
-Values come from:
+| Method   | Path                                               | Description                                                                       |
+| -------- | -------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `GET`    | `/api/v1/projects/{project}/secrets`               | List secrets with name, type, vault path and update time; never values.           |
+| `POST`   | `/api/v1/projects/{project}/secrets`               | Create a secret from the request fields below.                                    |
+| `GET`    | `/api/v1/projects/{project}/secrets/{name}`        | Return a secret's identity and, for a versioned secret, its current version UUID. |
+| `PUT`    | `/api/v1/projects/{project}/secrets/{name}`        | Replace an internal value or a vault path.                                        |
+| `DELETE` | `/api/v1/projects/{project}/secrets/{name}`        | Delete the secret and its version history.                                        |
+| `POST`   | `/api/v1/projects/{project}/secrets/{name}/rotate` | Create a new version from the setting's generator or an explicit value.           |
+| `POST`   | `/api/v1/projects/{project}/secret-tickers/{uuid}` | Record that a client uses a version; the UUID must belong to the project.         |
 
-- **internal** secrets, stored in the database;
-- **vault** secrets, which store only a KV path and read the value from
-  Vault/OpenBao.
+Values are accepted in requests but never returned in responses.
 
-## Declaring and using secrets
+## Request fields
 
-```yaml
-playbooks:
-  - name: hypervisors
-    playbook: hypervisor.yml
-    secrets: [db_creds, api_token]
-```
+| Field     | Type   | Description                                                                             |
+| --------- | ------ | --------------------------------------------------------------------------------------- |
+| `name`    | string | Secret name; letters, digits, `.`, `_` and `-`.                                         |
+| `type`    | string | `internal` (default) stores the value in the database; `vault` stores only the KV path. |
+| `value`   | string | Value of an internal secret.                                                            |
+| `path`    | string | KV v2 path of a vault secret, relative to the configured mount.                         |
+| `setting` | object | Generation and rotation policy of an internal secret; see [Rotation](#rotation).        |
+| `client`  | string | Ticker only: identity of the reporting client.                                          |
+| `comment` | string | Ticker only: optional free-form note.                                                   |
 
-```jinja
-{{ strangle_secrets.db_creds }}
-{{ strangle_secrets.api_token }}
-```
-
-Names must match `[A-Za-z0-9._-]`. A value that parses as a JSON object or
-array is passed structured; otherwise it is a raw string. A missing secret
-fails the run before any task starts.
-
-## Managing secrets
-
-Per project, through the API or the _Secrets_ UI:
-
-```text
-GET    /api/v1/projects/{project}/secrets
-POST   /api/v1/projects/{project}/secrets
-GET    /api/v1/projects/{project}/secrets/{name}
-PUT    /api/v1/projects/{project}/secrets/{name}
-DELETE /api/v1/projects/{project}/secrets/{name}
-POST   /api/v1/projects/{project}/secrets/{name}/rotate
-```
-
-The API never returns secret values: requests carry the values, responses only
-the identity (name, type, vault path, version UUID, update time).
-
-- **List** returns name, type, vault path and update time; never values.
-- **Create** takes `name` and an internal `value`; the response never includes
-  the value.
-- **Get one** returns the identity and, for versioned secrets, the version
-  UUID; never the value. Reads are logged.
-- **Update** replaces an internal value or a vault path.
-- **Delete** removes the secret and its history.
-- **Rotate** creates a new version from the generator or an explicit `value`.
-
-```sh
-curl -X POST localhost:8080/api/v1/projects/site/secrets \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{"name": "db_creds", "value": "{\"user\":\"app\",\"password\":\"s3cret\"}"}'
-```
-
-Names beginning with `__setting__`, `__metadata__` or `__old_values__` are
-reserved.
-
-## Storage and masking
-
-Internal values are stored in the database, encrypted at rest (AES-GCM, always
-on).
-
-Secret values are replaced with `******` in task diffs, errors, facts and the
-4 KiB failure tail before logging or storage. Structured values are masked
-leaf by leaf. Previous values in `__old_values__` are masked too. A manual
-secret keeps the last 10 previous values; a versioned secret keeps what its
-rotation setting allows.
-
-Only names cross the master/worker RPC boundary. The worker writes values to a
-per-run `0600` extra-vars file and deletes it afterwards.
+A value that parses as a JSON object or array is passed to the playbook
+structured; otherwise it is a raw string.
 
 ## Rotation
 
-Give an internal secret a `setting` to generate and rotate it:
+`setting` version-manages an internal secret. Without it, the secret is manual.
 
-```json
-{
-  "type": "secret",
-  "generator": { "kind": "random", "length": 32, "charset": "alnum" },
-  "rotation": {
-    "period": "30d",
-    "coexisting": 2,
-    "defer_if_active": true,
-    "max_defer": "7d",
-    "silence": "30d"
-  }
-}
-```
+| Field       | Type   | Default | Description                   |
+| ----------- | ------ | ------- | ----------------------------- |
+| `type`      | string | —       | `secret` or `login+password`. |
+| `generator` | object | —       | Value generator; see below.   |
+| `rotation`  | object | —       | Rotation policy; see below.   |
 
-Without a setting, the secret is manual and never rotates automatically.
-Versioned secrets are rotated by a housekeeping pass that runs every hour; the
-rotate endpoint works for both. `rotation.silence` is the quiet window after
-which a versioned secret with no read or tick raises `secret.silent`; without
-it, the secret is never reported silent.
+### Generator
 
-Versioned secrets return a UUID. Clients can report usage without reading the
-value:
+| Field      | Type    | Default  | Description                                                                               |
+| ---------- | ------- | -------- | ----------------------------------------------------------------------------------------- |
+| `kind`     | string  | `random` | `random`, `uuid`, `hex`, `base64` or `passphrase`.                                        |
+| `length`   | integer | —        | Length in bytes or runes for `random`, `hex` and `base64`.                                |
+| `charset`  | string  | `alnum`  | `alnum`, `upper`, `lower`, `digits`, `hex`, `special`, `all`, or a literal character set. |
+| `words`    | integer | —        | Number of words for `passphrase`.                                                         |
+| `login`    | object  | —        | Per-half generator for a `login+password` secret.                                         |
+| `password` | object  | —        | Per-half generator for a `login+password` secret.                                         |
 
-```http
-POST /api/v1/projects/{project}/secret-tickers/{uuid}
-Content-Type: application/json
+For `login+password`, the generated value is
+`{"login": "...", "password": "..."}`.
 
-{"client": "svc-billing", "comment": "optional"}
-```
+### Rotation policy
 
-`204` = current; `200` = a newer version exists; `410` = retired. The ticker is
-optional. It has no role gate: any authenticated identity may tick, including
-the machine role that exists for exactly these service accounts. The UUID must
-belong to the named project.
+| Field             | Type     | Default | Description                                                            |
+| ----------------- | -------- | ------- | ---------------------------------------------------------------------- |
+| `period`          | duration | `0`     | Interval between automatic rotations; `0` disables scheduled rotation. |
+| `coexisting`      | integer  | `1`     | Valid versions including the current one; minimum 1.                   |
+| `defer_if_active` | boolean  | `true`  | Defer evicting a version ticked within the last hour.                  |
+| `max_defer`       | duration | `7d`    | Rotate anyway after this delay; `0` never forces.                      |
+| `silence`         | duration | `0`     | Quiet window before `secret.silent`; `0` disables the alert.           |
 
-See the [rotation design](./internals/005-secret-rotation.md) for companion
-records and lifecycle details.
+Durations accept `d` for days (`30d`, `1d12h`) or a bare number of days.
+
+### Ticker responses
+
+| Status | Description                                   |
+| ------ | --------------------------------------------- |
+| `204`  | Current version; tick recorded.               |
+| `200`  | A newer version exists; re-fetch.             |
+| `410`  | Version retired; re-fetch.                    |
+| `404`  | Unknown project, or UUID not of this project. |

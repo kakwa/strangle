@@ -5,11 +5,9 @@ title: 'Set up OIDC authentication'
 
 # Set up OIDC authentication
 
-This guide enables OAuth2/OIDC login for Strangle — any provider that speaks
-the authorization-code flow with a userinfo endpoint (Keycloak, Authentik,
-Authelia, GitLab, ...) — and maps provider groups to Strangle roles, so group
-membership decides what each user may do. For every key of the `auth.oauth2`
-block, see the [server.yml reference](./022-reference-server-yml.md#oauth2--oidc).
+This guide presents how to enable OAuth2/OIDC login for Strangle.
+
+Check [server.yml reference](./022-reference-server-yml.md#oauth2--oidc) for a complete list of available setting
 
 ## 1. Enable the OAuth2 backend
 
@@ -26,18 +24,18 @@ auth:
 ```
 
 `client_id`, `client_secret`, the three provider endpoints and `redirect_url`
-become required when the backend is enabled. The example URLs are Keycloak's;
-substitute your provider's equivalents.
+are required. The example URLs are Keycloak's; substitute your provider's equivalents.
 
-`redirect_url` must point at this server's callback endpoint —
-`https://<your-strangle-host>/api/v1/login/oauth2/callback`. Register exactly
-that URI on the client (Keycloak: _Valid redirect URIs_).
+`redirect_url` must point at this server's callback endpoint:
+`https://<your-strangle-host>/api/v1/login/oauth2/callback`.
+
+Register exactly that URI on the client (Keycloak: _Valid redirect URIs_).
 
 ## 2. Register a confidential client
 
 In your provider, create an OAuth2/OIDC client for Strangle:
 
-- **Flow:** authorization code (confidential client — Strangle exchanges the
+- **Flow:** authorization code (confidential client - Strangle exchanges the
   code with its `client_secret`).
 - **Redirect URI:** the callback URL from step 1.
 - **Scopes:** at least `openid`, `profile` and `email`; Strangle requests
@@ -82,9 +80,9 @@ auth:
 ## 4. Map groups to roles
 
 Strangle roles, in increasing privilege: `viewer`, `machine`, `user`,
-`secret-manager`, `admin` (see
-[Roles](./022-reference-server-yml.md#roles)). Map the groups from the claim:
+`secret-manager`, `admin` (see [Roles](./022-reference-server-yml.md#roles)).
 
+Map the groups from the claim to roles:
 ```yaml
 auth:
   roles:
@@ -94,26 +92,3 @@ auth:
       strangle-ops: secret-manager
       strangle-users: user
 ```
-
-Resolution takes the **highest** of the default role and the roles mapped for
-each of the user's groups; a lower mapping never downgrades. With
-`default: none`, identities that match no mapping are denied access entirely.
-If you omit the whole `auth.roles` block, every identity is an admin — set at
-least `default` before exposing Strangle beyond localhost.
-
-## 5. Restart and verify
-
-Restart the server and open the UI — signing in redirects to
-`/api/v1/login/oauth2`, which sends the browser to your provider; after
-authentication the provider returns to the callback, Strangle sets the session
-cookie and lands you back on the UI. A failed or expired flow (the login state
-is only valid for 5 minutes) lands on `/?login_error=1` — start over.
-
-The UI shows the projects, runs and hosts the identity's role allows; API
-calls answer `403 insufficient-role` when the role is too low (see the
-[API error model](./999-problems.md#insufficient-role)).
-
-> [!TIP]
-> Keep `auth.local.enabled: true` as a break-glass login while setting this
-> up: local accounts carry their roles with them (set with `strangle-server
-user add --role`), so `roles.default` is only their fallback.
