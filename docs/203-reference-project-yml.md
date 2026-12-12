@@ -38,7 +38,7 @@ inherited), and the maintenance interval is process-wide.
 `ssh_keys[]` entries need a unique `name` and exactly one of `private_key`
 (inline PEM) or `private_key_file` (relative paths resolve against
 `project.yml`), plus an optional `passphrase`. See the
-[Set up SSH](./107-howto-ssh-static-deploy-keys.md).
+[Set up SSH static deploy keys](./107-howto-ssh-static-deploy-keys.md).
 
 Vars keys follow `[A-Za-z0-9._-]`; `Name` and `Branch` are reserved.
 

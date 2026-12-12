@@ -18,12 +18,16 @@ information, and an understanding of how Strangle works under the hood.
   `server.yml`: database (PostgreSQL or SQLite), auth, workers, retention, TLS.
 - [Set up an Ansible project](./102-howto-project-setup.md) — register a
   project and declare its playbooks.
+- [Authentication overview](./103-howto-auth.md) — login backends, roles and
+  group-to-role mapping.
 - [Set up local authentication](./103-howto-local-auth.md) — create and manage
   local login accounts.
 - [Set up OIDC authentication](./104-howto-oidc-auth.md) — OAuth2/OIDC login
   with group-to-role mapping.
 - [Set up LDAP authentication](./105-howto-ldap-auth.md) — LDAP login with
   group-to-role mapping.
+- [SSH overview](./106-howto-ssh.md) — the built-in transport, shared options
+  and the three SSH guides.
 - [Set up SSH host keys](106-howto-ssh-host-keys.md) - pre-signed certificates, manual
   approval, acceptance policies.
 - [Set up SSH static deploy keys](107-howto-ssh-static-deploy-keys.md) - project keys, agent and

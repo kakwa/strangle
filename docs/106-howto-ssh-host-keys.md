@@ -5,24 +5,11 @@ title: 'Set up SSH host keys'
 
 # Set up SSH host keys
 
-Every playbook uses `strangle_ssh`, the built-in Go SSH transport; no `ssh`,
-`sftp` or `rsync` binary is spawned. Connections are lazy and pooled per
-playbook scope, so they are reused across tasks and runs. Host-key trust is
-the first of three SSH guides:
-
-1. [Host keys](./106-howto-ssh-host-keys.md) — how strangle decides a host is
-   trustworthy: pre-signed host certificates, manual approval in the UI, and
-   the acceptance policies.
-2. [Static deploy keys](./107-howto-ssh-static-deploy-keys.md) — the keys
-   strangle authenticates with.
-3. [Short-lived certificates](./108-howto-ssh-short-lived-certificates.md) —
-   short-lived user certificates issued on dial instead of a static key.
-
-`options.ssh` is frozen at worker start; changing it needs a master restart
-(database-stored keys are the exception). `options.ssh.enabled` is accepted
-but ignored: the transport is always on. Inventory entries may set
-`ansible_connection=strangle_ssh`. The full option set is in the
-[SSH options reference](./205-reference-ssh.md).
+Host-key trust is the first of three SSH guides. This one focuses on how
+strangle decides that a host is trustworthy; see the
+[SSH overview](./106-howto-ssh.md) for the transport, shared options, and the
+[static deploy key](./107-howto-ssh-static-deploy-keys.md) and
+[short-lived certificate](./108-howto-ssh-short-lived-certificates.md) guides.
 
 Before connecting, strangle verifies the host's key. How strictly it does so
 depends on how host keys are provisioned — pre-signed certificates or manual

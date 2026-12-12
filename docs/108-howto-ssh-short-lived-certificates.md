@@ -6,7 +6,8 @@ title: 'Set up SSH short-lived certificates'
 # Set up SSH short-lived certificates
 
 Short-lived user certificates instead of a static key, the third of three SSH
-guides: [host keys](./106-howto-ssh-host-keys.md) and
+guides. See the [SSH overview](./106-howto-ssh.md) for the transport and shared
+options; the others cover [host keys](./106-howto-ssh-host-keys.md) and
 [static deploy keys](./107-howto-ssh-static-deploy-keys.md).
 
 `options.ssh.certificate` issues a user certificate instead of using a static

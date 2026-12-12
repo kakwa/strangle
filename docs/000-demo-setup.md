@@ -180,5 +180,5 @@ Generated on 2026-12-11T20:10:31Z
 - [Ansible Documention](https://docs.ansible.com/) — If you are not familiar with Ansible, checkout their `Getting Started` section.
 - [Set up Base Strangle Server](./101-howto-server-setup.md) — toward a more production-ready setup:
   database (move off SQLite to PostgreSQL), auth, workers, retention, TLS, etc.
-- [Set up SSH](./106-howto-ssh-host-keys.md) — configure ssh keys and run playbooks against real hosts.
+- [Set up SSH](./106-howto-ssh.md) — configure ssh keys and run playbooks against real hosts.
 - [server.yml reference](./202-reference-server-yml.md) — every configuration parameters.

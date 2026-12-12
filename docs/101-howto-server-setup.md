@@ -144,7 +144,7 @@ With local auth enabled, you need to create at least one account in the Strangle
 > The `STRANGLE_USER_ADD_PASSWORD` environment variable can be used to script user creation and avoid the password prompt.
 
 > [!TIP]
-> [LDAP](./105-howto-ldap-auth.md) and [OIDC](./104-howto-oidc-auth.md) authentication are also available.
+> [LDAP](./105-howto-ldap-auth.md) and [OIDC](./104-howto-oidc-auth.md) authentication are also available. See the [Authentication overview](./103-howto-auth.md) for login backends and role resolution.
 
 ## 5. Start the server
 
@@ -159,6 +159,7 @@ Once initialized, the server should become available at `http://localhost:8080`.
 ## Links & Next steps
 
 - [Set up an Ansible project](./102-howto-project-setup.md) - Register a project and declare its playbooks
+- [Authentication overview](./103-howto-auth.md) - Login backends, roles and group-to-role mapping
 - [Set up local authentication](./103-howto-local-auth.md) - Create and manage local login accounts
 - [Set up OIDC authentication](./104-howto-oidc-auth.md) - OAuth2/OIDC login with group-to-role mapping
 - [Set up LDAP authentication](./105-howto-ldap-auth.md) - LDAP login with group-to-role mapping
