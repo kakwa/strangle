@@ -83,6 +83,7 @@ Strangle roles, in increasing privilege: `viewer`, `machine`, `user`,
 `secret-manager`, `admin` (see [Roles](./022-reference-server-yml.md#roles)).
 
 Map the groups from the claim to roles:
+
 ```yaml
 auth:
   roles:
