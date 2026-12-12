@@ -30,6 +30,13 @@ project's playbooks.
 | `projects[].retention.max_count`  | no limit                     | `1000`                            | Keep the newest N finished runs; `-1` never cleans.                                                                                              |
 | `projects[].host_cleanup.delay`   | server policy                | `720h`                            | Remove hosts unseen for this long once they leave the inventory; `-1h` (any negative) never cleans.                                              |
 | `projects[].ssh_keys`             | —                            | see below                         | Private keys loaded into the database at startup and offered to workers dialing this project's hosts.                                            |
+| `projects[].roles`                | `{}`                         | `{ ops: secret-manager }`         | Project-scoped `group: role` mappings applied on top of server.yml's `auth.roles` (see [Roles](./202-reference-server-yml.md#roles)).            |
+
+A project's `roles` block maps directory group names to the role they grant in
+this project, on top of the server-wide mapping. It only ever **raises** the
+identity's global role for this project — a project mapping never downgrades
+it. Identities without directory groups (local accounts, API tokens) keep
+their global role everywhere.
 
 A project `retention` / `host_cleanup` block replaces the server policy
 verbatim: unset limits mean no limit (the server defaults are **not**
@@ -59,6 +66,8 @@ projects:
       token: '...' # optional HTTPS credential
     retention: { max_age: 720h, max_count: 1000 }
     host_cleanup: { delay: 720h }
+    roles: # project-scoped group-to-role mapping
+      ops: secret-manager
     ssh_keys:
       - name: deploy
         private_key_file: /run/secrets/ssh/id_ed25519

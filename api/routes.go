@@ -13,15 +13,26 @@ const apiVersion = "v1"
 const apiPrefix = "/api/" + apiVersion
 
 // Role gates for the routes. Reading is granted at the viewer level, so
-// asUserRO admits every role; asUserRW admits user and above.
+// userRORoles admits every role. The lists below are shared by the global
+// gates and the project-scoped gates: project-scoped routes resolve the
+// caller's role for the route's project (a project's own role mappings in
+// project.yml can raise it), while the global gates use the role fixed at
+// login.
 var (
-	asUserRO        = requireRole(auth.RoleViewer, auth.RoleMachine, auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin)
-	asUserRW        = requireRole(auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin)
-	asSecretManager = requireRole(auth.RoleSecretManager, auth.RoleAdmin)
-	asAdmin         = requireRole(auth.RoleAdmin)
-	// The sync hook is a write that also admits the machine role, which
-	// must not reach the other user-gated routes.
-	asHook = requireRole(auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin, auth.RoleMachine)
+	// userRORoles admits every role: reading is granted at the viewer level.
+	userRORoles = []auth.Role{auth.RoleViewer, auth.RoleMachine, auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin}
+	// userRWRoles admits user and above.
+	userRWRoles = []auth.Role{auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin}
+	// secretManagerRoles manages secrets and SSH keys on top of user access.
+	secretManagerRoles = []auth.Role{auth.RoleSecretManager, auth.RoleAdmin}
+	// adminRoles manages projects, users and tokens.
+	adminRoles = []auth.Role{auth.RoleAdmin}
+	// hookRoles is the sync hook: a write that also admits the machine role,
+	// which must not reach the other user-gated routes.
+	hookRoles = []auth.Role{auth.RoleUser, auth.RoleSecretManager, auth.RoleAdmin, auth.RoleMachine}
+
+	asUserRO = requireRole(userRORoles...)
+	asAdmin  = requireRole(adminRoles...)
 )
 
 // registerAPIRoutes wires the complete versioned route table. Handler
@@ -52,51 +63,59 @@ func (s *Server) registerAPIRoutes(e *echo.Echo) {
 	tokens.POST("", s.CreateToken, s.requireAuth, asAdmin)
 	tokens.DELETE("/:name", s.DeleteToken, s.requireAuth, asAdmin)
 
+	// Project-scoped gates: the caller's role is resolved for the route's
+	// project, so a project's own role mappings (project.yml) can raise it
+	// above the global role fixed at login.
+	projRO := s.projectRole(userRORoles...)
+	projRW := s.projectRole(userRWRoles...)
+	projSecretManager := s.projectRole(secretManagerRoles...)
+	projHook := s.projectRole(hookRoles...)
+
 	// --- projects --------------------------------------------------------
 	e.GET(apiPrefix+"/projects", s.ListProjects, s.requireAuth, asUserRO)
-	e.GET(apiPrefix+"/projects/:project", s.GetProject, s.requireAuth, asUserRO)
+	e.GET(apiPrefix+"/projects/:project", s.GetProject, s.requireAuth, projRO)
 
 	// --- project resources ----------------------------------------------
 	project := e.Group(apiPrefix + "/projects/:project")
-	project.GET("/hosts", s.ListHosts, s.requireAuth, asUserRO)
-	project.GET("/playbooks", s.ProjectPlaybooks, s.requireAuth, asUserRO)
-	project.GET("/playbooks/:playbook/files/:kind", s.PlaybookFile, s.requireAuth, asUserRO)
-	project.GET("/runs", s.ProjectRuns, s.requireAuth, asUserRO)
-	project.GET("/runs/:run", s.ProjectRun, s.requireAuth, asUserRO)
+	project.GET("/hosts", s.ListHosts, s.requireAuth, projRO)
+	project.GET("/playbooks", s.ProjectPlaybooks, s.requireAuth, projRO)
+	project.GET("/playbooks/:playbook/files/:kind", s.PlaybookFile, s.requireAuth, projRO)
+	project.GET("/runs", s.ProjectRuns, s.requireAuth, projRO)
+	project.GET("/runs/:run", s.ProjectRun, s.requireAuth, projRO)
 	// The sync hook admits the machine role so machines can trigger a sync
 	// without a user session; the role gate restricts it to machine and above.
-	project.POST("/hook", s.Hook, s.requireAuth, asHook)
-	project.GET("/ssh-keys", s.ListSSHKeys, s.requireAuth, asUserRO)
-	project.POST("/ssh-keys", s.CreateSSHKey, s.requireAuth, asSecretManager)
-	project.DELETE("/ssh-keys/:name", s.DeleteSSHKey, s.requireAuth, asSecretManager)
-	project.GET("/secrets", s.ListSecrets, s.requireAuth, asUserRO)
-	project.POST("/secrets", s.CreateSecret, s.requireAuth, asSecretManager)
-	project.GET("/secrets/:name", s.GetSecret, s.requireAuth, asUserRO)
-	project.PUT("/secrets/:name", s.UpdateSecret, s.requireAuth, asSecretManager)
-	project.POST("/secrets/:name/rotate", s.RotateSecret, s.requireAuth, asSecretManager)
-	project.DELETE("/secrets/:name", s.DeleteSecret, s.requireAuth, asSecretManager)
+	project.POST("/hook", s.Hook, s.requireAuth, projHook)
+	project.GET("/ssh-keys", s.ListSSHKeys, s.requireAuth, projRO)
+	project.POST("/ssh-keys", s.CreateSSHKey, s.requireAuth, projSecretManager)
+	project.DELETE("/ssh-keys/:name", s.DeleteSSHKey, s.requireAuth, projSecretManager)
+	project.GET("/secrets", s.ListSecrets, s.requireAuth, projRO)
+	project.POST("/secrets", s.CreateSecret, s.requireAuth, projSecretManager)
+	project.GET("/secrets/:name", s.GetSecret, s.requireAuth, projRO)
+	project.PUT("/secrets/:name", s.UpdateSecret, s.requireAuth, projSecretManager)
+	project.POST("/secrets/:name/rotate", s.RotateSecret, s.requireAuth, projSecretManager)
+	project.DELETE("/secrets/:name", s.DeleteSecret, s.requireAuth, projSecretManager)
 	// Any role may tick a version UUID it holds for this project, machine
 	// accounts included.
-	project.POST("/secret-tickers/:uuid", s.TickSecret, s.requireAuth, asUserRO)
+	project.POST("/secret-tickers/:uuid", s.TickSecret, s.requireAuth, projRO)
 
 	// --- host key resources -------------------------------------------------
 	// Host keys are stored per project: the pending/rejected list and the
 	// approve/reject patch live on the project, not on a playbook.
 	host := e.Group(apiPrefix + "/projects/:project/hosts/:host")
-	host.PATCH("", s.PatchHost, s.requireAuth, asUserRW)
-	project.GET("/hostkeys", s.ListHostKeys, s.requireAuth, asUserRO)
+	host.PATCH("", s.PatchHost, s.requireAuth, projRW)
+	project.GET("/hostkeys", s.ListHostKeys, s.requireAuth, projRO)
 
 	// --- playbook-scoped run resources -------------------------------------
 	playbook := e.Group(apiPrefix + "/projects/:project/playbooks/:playbook")
-	playbook.GET("/runs", s.PlaybookRuns, s.requireAuth, asUserRO)
-	playbook.POST("/runs", s.TriggerPlaybookRun, s.requireAuth, asUserRW)
-	playbook.GET("/runs/:run", s.PlaybookRun, s.requireAuth, asUserRO)
-	playbook.GET("/runs/:run/tasks", s.PlaybookRunTasks, s.requireAuth, asUserRO)
+	playbook.GET("/runs", s.PlaybookRuns, s.requireAuth, projRO)
+	playbook.POST("/runs", s.TriggerPlaybookRun, s.requireAuth, projRW)
+	playbook.GET("/runs/:run", s.PlaybookRun, s.requireAuth, projRO)
+	playbook.GET("/runs/:run/tasks", s.PlaybookRunTasks, s.requireAuth, projRO)
 
 	// --- playbook-scoped host resources ------------------------------------
 	pbHost := e.Group(apiPrefix + "/projects/:project/playbooks/:playbook/hosts/:host")
-	pbHost.GET("/runs", s.HostRuns, s.requireAuth, asUserRO)
-	pbHost.POST("/runs", s.TriggerHostRun, s.requireAuth, asUserRW)
-	pbHost.GET("/runs/:run", s.HostRun, s.requireAuth, asUserRO)
-	pbHost.GET("/runs/:run/tasks", s.HostRunTasks, s.requireAuth, asUserRO)
+	pbHost.GET("/runs", s.HostRuns, s.requireAuth, projRO)
+	pbHost.POST("/runs", s.TriggerHostRun, s.requireAuth, projRW)
+	pbHost.GET("/runs/:run", s.HostRun, s.requireAuth, projRO)
+	pbHost.GET("/runs/:run/tasks", s.HostRunTasks, s.requireAuth, projRO)
 }

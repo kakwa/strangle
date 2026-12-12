@@ -109,9 +109,10 @@ func (s *Server) Login(c *echo.Context) error {
 		return errInvalidCredentials()
 	}
 	// The role is fixed for the lifetime of the session; a role change via
-	// `strangle-server user update` takes effect at the next login.
+	// `strangle-server user update` takes effect at the next login. Local
+	// accounts carry no directory groups, so the session stores none.
 	role := s.resolveLocalRole(user.Name, user.Roles)
-	token, err := s.sessions.Create(c.Request().Context(), user.Name, role)
+	token, err := s.sessions.Create(c.Request().Context(), user.Name, role, nil)
 	if err != nil {
 		return errInternal(err)
 	}
@@ -168,7 +169,7 @@ func (s *Server) LoginLDAP(c *echo.Context) error {
 		return errInvalidCredentials()
 	}
 	role := s.resolveRole(id.Name, id.Groups)
-	token, err := s.sessions.Create(c.Request().Context(), id.Name, role)
+	token, err := s.sessions.Create(c.Request().Context(), id.Name, role, id.Groups)
 	if err != nil {
 		return errInternal(err)
 	}
@@ -232,7 +233,7 @@ func (s *Server) LoginOAuth2Callback(c *echo.Context) error {
 		return nil
 	}
 	role := s.resolveRole(id.Name, id.Groups)
-	token, err := s.sessions.Create(c.Request().Context(), id.Name, role)
+	token, err := s.sessions.Create(c.Request().Context(), id.Name, role, id.Groups)
 	if err != nil {
 		return errInternal(err)
 	}

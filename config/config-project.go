@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kakwa/strangle/auth"
 	"golang.org/x/crypto/ssh"
 	"gopkg.in/yaml.v3"
 )
@@ -92,6 +93,10 @@ type ProjectSpec struct {
 	// SSHKeys are private keys loaded into the database at startup and
 	// offered to workers dialing hosts of this project.
 	SSHKeys []SSHKeySpec `yaml:"ssh_keys,omitempty"`
+	// Roles maps directory (LDAP/OAuth2) group names to the role they grant
+	// in this project, on top of server.yml's auth.roles mapping. Project
+	// mappings only raise the role for this project; they never lower it.
+	Roles map[string]string `yaml:"roles,omitempty"`
 }
 
 // SSHKeySpec is one private key declared in project.yml. PrivateKey may
@@ -197,6 +202,20 @@ func normalizeProjectSpecs(project *ProjectInventory) error {
 		seen[spec.Name] = struct{}{}
 		if err := validateProjectVars(spec); err != nil {
 			return err
+		}
+		if err := validateProjectRoles(spec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateProjectRoles checks the roles map of one project.yml entry: every
+// value must be a known role name.
+func validateProjectRoles(spec *ProjectSpec) error {
+	for group, raw := range spec.Roles {
+		if _, err := auth.ParseRole(raw); err != nil {
+			return fmt.Errorf("project: project %q: roles group %q: %w", spec.Name, group, err)
 		}
 	}
 	return nil
@@ -392,6 +411,7 @@ func Load(serverPath, projectPath string) (Config, error) {
 				WorkingDir:  path,
 				Vars:        spec.Vars,
 				SSHKeys:     keys,
+				Roles:       spec.Roles,
 			})
 			continue
 		}

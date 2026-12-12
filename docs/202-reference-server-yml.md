@@ -65,12 +65,12 @@ At least one login backend must be enabled (unless `auth_disable` is set to `tru
 The authz backends supported **local** accounts, **LDAP** and **OAuth2/OIDC**.
 Groups can be mapped to Strangle roles.
 
-| Parameter            | Default  | Example                   | Description                                                                                                                                        |
-| -------------------- | -------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth_disable`       | `false`  | `true`                    | Run the API open (development only); unless set, at least one login backend must be enabled.                                                       |
-| `auth.local.enabled` | `false`  | `true`                    | Enable local strangle user login (accounts created via `strangle-server user add`).                                                                |
-| `auth.roles.default` | `viewer` | `admin`                   | Role every identity gets unless a group mapping (or, for a local account, its stored role) grants a higher one; `none` denies unmapped identities. |
-| `auth.roles.groups`  | —        | `{ ops: secret-manager }` | `group: role` map applied to groups from the login backend.                                                                                        |
+| Parameter            | Default  | Example                   | Description                                                                                                                                                               |
+| -------------------- | -------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth_disable`       | `false`  | `true`                    | Run the API open (development only); unless set, at least one login backend must be enabled.                                                                              |
+| `auth.local.enabled` | `false`  | `true`                    | Enable local strangle user login (accounts created via `strangle-server user add`).                                                                                       |
+| `auth.roles.default` | `viewer` | `admin`                   | Role every identity gets unless a group mapping (or, for a local account, its stored role) grants a higher one; `none` denies unmapped identities.                        |
+| `auth.roles.groups`  | —        | `{ ops: secret-manager }` | Global `group: role` map applied to groups from the backend; per-project overrides live in each project's `roles` block in [project.yml](./203-reference-project-yml.md). |
 
 ### LDAP
 
@@ -122,6 +122,8 @@ Available Strangle roles, in increasing order of privilege:
 | `admin`          | Manage projects, users and tokens, on top of `secret-manager`.                                                                                                                           |
 
 Resolution takes the **highest** of the default role, the roles mapped for each of the identity's groups and — for a local account — the roles stored with the account itself; a lower mapping never downgrades. Local accounts carry their roles with them (set with `strangle-server user add --role` / `user update --role`), so `auth.roles.default` is only their fallback. When the `auth.roles` block is absent entirely, every authenticated identity is an `admin` — set it to restrict access.
+
+Each project can raise roles for specific groups on top of this global mapping with a `roles` block in its [project.yml](./203-reference-project-yml.md) entry (`roles: { ops: secret-manager }` grants `secret-manager` for that project only). Project mappings only ever raise the global role — they never lower it — and apply to identities with directory groups (LDAP/OAuth2); local accounts and API tokens have no groups.
 
 ## Sandboxing
 
@@ -194,7 +196,7 @@ auth:
   roles:
     default: viewer # role for identities without a more specific mapping
     groups:
-      ops: secret-manager # applied to groups from login backend
+      ops: secret-manager # global; per-project overrides live in project.yml's roles blocks
   ldap:
     enabled: true
     url: ldaps://ldap.example.com

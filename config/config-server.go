@@ -278,10 +278,12 @@ type LocalAuthConfig struct {
 	Enabled bool `yaml:"enabled,omitempty"`
 }
 
-// RolesConfig maps identities to permission roles. Resolution takes the
-// highest of the default role and the roles configured for each of the
-// identity's directory groups. Local accounts have no groups; their roles are
-// stored with the account (`strangle-server user add --role`).
+// RolesConfig maps identities to permission roles. Global resolution takes
+// the highest of the default role and the roles configured for each of the
+// identity's directory groups. Per-project group mappings live in the
+// projects' own project.yml entries (see ProjectSpec.Roles). Local accounts
+// have no groups; their roles are stored with the account
+// (`strangle-server user add --role`).
 type RolesConfig struct {
 	// Default is the role every authenticated identity gets unless a Groups
 	// entry grants a higher one. Defaults to "viewer".
@@ -524,7 +526,7 @@ func (s *ServerConfig) validateVault() error {
 func (s *ServerConfig) validateAuth() error {
 	a := &s.Auth
 	if a.Roles.Enabled() {
-		if _, err := auth.NewRoleSettings(a.Roles.Default, a.Roles.Groups); err != nil {
+		if _, err := auth.NewRoleSettings(a.Roles.Default, a.Roles.Groups, nil); err != nil {
 			return fmt.Errorf("server: auth.roles: %w", err)
 		}
 	}

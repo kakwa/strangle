@@ -279,7 +279,15 @@ func run(cmd *cobra.Command, args []string) error {
 		Sessions: sessions,
 	}
 	if conf.Server.Auth.Roles.Enabled() {
-		rs, rerr := auth.NewRoleSettings(conf.Server.Auth.Roles.Default, conf.Server.Auth.Roles.Groups)
+		// Per-project group mappings come from each project's own project.yml
+		// entry (ProjectSpec.Roles); they raise the role for that project only.
+		projectRoles := map[string]map[string]string{}
+		for _, p := range conf.Projects {
+			if len(p.Roles) > 0 {
+				projectRoles[p.Name] = p.Roles
+			}
+		}
+		rs, rerr := auth.NewRoleSettings(conf.Server.Auth.Roles.Default, conf.Server.Auth.Roles.Groups, projectRoles)
 		if rerr != nil {
 			return fail("failed to parse role settings: %w", rerr)
 		}

@@ -29,6 +29,14 @@ projects:
     # Optional host auto clean-up for this project. Overrides server.yml.
     # host_cleanup:
     #   delay: 168h         # 7 days
+    # Optional project-scoped role mappings: directory (LDAP/OAuth2) groups
+    # mapped to the role they grant in this project, on top of server.yml's
+    # auth.roles. Project mappings only ever raise the identity's global role
+    # for this project, never lower it; identities without directory groups
+    # (local accounts, API tokens) keep their global role. See
+    # docs/203-reference-project-yml.md.
+    # roles:
+    #   strangle-ops: secret-manager
     # Private keys loaded into the database at startup and offered to
     # workers dialing this project's hosts. The key material is read from
     # the file into the DB at startup, so this YAML stays the source of

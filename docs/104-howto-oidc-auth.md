@@ -93,3 +93,7 @@ auth:
       strangle-ops: secret-manager
       strangle-users: user
 ```
+
+Individual projects can raise roles for specific groups on top of this global
+mapping with a `roles` block in their [project.yml](./203-reference-project-yml.md)
+entry; project mappings only ever raise the role, never lower it.

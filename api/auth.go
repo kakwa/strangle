@@ -25,11 +25,15 @@ type Authenticator struct {
 
 // Auth is the identity resolved for one request by the server's auth
 // middleware. Role is the permission level enforced by the role-gated
-// routes; it is admin when roles are not in effect.
+// routes; it is admin when roles are not in effect. Groups are the
+// directory (LDAP/OAuth2) memberships carried by the session; they stay
+// empty for local accounts and bearer tokens, and feed the per-project role
+// gates on project-scoped routes.
 type Auth struct {
 	User        string
 	SessionUser string
 	Role        auth.Role
+	Groups      []string
 }
 
 type authKey struct{}
@@ -110,15 +114,18 @@ func (s *Server) loginBackends() []string {
 // The role: a session carries the role fixed at login time; a bearer token
 // resolves its owner's role on every request. Local accounts carry their
 // roles with them, so the token picks those up; external (LDAP/OAuth2)
-// owners resolve through the configured default and group mappings. With
-// authentication off every request is treated as admin, so role gates never
-// restrict an open deployment.
+// owners resolve through the configured default and group mappings. The
+// session's groups travel with the identity so project-scoped routes can
+// raise the role through a project's own role mappings; bearer tokens carry
+// no groups and resolve globally only. With authentication off every request
+// is treated as admin, so role gates never restrict an open deployment.
 func (s *Server) resolveAuth(r *http.Request) Auth {
 	var a Auth
 	if sess, ok := s.sessionFrom(r); ok {
 		a.User = sess.Username
 		a.SessionUser = sess.Username
 		a.Role = sess.Role
+		a.Groups = sess.Groups
 	} else if raw, ok := bearerTokenValue(r); ok && s.authn.Tokens != nil {
 		if tok, err := s.authn.Tokens.Lookup(r.Context(), raw); err == nil {
 			a.User = tok.Owner
@@ -228,4 +235,40 @@ func roleNames(roles []auth.Role) string {
 		return names[0]
 	}
 	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+}
+
+// projectRole returns route-level middleware for project-scoped routes: it
+// admits the request when the identity's role for the route's project is one
+// of roles. The session role (fixed globally at login) counts as it stands;
+// when the identity carries directory groups, the role is re-resolved for the
+// project, so a project's own role mappings (project.yml) can raise it.
+// Routes without a {project} param fall back to the global role.
+func (s *Server) projectRole(roles ...auth.Role) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			id := FromRequest(c.Request())
+			role := s.roleForProject(c.Param("project"), id)
+			for _, r := range roles {
+				if role == r {
+					return next(c)
+				}
+			}
+			return errInsufficientRole(roleNames(roles))
+		}
+	}
+}
+
+// roleForProject resolves id's role in the named project: the global role,
+// raised by the project's own group mappings when the identity carries
+// directory groups. It never falls below the session role, so a role change
+// still takes effect at the next login.
+func (s *Server) roleForProject(project string, id Auth) auth.Role {
+	if project == "" || len(id.Groups) == 0 || s.authn.Roles == nil {
+		return id.Role
+	}
+	role := s.authn.Roles.ResolveFor(id.User, id.Groups, project)
+	if id.Role.AtLeast(role) {
+		return id.Role
+	}
+	return role
 }

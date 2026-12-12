@@ -14,10 +14,13 @@ const SessionTTL = 12 * time.Hour
 
 // Session is one authenticated UI login. Role is resolved from the
 // configured role settings at login time; changing role assignments takes
-// effect on the next login.
+// effect on the next login. Groups are the directory (LDAP/OAuth2) group
+// memberships captured at login; they stay empty for local accounts and let
+// per-project role mappings resolve on later requests.
 type Session struct {
 	Username string
 	Role     Role
+	Groups   []string
 	Expires  time.Time
 }
 
@@ -25,9 +28,10 @@ type Session struct {
 // concurrent use and must never store or return the raw session token value.
 // The production implementation is store.SessionStore on the sessions table.
 type SessionStore interface {
-	// Create stores a new session for username with the given role and
-	// returns its random token (shown once to the caller, stored only as a hash).
-	Create(ctx context.Context, username string, role Role) (string, error)
+	// Create stores a new session for username with the given role and group
+	// memberships and returns its random token (shown once to the caller,
+	// stored only as a hash).
+	Create(ctx context.Context, username string, role Role, groups []string) (string, error)
 	// Lookup returns the session for raw token, or ErrNotFound if the token
 	// is unknown or expired.
 	Lookup(ctx context.Context, raw string) (*Session, error)

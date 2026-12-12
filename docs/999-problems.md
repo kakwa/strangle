@@ -365,7 +365,7 @@ A login attempt on the OAuth2/OIDC backend without a configured client.
 
 The request's identity does not carry the role the route requires (for example, an admin-only action by a non-admin user).
 
-**Hint:** `detail` names the required role; raise the identity's role through the `auth.roles` mappings (see [Roles](./202-reference-server-yml.md#roles)) or act with a more privileged identity.
+**Hint:** `detail` names the required role; raise the identity's role through the `auth.roles` mappings or a project's `roles` block (see [Roles](./202-reference-server-yml.md#roles)) or act with a more privileged identity.
 
 ## 404 Not Found
 

@@ -960,6 +960,13 @@ var _ = Describe("TestLoadErrors", func() {
 			strangle: strOK,
 			want:     "invalid vars key",
 		},
+		{
+			name:     "unknown role in project roles",
+			server:   serverOK,
+			project:  "projects:\n  - name: one\n    path: __TARGET__\n    roles:\n      ops: superuser\n",
+			strangle: strOK,
+			want:     `roles group "ops"`,
+		},
 	}
 
 	for _, tc := range cases {
@@ -1016,6 +1023,32 @@ var _ = Describe("TestLoadServerAuthDisable", func() {
 		cfg, err := LoadServer(serverPath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cfg.AuthDisable).To(BeTrue())
+	})
+})
+
+var _ = Describe("TestLoadProjectRoles", func() {
+	It("loads per-project group-to-role mappings", func() {
+		serverPath, projectPath, err := writeTree("", `
+projects:
+  - name: one
+    path: __TARGET__
+    roles:
+      ops: admin
+      devs: viewer
+`, strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Projects[0].Roles).To(Equal(map[string]string{"ops": "admin", "devs": "viewer"}))
+	})
+
+	It("accepts projects without a roles block", func() {
+		serverPath, projectPath, err := writeTree("", projectOne, strangleMinimal)
+		Expect(err).NotTo(HaveOccurred())
+		cfg, err := Load(serverPath, projectPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Projects[0].Roles).To(BeEmpty())
 	})
 })
 

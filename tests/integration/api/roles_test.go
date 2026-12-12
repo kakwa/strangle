@@ -70,7 +70,7 @@ var _ = Describe("Role Settings Route Gating", func() {
 	BeforeEach(func() {
 		// The per-account roles live with the users; the settings only set
 		// the default role for identities with no stored roles.
-		rs, err := auth.NewRoleSettings("viewer", nil)
+		rs, err := auth.NewRoleSettings("viewer", nil, nil)
 		Expect(err).ToNot(HaveOccurred())
 		s = newRolesTestServer(GinkgoT(), rs)
 		cookies = map[string]*http.Cookie{}
@@ -227,7 +227,7 @@ var _ = Describe("Open Mode", func() {
 		st := testutil.OpenDB(GinkgoT(), "roles")
 		Expect(st.SyncProjects(context.Background(), testProjects)).To(Succeed())
 		GinkgoT().Cleanup(func() { _ = st.Close() })
-		rs, err := auth.NewRoleSettings("viewer", nil)
+		rs, err := auth.NewRoleSettings("viewer", nil, nil)
 		Expect(err).ToNot(HaveOccurred())
 		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
 		s := api.New(&cfg.ServerConfig{AuthDisable: true}, &controller.Controller{Applier: apr, Store: st},
@@ -242,7 +242,7 @@ var _ = Describe("Open Mode", func() {
 var _ = Describe("Bearer Token Role Resolution", func() {
 	It("resolves the owner's role on every request", func() {
 		// bob's token passes the user gate but is refused at the admin gate.
-		rs, err := auth.NewRoleSettings("viewer", nil)
+		rs, err := auth.NewRoleSettings("viewer", nil, nil)
 		Expect(err).ToNot(HaveOccurred())
 		st := testutil.OpenDB(GinkgoT(), "roles")
 		Expect(st.SyncProjects(context.Background(), testProjects)).To(Succeed())
@@ -265,5 +265,91 @@ var _ = Describe("Bearer Token Role Resolution", func() {
 		Expect(rec.Code).ToNot(Equal(http.StatusForbidden))
 		rec = postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets", `{"name":"x","value":"y"}`, authz)
 		Expect(rec.Code).To(Equal(http.StatusForbidden), "body %s", rec.Body.String())
+	})
+})
+
+// Per-Project Roles walks the project-scoped gates with a session that
+// carries directory groups, the way an LDAP or OAuth2 login stores them: a
+// project's own role mappings (the roles key of its project.yml entry) can
+// raise the identity above the role fixed at login, but only for that
+// project.
+var _ = Describe("Per-Project Roles", func() {
+	// newGroupedSessionServer builds an auth-on server over the test projects
+	// and seeds one session for user with the given role and directory groups,
+	// mirroring what an LDAP or OAuth2 login captures. Local logins carry no
+	// groups, so the session is created through the store directly.
+	newGroupedSessionServer := func(t GinkgoTInterface, rs *auth.RoleSettings, user string, role auth.Role, groups []string) (*api.Server, *http.Cookie) {
+		t.Helper()
+		st := testutil.OpenDB(t, "roles")
+		Expect(st.SyncProjects(context.Background(), testProjects)).To(Succeed())
+		t.Cleanup(func() { _ = st.Close() })
+		raw, err := st.Sessions().Create(context.Background(), user, role, groups)
+		Expect(err).ToNot(HaveOccurred())
+		cookie := &http.Cookie{Name: api.SessionCookie, Value: raw}
+		apr := ansible_playbook_wrapper.NewAnsible(testProjects, stubExecutor{}, st, zap.NewNop())
+		s := api.New(&cfg.ServerConfig{Auth: cfg.AuthConfig{Local: cfg.LocalAuthConfig{Enabled: true}}},
+			&controller.Controller{Applier: apr, Store: st},
+			&api.Authenticator{Users: st.Users(), Tokens: st.Tokens(), Sessions: st.Sessions(), Roles: rs}, zap.NewNop())
+		return s, cookie
+	}
+
+	It("raises the role through one project's mappings and keeps others global", func() {
+		rs, err := auth.NewRoleSettings("viewer",
+			map[string]string{"ops": "user"},
+			map[string]map[string]string{
+				"home": {"ops": "secret-manager"},
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		// erin logged in through the directory with the ops group; the login
+		// fixed the global user role and stored the groups with the session.
+		s, cookie := newGroupedSessionServer(GinkgoT(), rs, "erin", auth.RoleUser, []string{"ops"})
+		authz := map[string]string{"Cookie": cookie.String()}
+
+		// /me reports the global role fixed at login, unchanged.
+		Expect(meRole(GinkgoT(), s, cookie)).To(Equal("user"))
+
+		// home maps ops to secret-manager: the secret gate admits.
+		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
+			`{"name":"db_password","value":"hunter2"}`, authz)
+		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
+
+		// edge has no mappings: the global user role stands and the secret
+		// gate refuses.
+		rec = postJSON(GinkgoT(), s, "/api/v1/projects/edge/secrets",
+			`{"name":"db_password","value":"hunter2"}`, authz)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), "body %s", rec.Body.String())
+
+		// Token routes are global credentials, not project-scoped: the
+		// project mapping never reaches them.
+		rec = postJSON(GinkgoT(), s, "/api/v1/tokens", `{"name":"ci"}`, authz)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), "body %s", rec.Body.String())
+	})
+
+	It("leaves identities without directory groups on their global role", func() {
+		rs, err := auth.NewRoleSettings("viewer", nil, map[string]map[string]string{
+			"home": {"ops": "secret-manager"},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		// A local account (bob, user) carries no groups: home's mappings
+		// cannot apply, so the secret gate refuses.
+		s := newRolesTestServer(GinkgoT(), rs)
+		c := loginCookie(GinkgoT(), s, "bob", "s3cret")
+		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
+			`{"name":"db_password","value":"hunter2"}`, map[string]string{"Cookie": c.String()})
+		Expect(rec.Code).To(Equal(http.StatusForbidden), "body %s", rec.Body.String())
+	})
+
+	It("never lowers the session role through a project mapping", func() {
+		// The session role is admin while home maps ops to viewer; the
+		// resolution takes the highest role, so the gate still admits.
+		rs, err := auth.NewRoleSettings("viewer", nil, map[string]map[string]string{
+			"home": {"ops": "viewer"},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		s, cookie := newGroupedSessionServer(GinkgoT(), rs, "root", auth.RoleAdmin, []string{"ops"})
+		rec := postJSON(GinkgoT(), s, "/api/v1/projects/home/secrets",
+			`{"name":"db_password","value":"hunter2"}`, map[string]string{"Cookie": cookie.String()})
+		Expect(rec.Code).To(Equal(http.StatusCreated), "body %s", rec.Body.String())
 	})
 })

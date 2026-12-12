@@ -48,6 +48,10 @@ type ProjectConfig struct {
 	// SSHKeys are the resolved private keys to load into the database at
 	// startup. PrivateKeyFile has been replaced by the file's contents.
 	SSHKeys []SSHKeySpec
+	// Roles are the project-scoped group-to-role mappings from project.yml,
+	// applied on top of the server's auth.roles settings when resolving a
+	// user's role for this project.
+	Roles map[string]string
 }
 
 // Playbook returns the named playbook of the project.
@@ -411,6 +415,7 @@ func LoadProject(spec ProjectSpec, path string, vars map[string]string) (Project
 		Schedule:    targetSchedule,
 		Vars:        spec.Vars,
 		SSHKeys:     spec.SSHKeys,
+		Roles:       spec.Roles,
 	}
 	switch {
 	case file.WorkingDir == "":

@@ -50,10 +50,40 @@ An identity gets the highest of:
 
 A lower mapping never downgrades a higher one. Local account roles are set with
 `--role` on `strangle-server user add` or `user update`, and a role change
-applies at the account's next login.
+applies at the account's next login. Each project can additionally raise roles
+for its own directory groups — see [Per-project roles](#per-project-roles)
+below.
 
 If the `auth.roles` block is absent entirely, every authenticated identity is
 an `admin`. Set it explicitly to restrict access.
+
+## Per-project roles
+
+A project can grant higher roles to specific directory groups, scoped to that
+project alone, with a `roles` block in its
+[project.yml](./203-reference-project-yml.md) entry:
+
+```yaml
+projects:
+  - name: site
+    path: /opt/strangle/site
+    roles:
+      strangle-ops: secret-manager # manage this project's secrets and SSH keys
+      strangle-users: user # trigger this project's runs
+```
+
+When a request touches the project, the identity's role for it is the highest
+of its globally resolved role (above) and the roles mapped for its groups
+here. The consequences:
+
+- Project mappings only **raise** — they never lower the global role.
+- They are scoped: `strangle-ops` gains `secret-manager` for `site` only;
+  everywhere else the identity keeps its global role.
+- Only identities with directory groups (LDAP/OAuth2) are affected; local
+  accounts and API tokens carry no groups and keep their global role.
+- The groups themselves are captured at login, so a directory group change
+  applies at the identity's next login; edits to a project's `roles` block
+  apply at the next server start.
 
 ## Configuration
 

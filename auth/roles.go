@@ -79,19 +79,23 @@ func (r Role) AtLeast(other Role) bool {
 	return r.rank() >= other.rank()
 }
 
-// RoleSettings maps identities to roles. Resolution takes the highest of:
-// the default role and the roles configured for each of the user's groups.
+// RoleSettings maps identities to roles. Global resolution takes the highest
+// of: the default role and the roles configured for each of the user's
+// groups. Projects may carry their own group-to-role mappings (Projects),
+// which only ever raise the role for that one project (see ResolveFor).
 // Local accounts have no groups; their roles are stored with the account
 // itself (see ResolveLocal).
 type RoleSettings struct {
-	Default Role
-	Groups  map[string]Role
+	Default  Role
+	Groups   map[string]Role
+	Projects map[string]map[string]Role
 }
 
 // NewRoleSettings builds RoleSettings from raw configuration values,
-// validating every role name. An empty default becomes RoleViewer; set it to
+// validating every role name. projects maps project names to their own
+// group-to-role mappings. An empty default becomes RoleViewer; set it to
 // "none" to deny identities that match no explicit group mapping.
-func NewRoleSettings(defaultRole string, groups map[string]string) (*RoleSettings, error) {
+func NewRoleSettings(defaultRole string, groups map[string]string, projects map[string]map[string]string) (*RoleSettings, error) {
 	def := RoleViewer
 	if strings.TrimSpace(defaultRole) != "" {
 		parsed, err := ParseRole(defaultRole)
@@ -100,13 +104,24 @@ func NewRoleSettings(defaultRole string, groups map[string]string) (*RoleSetting
 		}
 		def = parsed
 	}
-	rs := &RoleSettings{Default: def, Groups: map[string]Role{}}
+	rs := &RoleSettings{Default: def, Groups: map[string]Role{}, Projects: map[string]map[string]Role{}}
 	for name, raw := range groups {
 		role, err := ParseRole(raw)
 		if err != nil {
 			return nil, fmt.Errorf("auth: group %q: %w", name, err)
 		}
 		rs.Groups[name] = role
+	}
+	for project, byGroup := range projects {
+		mapping := map[string]Role{}
+		for name, raw := range byGroup {
+			role, err := ParseRole(raw)
+			if err != nil {
+				return nil, fmt.Errorf("auth: project %q group %q: %w", project, name, err)
+			}
+			mapping[name] = role
+		}
+		rs.Projects[project] = mapping
 	}
 	return rs, nil
 }
@@ -120,6 +135,28 @@ func (rs *RoleSettings) Resolve(username string, groups []string) Role {
 	role := rs.Default
 	for _, g := range groups {
 		if r, ok := rs.Groups[g]; ok && r.AtLeast(role) {
+			role = r
+		}
+	}
+	return role
+}
+
+// ResolveFor returns the role username holds in one project: the highest of
+// the global resolution (default plus group mappings) and the roles the
+// project's own group mappings grant for the user's groups. Project mappings
+// only ever raise the global role; they never lower it, and a project without
+// a mapping resolves exactly like Resolve.
+func (rs *RoleSettings) ResolveFor(username string, groups []string, project string) Role {
+	if rs == nil {
+		return RoleAdmin
+	}
+	role := rs.Resolve(username, groups)
+	mapping, ok := rs.Projects[project]
+	if !ok {
+		return role
+	}
+	for _, g := range groups {
+		if r, ok := mapping[g]; ok && r.AtLeast(role) {
 			role = r
 		}
 	}

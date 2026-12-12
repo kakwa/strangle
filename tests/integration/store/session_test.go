@@ -18,7 +18,7 @@ var _ = Describe("Session store", func() {
 		ctx := context.Background()
 		sessions := d.Sessions()
 
-		raw, err := sessions.Create(ctx, "alice", auth.RoleUser)
+		raw, err := sessions.Create(ctx, "alice", auth.RoleUser, []string{"ops", "admins"})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(raw).To(HaveLen(64))
 
@@ -26,6 +26,8 @@ var _ = Describe("Session store", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(sess.Username).To(Equal("alice"))
 		Expect(sess.Role).To(Equal(auth.RoleUser))
+		// The directory groups captured at login round-trip with the session.
+		Expect(sess.Groups).To(Equal([]string{"ops", "admins"}))
 		Expect(sess.Expires.After(time.Now())).To(BeTrue())
 
 		// The raw token must not be stored in the table.
@@ -54,7 +56,7 @@ var _ = Describe("Session store", func() {
 		ctx := context.Background()
 		sessions := d.Sessions()
 
-		raw, err := sessions.Create(ctx, "alice", auth.RoleAdmin)
+		raw, err := sessions.Create(ctx, "alice", auth.RoleAdmin, nil)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = sessions.Lookup(ctx, raw)
 		Expect(err).ToNot(HaveOccurred())
@@ -73,5 +75,21 @@ var _ = Describe("Session store", func() {
 		Expect(testutil.SQLDB(GinkgoT(), dsn).QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM sessions WHERE username = $1`, "alice").Scan(&n)).To(Succeed())
 		Expect(n).To(Equal(0))
+	})
+
+	It("stores no groups for identities without directory groups", func() {
+		d, _ := openTestDB(GinkgoT())
+		defer d.Close()
+
+		ctx := context.Background()
+		sessions := d.Sessions()
+
+		// Local accounts (and rows written before the groups column) carry
+		// no groups; lookup yields an empty list, not an error.
+		raw, err := sessions.Create(ctx, "local", auth.RoleUser, nil)
+		Expect(err).ToNot(HaveOccurred())
+		sess, err := sessions.Lookup(ctx, raw)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(sess.Groups).To(BeEmpty())
 	})
 })
