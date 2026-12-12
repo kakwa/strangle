@@ -1,146 +1,107 @@
-# Base server configuration for strangle (server.yml).
-# Loaded by default (override with -s). Holds process-level settings only.
+# strangle server config (server.yml); loaded by default, override with -s.
 
-# HTTP listen address. Defaults to :8080.
+# Listen address (default :8080).
 listen_addr: ":8080"
 
-# Log level: debug, info, warn or error. Defaults to info.
-log_level: debug 
+# HTTPS (cert and key required).
+# tls:
+#   enabled: true
+#   cert_file: /etc/strangle/tls.crt
+#   key_file: /etc/strangle/tls.key
 
-# River's own logs (client and migrator) have a separate level so they can be
-# kept quiet without hiding strangle's logs. Defaults to warn (warning).
+# debug, info, warn or error (default info).
+log_level: debug
+
+# River logs (default warn).
 river_logs:
   level: warn
 
-# The database store's own SQL statements have a separate level. At warn (the
-# default) only errors and slow queries (>200ms) are logged; set to debug to
-# log every statement. Defaults to warn (warning).
+# SQL logs; debug logs all queries (default warn).
 database_logs:
   level: warn
 
-# Fallback for jobs that do not define their own schedule in strangle.yml.
-# Uses robfig/cron v3 format (five-field cron or a descriptor such as
-# "@every 30m"). Defaults to "@every 15m".
-schedule: "@every 1m"
+# Fallback cron schedule (default "@every 15m").
+schedule: "@every 15m"
 
-# PostgreSQL DSN, required for run history, accounts and the River job queue.
+# PostgreSQL DSN (required).
 database:
   dsn: postgres://postgres@127.0.0.1:5432/strangle
 
-# Symmetric key for encrypting secret values and SSH private keys at rest
-# in the database. Required: the server refuses to start without it. The
-# value below is a development placeholder — generate your own with
-# `openssl rand -base64 32` and keep it secret. See
-# docs/007-encryption-at-rest.md.
+# Secrets/SSH keys at rest. Required: openssl rand -base64 32
 encryption:
-  key: RvqhTgfr7wvM1hvh3GEG8gUr8nBMdYCsxTndUXidwkw=
+  key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
-# How many worker child processes to spawn per project for running
-# playbooks. Each worker is pinned to one project and owns one embedded
-# Ansible interpreter; runs on one worker are serialized, so more workers
-# allow more concurrent runs per project. Defaults to 1.
+# Workers per project (default 1).
 workers: 2
 
-# Base directory for strangle's runtime files: worker sockets, per-project
-# runtime directories (embedded Ansible plugins, SSH bridge lock) and sandbox
-# scratch. An absolute path is used as-is; a relative path resolves against
-# this file's directory. Defaults to "workdir" next to this file.
-workdir: ../tests/workdir/
+# Runtime directory; relative paths resolve here (default "workdir").
+workdir: /var/lib/strangle/workdir/
 
-# Run the API open, bypassing authentication entirely. Unless it is set, at
-# least one login backend below must be enabled (local, LDAP or OAuth2) or
-# the server refuses to start. Use only for local/dev setups. Without a user
-# identity, tokens are managed under an empty owner.
-auth_disable: true
+# Disable auth (dev only).
+#auth_disable: true
 
-# Accounts live in the database above, roles included:
-#   strangle-server user add <name> --role admin --password-stdin
-# auth:
-#   local:
-#     enabled: true        # local user login; the default is off
-#   roles:
-#     default: viewer      # role for identities without a more specific mapping
-#     groups:
-#       ops: secret-manager  # group -> role, for LDAP/OAuth2 identities
+# Local user: strangle-server user add <name> --role admin --password-stdin
+auth:
+  local:
+    enabled: true        # default off
 #   ldap:
-#     enabled: true        # LDAP login; url and base_dn become required
+#     enabled: true
 #     url: ldap://ldap.example.com
 #     base_dn: ou=people,dc=example,dc=com
-#     bind_dn: cn=admin,dc=example,dc=com   # service account when anonymous reads are off
+#     bind_dn: cn=admin,dc=example,dc=com
 #     bind_password: ...
-#     ca_file: /etc/strangle/ldap-ca.pem    # optional; CA for an ldaps:// url
+#     ca_file: /etc/strangle/ldap-ca.pem    # optional; ldaps CA
 #   oauth2:
-#     enabled: true        # OAuth2/OIDC login; the client credentials and
-#     client_id: ...       #   provider endpoints become required
+#     enabled: true
+#     client_id: ...
 #     client_secret: ...
 #     auth_url: https://keycloak.example.com/realms/strangle/protocol/openid-connect/auth
 #     token_url: https://keycloak.example.com/realms/strangle/protocol/openid-connect/token
 #     user_info_url: https://keycloak.example.com/realms/strangle/protocol/openid-connect/userinfo
 #     redirect_url: http://127.0.0.1:8080/api/v1/login/oauth2/callback
+#   roles:
+#     default: viewer      # fallback role
+#     groups:
+#       ops: secret-manager  # group -> role
 
-# Optional Vault (or OpenBao) KV v2 store that vault-type secrets read
-# from at run time; strangle only reads, never writes. The block is active
-# when addr is set; without it, vault-type secrets can be created and listed
-# but resolving them fails. The AppRole needs read access to the used KV
-# paths, e.g. `path "secret/data/projects/*" { capabilities = ["read"] }`.
-# See docs/015-howto-vault-secrets.md.
+# Optional Vault/OpenBao KV v2 (read-only; active with addr).
+# AppRole must read the KV paths.
 # vault:
 #   addr: https://vault.example.com   # required
 #   namespace: ""                     # optional
-#   kv: secret                        # KV v2 mount, defaults to "secret"
-#   auth_mount: approle               # AppRole mount, defaults to "approle"
-#   role_id_file: /run/secrets/vault_role_id     # or role_id: <inline>
-#   secret_id_file: /run/secrets/vault_secret_id # or secret_id: <inline>
-#   ca_cert_file: /etc/ssl/vault-ca.pem          # optional
+#   kv: secret                        # KV v2 mount (default "secret")
+#   auth_mount: approle               # default "approle"
+#   role_id_file: /run/secrets/vault_role_id
+#   secret_id_file: /run/secrets/vault_secret_id
+#   ca_cert_file: /etc/ssl/vault-ca.pem
+#   role_id: <inline>
+#   secret_id: <inline>
 
-# Landlock sandboxing between projects. Enabled by default: each project
-# gets its own workers: its checkout is read-only, Ansible writes go to a
-# private scratch directory, reads are limited to the project, /usr and a
-# small /etc set, and only allow-listed binaries may be executed. Set
-# enabled: false to run without isolation.
+# Landlock isolation per project (on by default; enabled: false disables).
+# Read-only checkout, private scratch, allow-listed reads/execs.
 # See docs/020-reference-server.md.
 sandbox:
   enabled: true
-  # Extra paths every sandboxed worker may read, including /etc entries
-  # beyond the defaults (passwd, group, hosts, resolv.conf, nsswitch.conf,
-  # services, protocols, localtime, ld.so.cache and ssl):
+  # Extra read paths (beyond default /etc entries).
   # read_allow:
   #   - /opt/enterprise/stuff
   #   - /etc/machine-id
-  # Extra paths sandboxed workers may write to:
+  # Extra write paths.
   # write_allow:
   #   - /var/cache/strangle
-  # Binaries workers may execute on localhost, beyond the defaults (the sh
-  # wrapper, env, the linker tools, network setup tools and the local
-  # python3 interpreters). Commands playbooks delegate to localhost need an
-  # entry here, and so do the interpreters of the scripts they run (pvesh
-  # is perl):
+  # Extra executables (and their interpreters).
   # exec_allow:
   #   - /usr/bin/pvesh
   #   - /usr/bin/perl
 
-# Run-history retention. Off until the block is set; unset limits default to
-# 180d / 10000 and a negative value (-1h) means never clean. Both limits may
-# be combined: a finished run is purged when either selects it. Queued and
-# running runs are never purged. Projects can override the limits in
-# project.yml (see the example there).
+# Run-history retention.
 # retention:
-#   interval: 1h
-#   max_age: 720h       # 30 days (default 180d, -1h never)
-#   max_count: 1000     # keep the newest 1000 runs per project (default 10000, -1 never)
+#   interval: 1h        # pruning job frequency
+#   max_age: 720h       # 30 days (default 180d; negative off)
+#   max_count: 1000     # newest/project (default 10000; negative off)
 
-# Host auto clean-up. Off until the block is set; the delay defaults to 30d
-# and a negative value (-1h) means never clean. A host is removed once it is
-# no longer in its project's inventory and its last sight is older than the
-# delay. Projects can override the delay in project.yml.
+# Stale host automatic clean-up.
+# Removes hosts gone from inventories after this delay.
 # host_cleanup:
-#   interval: 1h
-#   delay: 720h         # 30 days (default 30d, -1h never)
-
-# Serve the API and web UI over HTTPS. Set enabled to true and point at the
-# certificate and key files (both required); without it the server keeps
-# using plain HTTP on listen_addr.
-# tls:
-#   enabled: true
-#   cert_file: /etc/strangle/tls.crt
-#   key_file: /etc/strangle/tls.key
+#   interval: 1h        # pruning job frequency
+#   delay: 720h         # 30 days (default 30d; negative off)
