@@ -15,16 +15,14 @@ Full documentation is available on [kakwa.github.io/strangle](https://kakwa.gith
 ## Screenshots
 
 <p align="center">
-  <a href="docs/screenshots/01-dashboard.png"><img src="docs/screenshots/01-dashboard.png" alt="Dashboard" width="49%" /></a>
-  <a href="docs/screenshots/02-playbooks.png"><img src="docs/screenshots/02-playbooks.png" alt="Playbooks" width="49%" /></a>
+  <a href="docs/screenshots/00-login.png"><img src="docs/screenshots/00-login.png" alt="Login" width="25%" /></a>
+  <a href="docs/screenshots/01-dashboard.png"><img src="docs/screenshots/01-dashboard.png" alt="Dashboard" width="25%" /></a>
+  <a href="docs/screenshots/02-playbooks.png"><img src="docs/screenshots/02-playbooks.png" alt="Playbooks" width="25%" /></a>
 </p>
 <p align="center">
-  <a href="docs/screenshots/03-hosts.png"><img src="docs/screenshots/03-hosts.png" alt="Hosts" width="32%" /></a>
-  <a href="docs/screenshots/04-host-detail.png"><img src="docs/screenshots/04-host-detail.png" alt="Host detail" width="32%" /></a>
-  <a href="docs/screenshots/05-run-detail.png"><img src="docs/screenshots/05-run-detail.png" alt="Run detail" width="32%" /></a>
-</p>
-<p align="center">
-  <a href="docs/screenshots/00-login.png"><img src="docs/screenshots/00-login.png" alt="Login" width="49%" /></a>
+  <a href="docs/screenshots/03-hosts.png"><img src="docs/screenshots/03-hosts.png" alt="Hosts" width="25%" /></a>
+  <a href="docs/screenshots/04-host-detail.png"><img src="docs/screenshots/04-host-detail.png" alt="Host detail" width="25%" /></a>
+  <a href="docs/screenshots/05-run-detail.png"><img src="docs/screenshots/05-run-detail.png" alt="Run detail" width="25%" /></a>
 </p>
 
 ## Build
