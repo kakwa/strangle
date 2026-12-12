@@ -8,18 +8,25 @@ slug: /internals/architecture
 
 ## Process model
 
-```text
-strangle-server serve (master)
-  ├── config, HTTP (/api/v1, UI, Swagger)
-  ├── project_manager: git checkout/sync/reload
-  ├── jobmanager: worker supervision
-  ├── housekeeping: retention, host cleanup, rotation
-  └── scheduler + River client
+```mermaid
+flowchart TB
+    subgraph master["strangle-server serve (master)"]
+        direction TB
+        http["config, HTTP (/api/v1, UI, Swagger)"]
+        pm["project_manager: git checkout/sync/reload"]
+        jm["jobmanager: worker supervision"]
+        hk["housekeeping: retention, host cleanup, rotation"]
+        sch["scheduler + River client"]
+    end
 
-strangle-server worker --socket ...   (× workers per project)
-  ├── embedded CPython + Ansible
-  ├── SSH managers (one per playbook scope)
-  └── JSON-RPC over a unix socket
+    subgraph worker["strangle-server worker --socket ... (× workers per project)"]
+        direction TB
+        cpy["embedded CPython + Ansible"]
+        ssh["SSH managers (one per playbook scope)"]
+        rpc["JSON-RPC over a unix socket"]
+    end
+
+    master -->|"net/rpc JSON"| worker
 ```
 
 The master never runs Ansible. Each worker runs one playbook at a time, so `workers: N` allows N concurrent runs per project. The protocol is `net/rpc` JSON: `Worker.Ping` every 10 seconds and `Worker.RunPlaybook`. Two failed pings replace a worker with exponential backoff; ten consecutive failures abandon the slot. Sandboxed workers are pinned to their project.

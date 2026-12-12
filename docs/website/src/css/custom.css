@@ -79,3 +79,34 @@ div.docusaurus-mermaid-container > svg {
   border-color: var(--ifm-color-primary);
   color: var(--ifm-color-primary);
 }
+
+/* Full-screen HTTP API reference page (src/pages/api-reference.js). The
+   Stoplight Elements app needs the whole viewport for its sidebar layout, so
+   the page fills everything below the navbar instead of the docs content
+   column. The footer is hidden to avoid a stray scrollbar under the iframe. */
+.apiReferencePage {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--ifm-navbar-height));
+}
+
+.apiReferenceBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.4rem 1rem;
+  border-bottom: 1px solid var(--ifm-color-emphasis-300);
+  font-size: 0.85rem;
+}
+
+.apiReferenceFrame {
+  flex: 1;
+  width: 100%;
+  min-height: 480px;
+  border: 0;
+}
+
+html:has(.apiReferencePage) .footer {
+  display: none;
+}

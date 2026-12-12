@@ -109,7 +109,7 @@ refreshes them:
         capacity: >-
           {{ capacity | default({}) |
              combine({item: external_fact[item].ansible_processor_vcpus | default(1)}) }}
-      loop: "{{ groups.web }}"
+      loop: '{{ groups.web }}'
 
     - name: Split the work proportionally
       ansible.builtin.debug:
@@ -117,7 +117,7 @@ refreshes them:
           {{ item }} gets
           {{ (units * capacity[item] / (capacity.values() | sum)) | round(1) }}
           of {{ units }} units
-      loop: "{{ groups.web }}"
+      loop: '{{ groups.web }}'
 ```
 
 `strangle.yml` declares both jobs against the same inventory; give the
@@ -177,7 +177,7 @@ The consuming playbook, with `external_facts` enabled:
   tasks:
     - name: Add a check per vhost
       ansible.builtin.debug:
-        msg: "monitor {{ item }} served by web1"
+        msg: 'monitor {{ item }} served by web1'
       loop: "{{ (external_fact | default({})).get('web1', {}).get('vhost_names', []) }}"
 ```
 
@@ -210,7 +210,7 @@ safe in both cases:
   intermediate key collapses to the default:
 
   ```yaml
-  {{ external_fact.web1.ansible_processor_vcpus | default(1) }}
+  { { external_fact.web1.ansible_processor_vcpus | default(1) } }
   ```
 
 - Walk the mapping explicitly:

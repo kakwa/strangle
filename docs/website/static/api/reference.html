@@ -19,11 +19,15 @@
     </style>
   </head>
   <body>
+    <!-- hideTryIt removes the request builder and its "Send API Request"
+         button, keeping the reference read-only. The explicit "true" value is
+         required: Stoplight treats an empty boolean attribute as unset. -->
     <elements-api
       id="api"
       apiDescriptionUrl="./openapi.json"
       layout="sidebar"
       router="hash"
+      hideTryIt="true"
     ></elements-api>
     <script src="./web-components.min.js"></script>
   </body>

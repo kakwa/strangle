@@ -25,15 +25,15 @@ tick; there is no startup run.
 
 ## `playbooks[]`
 
-| Parameter        | Default            | Example               | Description                                                                                                                                                                 |
-| ---------------- | ------------------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`           | —                  | `hypervisors`         | (Required) Job identifier in the API, UI and run history; `[A-Za-z0-9._-]`, unique per project.                                                                             |
-| `playbook`       | —                  | `site.yml`            | (Required) Playbook file, relative to `working_dir` (absolute allowed); templated.                                                                                          |
-| `inventory`      | —                  | `inventory/hosts.yml` | (Required) Inventory file or directory, relative to `working_dir`; templated.                                                                                               |
-| `schedule`       | project `schedule` | `'0 3 * * 1'`         | Job schedule; templated.                                                                                                                                                    |
-| `secrets`        | `[]`               | `[db_creds]`          | Named secrets injected at run time as `{{ strangle_secrets.<name> }}`; a missing secret fails the run before any task starts. See [Manage secrets](./109-howto-secrets.md). |
-| `external_facts` | `false`            | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Leverage playbook facts](./111-howto-facts.md#2-share-facts-across-runs-external_facts).               |
-| `options`        | —                  | see below             | Per-job overrides merged over the project `options`.                                                                                                                        |
+| Parameter        | Default            | Example               | Description                                                                                                                                                                          |
+| ---------------- | ------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`           | —                  | `hypervisors`         | (Required) Job identifier in the API, UI and run history; `[A-Za-z0-9._-]`, unique per project.                                                                                      |
+| `playbook`       | —                  | `site.yml`            | (Required) Playbook file, relative to `working_dir` (absolute allowed); templated.                                                                                                   |
+| `inventory`      | —                  | `inventory/hosts.yml` | (Required) Inventory file or directory, relative to `working_dir`; templated.                                                                                                        |
+| `schedule`       | project `schedule` | `'0 3 * * 1'`         | Job schedule; templated.                                                                                                                                                             |
+| `secrets`        | `[]`               | `[db_creds]`          | Named secrets injected at run time as `{{ strangle_secrets.<name> }}`; a missing secret fails the run before any task starts. See [Manage secrets](./109-howto-secrets.md).          |
+| `external_facts` | `false`            | `true`                | Injects the stored facts of every project host as `external_fact`, keyed by host name; see [Leverage playbook facts](./111-howto-facts.md#2-share-facts-across-runs-external_facts). |
+| `options`        | —                  | see below             | Per-job overrides merged over the project `options`.                                                                                                                                 |
 
 ## `options`
 
