@@ -37,7 +37,11 @@ workers: 2
 # Runtime directory; relative paths resolve here (default "workdir").
 workdir: /var/lib/strangle/workdir/
 
-# Disable auth (dev only).
+# Base URL of the API problem (RFC 9457) error documentation
+# (default: the strangle public doc).
+#problem_docs_url: https://example.com/strangle/problems.md
+
+# Disable auth (Do not leave that on the internet).
 #auth_disable: true
 
 # Local user: strangle-server user add <name> --role admin --password-stdin
@@ -48,9 +52,13 @@ auth:
 #     enabled: true
 #     url: ldap://ldap.example.com
 #     base_dn: ou=people,dc=example,dc=com
-#     bind_dn: cn=admin,dc=example,dc=com
+#     user_filter: "(uid=%s)"              # default
+#     bind_dn: cn=admin,dc=example,dc=com  # optional; anonymous search if empty
 #     bind_password: ...
-#     ca_file: /etc/strangle/ldap-ca.pem    # optional; ldaps CA
+#     group_base_dn: ou=groups,dc=example,dc=com  # optional; enables group roles
+#     group_user_attr: member              # default
+#     skip_tls_verify: false               # optional; ldaps only
+#     ca_file: /etc/strangle/ldap-ca.pem   # optional; ldaps CA
 #   oauth2:
 #     enabled: true
 #     client_id: ...
@@ -58,7 +66,12 @@ auth:
 #     auth_url: https://keycloak.example.com/realms/strangle/protocol/openid-connect/auth
 #     token_url: https://keycloak.example.com/realms/strangle/protocol/openid-connect/token
 #     user_info_url: https://keycloak.example.com/realms/strangle/protocol/openid-connect/userinfo
+#     scopes: [openid, profile, email]     # default
 #     redirect_url: http://127.0.0.1:8080/api/v1/login/oauth2/callback
+#     username_claim: preferred_username   # default
+#     groups_claim: groups                 # optional; enables group roles
+#     skip_tls_verify: false               # optional
+#     ca_file: /etc/strangle/oauth2-ca.pem # optional
 #   roles:
 #     default: viewer      # fallback role
 #     groups:
@@ -77,9 +90,8 @@ auth:
 #   role_id: <inline>
 #   secret_id: <inline>
 
-# Landlock isolation per project (on by default; enabled: false disables).
-# Read-only checkout, private scratch, allow-listed reads/execs.
-# See docs/020-reference-server.md.
+# Linux Kernel Landlock sandboxing for Strange Server.
+# You can add items there if you have specially needs/deployememts
 sandbox:
   enabled: true
   # Extra read paths (beyond default /etc entries).
@@ -94,7 +106,7 @@ sandbox:
   #   - /usr/bin/pvesh
   #   - /usr/bin/perl
 
-# Run-history retention.
+# Ansible Playbook run history retention.
 # retention:
 #   interval: 1h        # pruning job frequency
 #   max_age: 720h       # 30 days (default 180d; negative off)
